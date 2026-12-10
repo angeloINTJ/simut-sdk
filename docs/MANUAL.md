@@ -48,6 +48,14 @@ Entre o backend e o aparelho, a primeira conversa é o login: o `SimutClient` pe
 
 Depois do login, cada chamada do backend ao aparelho percorre o mesmo caminho: uma de cada vez por aparelho, com prazo para a resposta, e termina em resultado ou em exceção. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/equalizacao-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/equalizacao.svg">
+  <img src="images/equalizacao.svg" alt="Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação." width="832">
+</picture>
+
+Depois do login e das chamadas, a equalização: o aparelho envia o `POST` com o `X-SIMUT-Cfg`, o backend grava e responde, e o `SimutClient` relê o aparelho só quando o CRC difere do guardado. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 ### Por que o React nunca deve falar direto com o SIMUT
 
 1. **Segurança e credenciais:** a conta de serviço do servidor não pode ser exposta no JavaScript do navegador, e o aparelho não precisa de configuração de CORS para o domínio do painel web.
@@ -273,6 +281,14 @@ O que o `SimutClient` faz sozinho antes de qualquer outra chamada: o login sob d
 
 O que o `SimutClient` faz em cada chamada, além do login: a trava do aparelho, o novo login quando a sessão é recusada, a espera do `Retry-After` e a exceção em que cada status termina. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/equalizacao-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/equalizacao.svg">
+  <img src="images/equalizacao.svg" alt="Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação." width="832">
+</picture>
+
+O que o `SimutClientRegistry` faz quando o `X-SIMUT-Cfg` difere do CRC guardado: chama `syncIfConfigChangedAsync` fora da thread do pedido, e o `SimutClient` lê o aparelho com `fetchSnapshot()` sob a trava. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 - **`HttpClient` compartilhado:** o `SimutClientRegistry` cria e compartilha **uma única instância de `java.net.http.HttpClient`** entre todos os aparelhos registrados, evitando abrir centenas de threads `SelectorManager`. Para aparelhos HTTPS com CA interna/certificado próprio, passe um `HttpClient` com `SSLContext` customizado:
   ```java
   HttpClient customHttp = HttpClient.newBuilder()
@@ -385,6 +401,14 @@ Antes de ler ou corrigir a configuração que o `X-SIMUT-Cfg` apontou como difer
 </picture>
 
 Cada leitura ou correção da equalização é uma chamada deste caminho: uma de cada vez por aparelho, com a sessão renovada quando o aparelho a recusa. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/equalizacao-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/equalizacao.svg">
+  <img src="images/equalizacao.svg" alt="Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação." width="832">
+</picture>
+
+O fluxo inteiro, do `POST` ao PostgreSQL: as recusas do webhook, a gravação, a resposta antes da releitura, a comparação do `X-SIMUT-Cfg` com o CRC guardado, a releitura pelo SDK e o estado gravado numa transação. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 Todo POST de telemetria ou de alarme que o SIMUT envia ao seu servidor leva quatro cabeçalhos de identidade, que o corpo não repete: `X-SIMUT-Uid` (número de série da placa, a chave do aparelho), `X-SIMUT-Ver` (versão do firmware), `X-SIMUT-Env` (variante do firmware) e `X-SIMUT-Cfg`, o CRC-32 da configuração ativa em 8 dígitos hexadecimais maiúsculos (ex.: `1A2B3C4D`). O SDK compara CRCs sem distinguir maiúsculas de minúsculas.
 
@@ -501,6 +525,14 @@ O que `login()` troca com o aparelho, o que acontece com a senha temporária e o
 </picture>
 
 O que acontece com a sessão em cada chamada: sem sessão, o login; com a sessão recusada, um novo login e um único reenvio; com a senha temporária, a `SimutPasswordChangeRequiredException`. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/equalizacao-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/equalizacao.svg">
+  <img src="images/equalizacao.svg" alt="Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação." width="832">
+</picture>
+
+Onde o login entra na equalização: sem sessão, a releitura do aparelho começa pelo login do `SimutClient`, antes das cinco leituras de `fetchSnapshot()`. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 > **Sessão perdida antes da troca:** o aparelho responde `403 Forbidden` a `POST /api/force_chpass` tanto a um pedido sem sessão válida (15 minutos de ociosidade, ou outro login da mesma conta, que toma a sessão) quanto a uma conta sem troca pendente, e a resposta não diz qual. Por isso `changeForcedPassword`, quando já tinha uma sessão de antes, trata o `403` entrando de novo uma vez e reenviando a troca. Se o aparelho recusar de novo, a conta não tem troca pendente: a chamada lança `SimutApiException` com `getStatusCode() == 403`, depois de um login a mais. Se a sessão foi aberta pela própria chamada, ela está viva e o `403` só pode querer dizer que não há troca pendente: a exceção sai na hora, sem login extra. Conferido no código-fonte do firmware `v3.0.4-pro` (`WebManager_Auth.cpp`) e no simulador; este caminho ainda não rodou na placa.
 
@@ -721,6 +753,14 @@ De onde saem as exceções do login: `SimutException` quando o serial não é o 
 
 De onde saem as outras exceções: `SimutException` no prazo, no teto de tamanho e na rede, `SimutBusyException` quando as esperas do `Retry-After` se esgotam e `SimutApiException` nos demais status. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/equalizacao-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/equalizacao.svg">
+  <img src="images/equalizacao.svg" alt="Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação." width="832">
+</picture>
+
+Onde o webhook devolve erro e onde não: as recusas com o status e o código, o `503` com `Retry-After` quando o banco falha, e a falha da releitura, que só vai para o log. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 | Exceção Java | Quando ocorre | Dados úteis na exceção | HTTP recomendado para o React |
 |---|---|---|---|
 | `SimutAuthException` | O aparelho recusou a conta de serviço: senha errada, sessão recusada ou IP bloqueado por tentativas | `getStatusCode()`, `getErrCode()`, `getLockSec()` | `502 Bad Gateway`, com um código como `device_auth_failed` (e, se `getLockSec() > 0`, quando tentar de novo) |
@@ -795,6 +835,14 @@ curl -X POST http://localhost:18081/_sim/reset
 
 O que o `SimutClient` faz quando o simulador responde `503` com `Retry-After`, como no toque no display: espera, reenvia e, se as esperas acabam, lança a `SimutBusyException`. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/equalizacao-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/equalizacao.svg">
+  <img src="images/equalizacao.svg" alt="Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação." width="832">
+</picture>
+
+O que o `POST /_sim/panel_edit` põe em movimento: o CRC (`X-SIMUT-Cfg`) muda, o simulador posta ao webhook e o backend relê o aparelho pelo SDK. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 ### Usando o contrato OpenAPI no frontend React
 
 O arquivo [`../openapi/simut-api.yaml`](../openapi/simut-api.yaml) (OpenAPI `3.1.0`) serve como referência oficial dos payloads, enums e limites. Para validar alterações no contrato:
@@ -850,3 +898,11 @@ O login do `SimutClient` no aparelho: o `nonce` e o serial, o SHA-256 da senha, 
 </picture>
 
 O caminho de cada chamada em produção: a sessão, o prazo, as esperas e as exceções que o backend precisa tratar. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/equalizacao-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/equalizacao.svg">
+  <img src="images/equalizacao.svg" alt="Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação." width="832">
+</picture>
+
+A equalização que roda em produção: o `POST` do aparelho, a gravação, a resposta, a releitura pelo SDK quando o `X-SIMUT-Cfg` muda e o estado gravado no PostgreSQL. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.

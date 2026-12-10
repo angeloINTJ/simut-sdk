@@ -61,6 +61,14 @@ O login do `SimutClient` no aparelho: o `nonce` e o serial, o SHA-256 da senha, 
 
 O caminho que o `SimutClient` percorre diante do que o simulador injeta: o `503` com `Retry-After` do toque no display e o `503` sem ele do relógio dessincronizado. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/images/equalizacao-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../docs/images/equalizacao.svg">
+  <img src="../docs/images/equalizacao.svg" alt="Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação." width="832">
+</picture>
+
+O que o `POST /_sim/panel_edit` leva o backend a fazer: o `X-SIMUT-Cfg` muda, o simulador posta ao webhook e o backend relê o aparelho pelo SDK. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 - **`POST /_sim/reset`** — Restaura estado inicial limpo (contas, sensores e sessões).
 - **`POST /_sim/touch?sec=5`** — Simula toque no display físico por `sec` segundos (`commit_all`, `force_chpass` e `/api/action?op=reboot` passam a responder `503` com `Retry-After: 5`).
 - **`POST /_sim/panel_edit`** — Simula um operador editando limites, alarme ou manutenção direto no display físico (altera `X-SIMUT-Cfg` e dispara o webhook `alarmLineEvent` se `--webhook-url` estiver configurado):

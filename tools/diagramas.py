@@ -9,8 +9,9 @@ prefers-color-scheme (an SVG that switched by a media query of its own would fol
 README column is 838 px wide (measured by the simut on 2026-11-07, Chrome, signed out), so its 13 px text is shown at 13 px there.
 
 The figures: `arquitetura` (boxes in boxes: the supported environment from end to end, the front, the backend on Tomcat, the devices and the PostgreSQL, with the arrows of
-each direction), `login` (a sequence: the login, the calls after it, the logout) and `chamada` (a flow: the path of one call of the SimutClient, from the lock of the device to
-the result or the exception).
+each direction), `login` (a sequence: the login, the calls after it, the logout), `chamada` (a flow: the path of one call of the SimutClient, from the lock of the device to
+the result or the exception) and `equalizacao` (a sequence of three lanes, the device, the backend and the PostgreSQL: the webhook's POST with its refusals, the storing, the
+answer, the comparison of X-SIMUT-Cfg, the re-read by the SDK and the state written in one transaction).
 
 What it reads (every pattern is recorded in the Fonte of the builder, and tools/test_diagramas.py mangles each one in a scratch copy):
   lab/web/index.html                   the generated block of tokens of the Ângulo: the colours of the two themes and the font stacks
@@ -23,9 +24,12 @@ What it reads (every pattern is recorded in the Fonte of the builder, and tools/
   java/pom.xml, examples/.../pom.xml   the version of the SDK, and the name and the packaging of the example's war
   examples/.../ApiAccessFilter.java    the route the front's calls go to, the header, the scheme and the shortest token; who holds the token
   examples/.../DevicesApiServlet.java, SimutWebhookServlet.java, SimutBootstrap.java
-                                       the routes, the headers of the device's POST, the registry, its executor and the interval between two re-reads of a device
+                                       the routes, the headers of the device's POST, the registry, its executor and the interval between two re-reads of a device; for the
+                                       `equalizacao`, the webhook's refusals (status and code), its limit of a body, how far ahead a record may be dated and its answer
+  examples/.../DeviceRepository.java, Http.java
+                                       the tables the `equalizacao` writes (ON CONFLICT DO NOTHING; the UPDATE, the DELETEs) and the answer to a failure of the database
   examples/.../sql/schema.sql          the tables of the PostgreSQL
-  java/.../SimutClientRegistry.java    that the registry holds one SimutClient for each device
+  java/.../SimutClientRegistry.java    that the registry holds one SimutClient for each device; for the `equalizacao`, the equal CRC, the cooldown and the executor of the re-read
 
 FIGURAS is the table: for each figure its slug, the places in the documents where it stands (a list of (document, section): a figure may stand in many), its alt text and the
 function that draws it. To add a figure: write its drawing function and one line there; --write draws it, --check holds it.
@@ -44,7 +48,7 @@ function that draws it. To add a figure: write its drawing function and one line
 A place is a section of a document: the lines from its heading to the next heading of any level (a heading inside a code fence is no heading). The figure's <picture> has to
 stand in that section, and not just anywhere in the file, exactly as below (the paths are relative to the document: docs/images/... in the README.md of the root, images/...
 in docs/MANUAL.md, ../../docs/images/... in the example's README), and the paragraph that follows it is its caption: a sentence that says what the figure shows and ends with
-CAUDA. A section may hold the pictures of several figures; each is found by the names of its own files, and they stand in the order of FIGURAS (arquitetura, login, chamada):
+CAUDA. A section may hold the pictures of several figures; each is found by the names of its own files, and they stand in the order of FIGURAS (arquitetura, login, chamada, equalizacao):
 a picture out of that order is one finding, which names the document, the section and the two figures.
 
     <picture>
@@ -59,14 +63,16 @@ tools/test_diagramas.py holds the controls of --check.
 from __future__ import annotations
 
 import argparse
+import functools
 import html
 import pathlib
 import posixpath
 import re
 import sys
+import weakref
 import xml.etree.ElementTree as ET  # noqa: S405 - only our own drawings are parsed
 from collections.abc import Callable, Collection, Sequence
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 TOOLS = pathlib.Path(__file__).resolve().parent
 ROOT = TOOLS.parent
@@ -88,6 +94,7 @@ EXEMPLO = "examples/tomcat11-postgresql/src/main/java/com/example/simut/"
 FILTRO, DEVICES, WEBHOOK, BOOTSTRAP = (f"{EXEMPLO}{nome}.java" for nome in ("ApiAccessFilter", "DevicesApiServlet", "SimutWebhookServlet", "SimutBootstrap"))
 SCHEMA = "examples/tomcat11-postgresql/sql/schema.sql"
 REGISTRO = "java/src/main/java/io/github/angelointj/simut/SimutClientRegistry.java"
+REPOSITORIO, HTTP = f"{EXEMPLO}DeviceRepository.java", f"{EXEMPLO}Http.java"  # what the `equalizacao` reads on top: the repository that stores, the helper that answers
 SEM_ESBOCO = ("docs/MANUAL.md",)  # documents whose architecture is the figure `arquitetura`: no sketch made of box-drawing characters comes back
 CAIXA_ASCII = re.compile("[\u2500-\u257f]")  # the Box Drawing block: the light, heavy and double lines, the corners and the crossings
 TEMAS = ("claro", "escuro")
@@ -97,6 +104,22 @@ FUNDO_GITHUB = {"claro": "#ffffff", "escuro": "#0d1117"}  # the preview's backgr
 CAUDA = "A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele."
 
 TemaCss = Callable[[set[str]], str]  # the <style> of a theme for the dg-* classes a drawing uses
+_FATOS: weakref.WeakKeyDictionary[sa.Fonte, dict[str, dict[str, str]]] = weakref.WeakKeyDictionary()
+
+
+def lidos_uma_vez(fn: Callable[[sa.Fonte], dict[str, str]]) -> Callable[[sa.Fonte], dict[str, str]]:
+    """The facts of a figure are a pure function of the sources, and a Fonte keeps the text of each file it has read: so they are read once for each Fonte, however many themes and
+    figures ask for them (the chamada and the equalizacao start from what the login reads, and the equalizacao from the arquitetura's too). A reader that raises caches nothing, and
+    each caller gets its own copy, as the callers add their own facts to it."""
+
+    @functools.wraps(fn)
+    def lidos(fonte: sa.Fonte) -> dict[str, str]:
+        guardados = _FATOS.setdefault(fonte, {})
+        if fn.__name__ not in guardados:
+            guardados[fn.__name__] = fn(fonte)
+        return dict(guardados[fn.__name__])
+
+    return lidos
 
 
 class Lugar(NamedTuple):
@@ -137,6 +160,7 @@ TEXTOS = {
 
 
 # ---- the facts: read from the sources ------------------------------------------------------------------------------------------------------------------------
+@lidos_uma_vez
 def fatos_login(fonte: sa.Fonte) -> dict[str, str]:
     """What the login figure draws, read from the sources in `fonte`: every value is a group of a pattern, none is written here."""
     f: dict[str, str] = {}
@@ -327,6 +351,7 @@ TEXTOS_CHAMADA = {
 }
 
 
+@lidos_uma_vez
 def fatos_chamada(fonte: sa.Fonte) -> dict[str, str]:
     """What the chamada figure draws, read from the sources in `fonte`: every value is a group of a pattern, none is written here. It starts from what the login figure
     reads (the class, the default timeout, the status of an answer, the 409 and the close( )) and adds the call's own."""
@@ -547,7 +572,7 @@ TEXTOS_ARQUITETURA = {
     "registro": "`{registro}`",
     "registro_nota": "um `{cliente}` por aparelho, criado pelo `{bootstrap}`",
     "registro_nota_2": "com um executor de threads virtuais",
-    "registro_nota_3": "e um intervalo de {intervalo}\u00a0s entre duas releituras do mesmo aparelho",
+    "registro_nota_3": "e um intervalo de {intervalo}\u00a0s depois de cada releitura do mesmo aparelho",
     "sdk_seta_1": "pelo SDK, em {http} ou {https}",
     "sdk_seta_2": "uma chamada por vez por aparelho",
     "sdk_seta_3": "`{cabecalho_auth}: {esquema}` da sessão",
@@ -562,6 +587,7 @@ TEXTOS_ARQUITETURA = {
 }
 
 
+@lidos_uma_vez
 def fatos_arquitetura(fonte: sa.Fonte) -> dict[str, str]:
     """What the arquitetura figure draws, read from the sources in `fonte`: every name and number is a group of a pattern, none is written here. The prose around them is."""
     f: dict[str, str] = {}
@@ -711,6 +737,241 @@ def desenhar_arquitetura(fonte: sa.Fonte, tema_css: TemaCss) -> str:
     return s.render(t["titulo"], tema_css(usadas))
 
 
+# ---- the words of the equalizacao figure ---------------------------------------------------------------------------------------------------------------------
+# {fields} are filled from the sources (fatos_equalizacao), `code` is set in the code's font, a "\n" starts a new paragraph of a note, and a no-break space ( ) keeps a number
+# with its unit on one line. Visible text: Portuguese, sentence case, no file name of the firmware, no title (the title lives in the <title> and in the Markdown).
+TEXTOS_EQUALIZACAO = {
+    "aparelho": "Aparelho SIMUT",
+    "backend": "Backend (o exemplo no {tomcat_nome})",
+    "banco": "{banco}",
+    "post_1": "`{metodo_webhook} /{contexto}{rota_webhook}`: telemetria",
+    "post_2": "`{metodo_webhook} /{contexto}{rota_alarme}`: {segunda}ª linha",
+    "post_3": "com `{cab_uid}` e `{cab_cfg}`",
+    "post_4": "e um array JSON no corpo",
+    "nota_recusas": (
+        "O backend recusa antes de gravar, na ordem em que confere:\n"
+        "{st_origem} `{cod_origem}`: o pedido traz `{cab_origem}`\n"
+        "{st_tipo} `{cod_tipo}`: o `{cab_tipo}` não é JSON\n"
+        "{st_uid} `{cod_uid}`: falta `{cab_uid}`\n"
+        "{st_cfg} `{cod_cfg}`: `{cab_cfg}` sem {cfg_digitos} dígitos hexadecimais\n"
+        "{st_corpo} `{cod_corpo}`: o corpo passa de {corpo_kib} KiB\n"
+        "{st_aparelho} `{cod_aparelho}`: o uid não está em `{tabela_aparelhos}`\n"
+        "{st_fonte} `{cod_fonte}`: o IP de origem não é o host cadastrado; só vale o endereço TCP, nunca um cabeçalho\n"
+        "{st_json} `{cod_json}`: o corpo não é um JSON válido\n"
+        "{st_array} `{cod_array}`: o corpo não é um array"
+    ),
+    "grava_1": "grava em `{tabela_leituras}`",
+    "grava_2": "ou em `{tabela_eventos}`",
+    "grava_3": "com `{on_conflict}`",
+    "nota_gravacao": (
+        "A primeira cópia de cada leitura vence: um lote reenviado não grava duas vezes.\n"
+        "Um registro inválido, ou datado mais de {tolerancia_min} minutos à frente, é pulado e contado em `{campo_pulado}`; o lote não é recusado.\n"
+        "Se o banco falha: {st_banco} `{cod_banco}` com `{cab_espera_banco}: {espera_banco}`, ou {st_interno} `{cod_interno}`."
+    ),
+    "resposta": "`{st_ok} {{{campo_status}, {campo_recebido}, {campo_gravado}, {campo_pulado}}}`",
+    "nota_cfg": (
+        "A resposta sai antes da releitura: grava primeiro, equaliza depois.\n"
+        "O `{cab_cfg}` é igual ao CRC guardado? Se for igual, nada mais acontece.\n"
+        "Se for diferente, o `{registro}` chama `{metodo_sync}` fora da thread do pedido, no executor de threads virtuais. "
+        "Depois de uma releitura, um CRC novo da mesma placa espera {intervalo} s para disparar outra. Um CRC novo que chega durante a releitura entra numa única releitura seguinte, que não espera.\n"
+        "Sem sessão, a releitura começa pelo login: `{metodo_init} {rota_init}` e `{metodo_login} {rota_login}`."
+    ),
+    "snapshot_1": "`{metodo_snapshot}()` sob a trava do aparelho",
+    "snapshot_2": "`{m_status} {r_status}` e `{m_config} {r_config}`,",
+    "snapshot_3": "`{m_sensors} {r_sensors}` e `{m_alarms} {r_alarms}`,",
+    "snapshot_4": "e `{m_users} {r_users}`",
+    "snapshot_resposta": "`{ok_chamada}` de cada rota, lidos como `{tipo_snapshot}`",
+    "estado_1": "numa transação:",
+    "estado_2": "`UPDATE {tabela_aparelhos}`,",
+    "estado_3": "`{tabela_sensores}` e `{tabela_usuarios}`",
+    "nota_estado": (
+        "O `UPDATE` grava `{col_crc}`, `{col_versao}` e `{col_sync}`.\n"
+        "As linhas de `{tabela_sensores}` e `{tabela_usuarios}` são apagadas e regravadas."
+    ),
+    "nota_falha": "Se a releitura falha, o erro só vai para o log: o aparelho já recebeu o `{st_ok}`.",
+    "titulo": "Equalização por {cab_cfg}: o POST do aparelho, a gravação, a resposta e a releitura que atualiza o {banco}",
+}
+
+
+@lidos_uma_vez
+def fatos_equalizacao(fonte: sa.Fonte) -> dict[str, str]:
+    """What the equalizacao figure draws, read from the sources in `fonte`: every name and number is a group of a pattern, none is written here. It starts from what the chamada
+    reads (the routes of the login, the status of an answer, and the premises about the lock and the login of a call) and from what the arquitetura reads (the routes and the headers
+    of the webhook, the registry and the cooldown), and adds its own: the refusals of the webhook, what it stores, what it answers, the re-read and what it writes."""
+    f = fatos_chamada(fonte)
+    f.update(fatos_arquitetura(fonte))
+
+    def ler(rel: str, padrao: str, *nomes: str) -> None:
+        for nome, valor in zip(nomes, fonte.achar(rel, padrao).groups(), strict=True):
+            f[nome] = valor
+
+    def concordar(nome: str, outro: str, onde: str) -> None:
+        if f[nome] != f[outro]:
+            raise sa.Falta(f"{onde}: {f[nome]} here and {f[outro]} there: the figure draws one value, so they have to agree")
+
+    # the webhook: the limit of a body, how far ahead a record may be dated, the digits of the CRC, and each refusal in the order the servlet makes it
+    ler(WEBHOOK, r"static final int MAX_BODY_BYTES = (\d+) \* (\d+);", "corpo_a", "corpo_b")
+    corpo = int(f["corpo_a"]) * int(f["corpo_b"])
+    if corpo % 1024:
+        raise sa.Falta(f"{WEBHOOK}: MAX_BODY_BYTES is {corpo} bytes, which is no whole number of KiB: the figure shows KiB")
+    f["corpo_kib"] = str(corpo // 1024)
+    ler(WEBHOOK, r"private static final long FUTURE_TOLERANCE_SECONDS = (\d+);", "tolerancia")
+    if int(f["tolerancia"]) % 60:
+        raise sa.Falta(f"{WEBHOOK}: FUTURE_TOLERANCE_SECONDS is {f['tolerancia']} s, which is no whole number of minutes: the figure shows minutes")
+    f["tolerancia_min"] = str(int(f["tolerancia"]) // 60)
+    ler(WEBHOOK, r'private static final Pattern CFG_CRC = Pattern\.compile\("\[0-9A-Fa-f\]\{(\d+)\}"\);', "cfg_digitos")
+    ler(WEBHOOK, r'if \(req\.getHeader\("(Origin)"\) != null\) \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "cab_origem", "st_origem", "cod_origem")
+    ler(WEBHOOK, r'if \(!Http\.isJson\(req\.getContentType\(\)\)\) \{(?:\s+//[^\n]*)*\s+Http\.error\(resp, (\d+), "([a-z_]+)", "[^"]*"\s+\+ "\((Content-Type): application/json\)',
+        "st_tipo", "cod_tipo", "cab_tipo")
+    ler(WEBHOOK, r'if \(uid == null\) \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "st_uid", "cod_uid")
+    ler(WEBHOOK, r'if \(incomingCfg == null \|\| !CFG_CRC\.matcher\(incomingCfg\)\.matches\(\)\) \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "st_cfg", "cod_cfg")
+    ler(WEBHOOK, r'private static void tooLarge\(HttpServletResponse resp\) throws IOException \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "st_corpo", "cod_corpo")
+    fonte.exigir(WEBHOOK, r"if \(req\.getContentLengthLong\(\) > MAX_BODY_BYTES\) \{\s+tooLarge\(resp\);", "the figure says a body past MAX_BODY_BYTES is refused by its declared length")
+    fonte.exigir(WEBHOOK, r"readNBytes\(MAX_BODY_BYTES \+ 1\);\s+if \(body\.length > MAX_BODY_BYTES\) \{\s+tooLarge\(resp\);", "the figure says a body past MAX_BODY_BYTES is refused by what is read")
+    ler(WEBHOOK, r'if \(found\.isEmpty\(\)\) \{(?:(?!\n        \}\n)[\s\S])*?Http\.error\(resp, (\d+), "([a-z_]+)",', "st_aparelho", "cod_aparelho")
+    ler(WEBHOOK, r'if \(!sourceMatches\(req\.getRemoteAddr\(\), device\.host\(\)\)\) \{(?:(?!\n        \}\n)[\s\S])*?Http\.error\(resp, (\d+), "([a-z_]+)",', "st_fonte", "cod_fonte")
+    fonte.exigir(WEBHOOK, r"Only the TCP peer address is trusted, never a header\.", "the figure says only the TCP address of the source counts, never a header")
+    ler(WEBHOOK, r'root = Http\.MAPPER\.readTree\(body\);\s+\} catch \(IOException e\) \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "st_json", "cod_json")
+    ler(WEBHOOK, r'if \(root == null \|\| !root\.isArray\(\)\) \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "st_array", "cod_array")
+    # what it stores (the first copy wins, a record that is not valid is skipped and counted), what it answers, and that the answer comes before the re-read
+    ler(WEBHOOK, r"Parsed<Reading> parsed = parseReadings\(root\);\s+stored = repository\.(saveReadings)\(uid, parsed\.items\(\)\);[\s\S]*?\s+equalize\(uid, incomingCfg, device\.cfgCrc\(\)\);"
+                 r'\s+ObjectNode answer = Http\.MAPPER\.createObjectNode\(\);\s+answer\.put\("(status)", "ok"\);\s+answer\.put\("(received)", root\.size\(\)\);'
+                 r'\s+answer\.put\("(stored)", stored\);\s+answer\.put\("(skipped)", skipped\);\s+Http\.json\(resp, (\d+), answer\);',
+        "grava_leitura", "campo_status", "campo_recebido", "campo_gravado", "campo_pulado", "st_ok")
+    ler(WEBHOOK, r"Parsed<AlarmEvent> parsed = parseEvents\(root\);\s+stored = repository\.(saveAlarmEvents)\(uid, parsed\.items\(\)\);", "grava_evento")
+    fonte.exigir(WEBHOOK, r"The first copy of \(device, ts, channel\) wins", "the figure says the first copy of a reading wins")
+    fonte.exigir(WEBHOOK, r"\} catch \(InvalidBody e\) \{\s+skipped\+\+;", "the figure says a record that is not valid is skipped and counted, and the batch is not refused")
+    fonte.exigir(WEBHOOK, r"if \(ts > System\.currentTimeMillis\(\) / 1000 \+ FUTURE_TOLERANCE_SECONDS\) \{\s+throw new InvalidBody\(", "the figure says a record dated too far ahead is one that is not valid")
+    fonte.exigir(WEBHOOK, r"\} catch \(SQLException e\) \{\s+Http\.sqlFailure\(resp, e\);", "the figure says a failure of the database is answered by the HTTP helper")
+    ler(WEBHOOK, r'CompletableFuture<Boolean> future = registry\.(syncIfConfigChangedAsync)\(uid, incomingCfg, knownCfg, store\);\s+// The answer is already on its way when this fails, '
+                 r'so the log is the only place the failure can show up\.\s+future\.whenComplete\(\(ran, error\) -> \{\s+if \(error != null\) \{\s+LOG\.log\(Level\.WARNING, "Equalização de "', "metodo_sync")
+    # the registry: an equal CRC stops there, the cooldown holds the same device back, and the re-read runs in its executor
+    fonte.exigir(REGISTRO, r"if \(incomingCfgCrc == null \|\| incomingCfgCrc\.equalsIgnoreCase\(lastKnownCfgCrc\)\) \{\s+return CompletableFuture\.completedFuture\(false\);",
+                 "the figure says that a CRC equal to the stored one ends it with nothing fetched")
+    fonte.exigir(REGISTRO, r"if \(last != null && \(System\.nanoTime\(\) - last\) < cooldownNanos\) \{\s+return CompletableFuture\.completedFuture\(false\);",
+                 "the figure says a new CRC waits out the cooldown after a re-read")
+    fonte.exigir(REGISTRO, r"lastSyncNanos\.put\(key, System\.nanoTime\(\)\);", "the figure says the cooldown counts from the end of a re-read: the stamp is set when it ends")
+    fonte.exigir(REGISTRO, r"A follow-up is not held back by the \{@linkplain #setSyncCooldown cooldown\}",
+                 "the figure says the one follow-up queued during a re-read does not wait for the cooldown")
+    fonte.exigir(REGISTRO, r"successor\.set\(current\.next\);", "the figure says the follow-up starts when the running re-read ends")
+    fonte.exigir(REGISTRO, r"executor\.execute\(\(\) -> run\(uid, sync\)\);", "the figure says the re-read runs in the executor of the registry, off the thread of the request")
+    ler(REGISTRO, r"DeviceSnapshot snapshot = sync\.client\.(fetchSnapshot)\(\);\s+sync\.onUpdated\.accept\(snapshot\);", "metodo_snapshot_registro")
+    # the client: fetchSnapshot( ) under the lock of the device and the five routes it reads, in its order
+    ler(SC, r"public (DeviceSnapshot) (fetchSnapshot)\(\) \{\s+lock\.lock\(\);\s+try \{\s+DeviceStatus status = getStatus\(\);\s+PinPolicy policy = getPinPolicy\(\);"
+            r"\s+List<SimutSensor> sensors = listSensors\(\);\s+List<SimutUser> users = listUsers\(\);", "tipo_snapshot", "metodo_snapshot")
+    concordar("metodo_snapshot", "metodo_snapshot_registro", f"{SC} and {REGISTRO}: the method the client has and the one the registry calls")
+    ler(SC, r'public DeviceStatus getStatus\(\) \{\s+HttpResponse<String> resp = executeAuthenticated\("(GET)", "(/api/\w+)", null, false\);', "m_status", "r_status")
+    ler(SC, r'public PinPolicy getPinPolicy\(\) \{\s+HttpResponse<String> resp = executeAuthenticated\("(GET)", "(/api/\w+)", null, false\);', "m_config", "r_config")
+    ler(SC, r'public List<SimutSensor> listSensors\(\) \{\s+lock\.lock\(\);\s+try \{\s+HttpResponse<String> sensorsResp = executeAuthenticated\("(GET)", "(/api/\w+)", null, true\);'
+            r'\s+if \(sensorsResp\.statusCode\(\) != \d+\) throw toApiException\(sensorsResp\);\s+HttpResponse<String> alarmsResp = executeAuthenticated\("(GET)", "(/api/\w+)", null, false\);',
+        "m_sensors", "r_sensors", "m_alarms", "r_alarms")
+    ler(SC, r'public List<SimutUser> listUsers\(\) \{\s+HttpResponse<String> resp = executeAuthenticated\("(GET)", "(/api/\w+)", null, false\);', "m_users", "r_users")
+    # the repository: the state in one transaction, and the readings and the events with ON CONFLICT DO NOTHING
+    ler(REPOSITORIO, r'public void saveSnapshot\(String uid, DeviceSnapshot snapshot\) throws SQLException \{\s+inTransaction\(c -> \{(?:(?!\n    \}\n)[\s\S])*?'
+                     r'"UPDATE (\w+) SET (\w+) = \?, (\w+) = \?, (\w+) = now\(\) WHERE uid = \?"(?:(?!\n    \}\n)[\s\S])*?'
+                     r"replaceSensors\(c, uid, snapshot\.sensors\(\)\);\s+replaceUsers\(c, uid, snapshot\.users\(\)\);", "tabela_aparelhos", "col_crc", "col_versao", "col_sync")
+    ler(REPOSITORIO, r'private static void replaceSensors\(Connection c, String uid, List<SimutSensor> sensors\) throws SQLException \{\s+try \(PreparedStatement delete = '
+                     r'c\.prepareStatement\("DELETE FROM (\w+) WHERE device_uid = \?"\)\)', "tabela_sensores")
+    ler(REPOSITORIO, r'private static void replaceUsers\(Connection c, String uid, List<SimutUser> users\) throws SQLException \{\s+try \(PreparedStatement delete = '
+                     r'c\.prepareStatement\("DELETE FROM (\w+) WHERE device_uid = \?"\)\)', "tabela_usuarios")
+    ler(REPOSITORIO, r'public int saveReadings\(String uid, List<Reading> readings\) throws SQLException \{\s+return inTransaction\(c -> \{\s+int inserted = 0;'
+                     r'\s+try \(PreparedStatement ps = c\.prepareStatement\(\s+"INSERT INTO (\w+) \(device_uid, ts, channel, value\) VALUES \(\?, \?, \?, \?\) "\s+\+ "(ON CONFLICT DO NOTHING)"\)\)',
+        "tabela_leituras", "on_conflict")
+    ler(REPOSITORIO, r'public int saveAlarmEvents\(String uid, List<AlarmEvent> events\) throws SQLException \{\s+return inTransaction\(c -> \{\s+int inserted = 0;'
+                     r'\s+try \(PreparedStatement ps = c\.prepareStatement\(\s+"INSERT INTO (\w+) \(device_uid, ts, seq, channel_id, code, val, lo, hi, until_ts, "'
+                     r'\s+\+ "username, raw\) VALUES \(\?, \?, \?, \?, \?, \?, \?, \?, \?, \?, \?::jsonb\) (ON CONFLICT DO NOTHING)"\)\)', "tabela_eventos", "on_conflict_eventos")
+    concordar("on_conflict", "on_conflict_eventos", f"{REPOSITORIO}: the readings and the events")
+    # the helper that answers: the failure of the database is 503 with a Retry-After, or 500 when it is no failure of availability
+    ler(HTTP, r'if \(unavailable\) \{\s+resp\.setHeader\("([A-Za-z-]+)", "(\d+)"\);\s+error\(resp, (\d+), "([a-z_]+)",[\s\S]*?\);\s+\} else \{\s+error\(resp, (\d+), "([a-z_]+)",',
+        "cab_espera_banco", "espera_banco", "st_banco", "cod_banco", "st_interno", "cod_interno")
+    return f
+
+
+# ---- the equalizacao figure ----------------------------------------------------------------------------------------------------------------------------------
+class SequenciaEqualizacao:
+    """A sequence of three lanes, the device at the left, the backend in the middle and the PostgreSQL at the right, drawn as the login's is (a header and a thin line down from
+    each, a request as a solid arrow and an answer as a dashed one with its label above, the accent square of a step on the lane that starts it, notes in a box) and laid out for
+    the README's 832 px: a note is one box as wide as the room between the two outer lines, so that the middle line runs behind it. The rows are kept and drawn at the end,
+    when the lines' length is known, so that the lines go under everything. A note has paragraphs, one for each line of its text."""
+
+    X = {"aparelho": 104, "backend": 456, "banco": 728}
+    LARGURAS = {"aparelho": 144, "backend": 192, "banco": 144}  # the headers are centred on their lines: 32 px of margin at each side of the 832
+    X_NOTA, LARGURA_NOTA = 120, 592  # a note starts 16 px right of the device's line and ends 16 px before the PostgreSQL's
+
+    def __init__(self, s: sa.Svg, cabecalhos: dict[str, str]) -> None:
+        self.s, self.cabecalhos = s, cabecalhos
+        linhas = max(len(sa.quebrar(texto, self.LARGURAS[faixa] - 24)) for faixa, texto in cabecalhos.items())
+        self.h_cabecalho = 16 + 16 * linhas
+        self.y = 16 + self.h_cabecalho + 16  # the rows start 16 px under the headers
+        self.linhas: list[tuple[str, Any, int | None, int, int]] = []  # (kind, its data, the step's number, y, y of the arrow)
+
+    def mensagem(self, tipo: str, de: str, para: str, itens: Sequence[sa.Runs], numero: int | None = None) -> None:
+        """A request ("pedido", solid) or an answer ("resposta", dashed) from the lane `de` to the lane `para`, its label over the arrow: the lines are runs."""
+        y_seta = self.y + 16 * len(itens) + 8  # the labels' lines, then the arrow 12 px under the last baseline, then 12 px to the next row
+        self.linhas.append((tipo, (de, para, itens), numero, self.y, y_seta))
+        self.y = y_seta + 12
+
+    def nota(self, texto: str) -> None:
+        linhas: list[sa.Runs] = []
+        for paragrafo in texto.split("\n"):
+            linhas += sa.quebrar_runs(sa.runs_de(paragrafo), self.LARGURA_NOTA - 24)
+        self.linhas.append(("nota", linhas, None, self.y, self.y + 16))
+        self.y += 16 + 16 * len(linhas) + 12
+
+    def _marca(self, x: int, y: int, numero: int) -> None:
+        self.s.caixa(x - 8, y - 8, 16, 16, "dg-caixa-acento", 6)
+        self.s.texto(x, y + 4, str(numero), "dg-n dg-b dg-sobre-acento", "middle")
+
+    def desenhar(self) -> None:
+        s = self.s
+        for faixa, texto in self.cabecalhos.items():
+            w = self.LARGURAS[faixa]
+            sa.bloco(s, self.X[faixa] - w // 2, 16, w, [(texto, "dg-t dg-b")], altura=self.h_cabecalho)
+        fim = self.y
+        for x in self.X.values():
+            s.linha([(x, 16 + self.h_cabecalho), (x, fim)], "dg-fio-fino")
+        for tipo, dados, numero, y, y_seta in self.linhas:
+            if tipo == "nota":
+                sa.bloco(s, self.X_NOTA, y, self.LARGURA_NOTA, [(linha, "dg-n") for linha in dados], "dg-caixa-2", 6)
+                continue
+            de, para, itens = dados
+            x_de, x_para = self.X[de], self.X[para]
+            sa.rotulo(s, min(x_de, x_para) + 24, y + 12, itens, max(x_de, x_para) - 8)
+            ponta = x_de + ((8 if x_para > x_de else -8) if numero else 0)
+            s.seta([(ponta, y_seta), (x_para, y_seta)], "dg-fio" if tipo == "pedido" else "dg-fio-tracejado", "dg-ponta")
+            if numero:
+                self._marca(x_de, y_seta, numero)
+
+
+def desenhar_equalizacao(fonte: sa.Fonte, tema_css: TemaCss) -> str:
+    """The SVG of the equalizacao figure, its <style> being `tema_css(the classes it uses)`. The path of one POST of a device: the refusals, the storing, the answer that comes
+    before the re-read, the comparison of the CRC, the SDK reading the device and the state written in one transaction."""
+    f = fatos_equalizacao(fonte)
+    t = {chave: texto.format(**f) for chave, texto in TEXTOS_EQUALIZACAO.items()}
+    s = sa.SvgReadme("equalizacao")
+    q = SequenciaEqualizacao(s, {"aparelho": t["aparelho"], "backend": t["backend"], "banco": t["banco"]})
+
+    def itens(*chaves: str) -> list[sa.Runs]:
+        return [sa.runs_de(t[chave]) for chave in chaves]
+
+    q.mensagem("pedido", "aparelho", "backend", itens("post_1", "post_2", "post_3", "post_4"), 1)
+    q.nota(t["nota_recusas"])
+    q.mensagem("pedido", "backend", "banco", itens("grava_1", "grava_2", "grava_3"), 2)
+    q.nota(t["nota_gravacao"])
+    q.mensagem("resposta", "backend", "aparelho", itens("resposta"))
+    q.nota(t["nota_cfg"])
+    q.mensagem("pedido", "backend", "aparelho", itens("snapshot_1", "snapshot_2", "snapshot_3", "snapshot_4"), 3)
+    q.mensagem("resposta", "aparelho", "backend", itens("snapshot_resposta"))
+    q.mensagem("pedido", "backend", "banco", itens("estado_1", "estado_2", "estado_3"), 4)
+    q.nota(t["nota_estado"])
+    q.nota(t["nota_falha"])
+    q.desenhar()
+    usadas = set(s.pontas)
+    for m in re.finditer(r'class="([^"]+)"', "\n".join(s.corpo)):
+        usadas.update(m.group(1).split())
+    return s.render(t["titulo"], tema_css(usadas))
+
+
 # ---- the table -----------------------------------------------------------------------------------------------------------------------------------------------
 # The places of each figure, in the order they stand in the documents; within a section the pictures follow the order of this table (arquitetura, login, chamada, equalizacao).
 FIGURAS: tuple[Figura, ...] = (
@@ -790,6 +1051,33 @@ FIGURAS: tuple[Figura, ...] = (
         "refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com "
         "SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException.",
         desenhar_chamada,
+    ),
+    Figura(
+        "equalizacao",
+        (
+            Lugar("README.md", "## Arquitetura"),
+            Lugar("README.md", "## Foco da integração"),
+            Lugar("docs/MANUAL.md", "## 1. Visão geral e arquitetura de integração"),
+            Lugar("docs/MANUAL.md", "### O que o `SimutClient` e o `SimutClientRegistry` fazem internamente por você"),
+            Lugar("docs/MANUAL.md", "### Fluxo de equalização via `X-SIMUT-Cfg`"),
+            Lugar("docs/MANUAL.md", "### 6.1 Autenticação e troca de senha"),
+            Lugar("docs/MANUAL.md", "## 7. Tratamento de erros e mapeamento para a API do React"),
+            Lugar("docs/MANUAL.md", "### Rotas de simulação e injeção de falhas (`/_sim/*`)"),
+            Lugar("docs/MANUAL.md", "### Checklist antes de ir para produção"),
+            Lugar("examples/tomcat11-postgresql/README.md", "## O que ele faz"),
+            Lugar("examples/tomcat11-postgresql/README.md", "### 7. Aponte os aparelhos para o servidor"),
+            Lugar("examples/tomcat11-postgresql/README.md", "## Experimentar sem placa"),
+            Lugar("examples/tomcat11-postgresql/README.md", "## Problemas comuns"),
+            Lugar("java/README.md", "## O que ela resolve"),
+            Lugar("SECURITY.md", "## Modelo de ameaça e boas práticas de integração"),
+            Lugar("simulator/README.md", "## Endpoints de teste e injeção de falha (`/_sim/*`)"),
+            Lugar("lab/README.md", "## Experimentos recomendados na tela"),
+        ),
+        "Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, "
+        "com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; "
+        "se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, "
+        "em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação.",
+        desenhar_equalizacao,
     ),
 )
 
@@ -937,9 +1225,14 @@ FORMATO = re.compile(
 )
 
 
-def secao_de(texto: str, titulo: str) -> str | None:
-    """The body of the section whose heading line is `titulo`: the lines up to the next heading of any level (a line inside a code fence is no heading), or None."""
-    achou, cerca, corpo = False, "", []
+@functools.lru_cache(maxsize=128)
+def _secoes(texto: str) -> dict[str, str]:
+    """{heading line, right-stripped: the body of its section} for every heading of `texto` outside a code fence, the first one winning when a heading stands twice. A body is the
+    lines from the heading to the next heading of any level, fence lines included. A document is split once, however many places of FIGURAS ask for a section of it."""
+    secoes: dict[str, str] = {}
+    titulo: str | None = None
+    corpo: list[str] = []
+    cerca = ""
     for linha in texto.split("\n"):
         m = CERCA.match(linha)
         if cerca:
@@ -948,14 +1241,20 @@ def secao_de(texto: str, titulo: str) -> str | None:
         elif m:
             cerca = m.group(1)
         elif CABECALHO.match(linha):
-            if achou:
-                break
-            if linha.rstrip() == titulo:
-                achou = True
-                continue
-        if achou:
+            if titulo is not None:
+                secoes.setdefault(titulo, "\n".join(corpo))
+            titulo, corpo = linha.rstrip(), []
+            continue
+        if titulo is not None:
             corpo.append(linha)
-    return "\n".join(corpo) if achou else None
+    if titulo is not None:
+        secoes.setdefault(titulo, "\n".join(corpo))
+    return secoes
+
+
+def secao_de(texto: str, titulo: str) -> str | None:
+    """The body of the section whose heading line is `titulo`: the lines up to the next heading of any level (a line inside a code fence is no heading), or None."""
+    return _secoes(texto).get(titulo)
 
 
 def conferir_lugar(fig: Figura, documento: str, secao: str, texto: str) -> list[str]:

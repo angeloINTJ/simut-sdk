@@ -47,6 +47,14 @@ Cada recusa vai para o log, uma linha por minuto para cada origem e motivo; as r
 
 A resposta ao aparelho não espera a releitura: contra um aparelho falso que leva 6 s para responder, o POST que dispara a releitura foi respondido em 4 ms. Depois de cada releitura, o registry segura a próxima do mesmo aparelho por 5 s; mudanças que chegam durante uma releitura viram uma só releitura em seguida.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/equalizacao-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/equalizacao.svg">
+  <img src="../../docs/images/equalizacao.svg" alt="Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação." width="832">
+</picture>
+
+Onde a resposta fica na ordem: o webhook grava e responde antes da releitura, que roda depois, fora da thread do pedido. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 ## O que fica por sua conta
 
 <picture>
@@ -202,6 +210,14 @@ No log, `SIMUT backend pronto: 1 de 1 aparelho(s) registrado(s)` diz que a aplic
 
 Cada aparelho precisa mandar a telemetria em JSON para o servidor, na porta do Tomcat e no caminho `/simut/webhook/simut`, com a 2ª linha de alarmes ligada e o caminho dela vazio: assim ela usa o da telemetria seguido de `/alarm`. Isso se configura na interface web do aparelho ou pela API. O console serial é só de emergência e não tem esses comandos: numa Pico W com o firmware `3.0.4-pro`, `conf tel ...` respondeu "Comando desconhecido" (bancada de 2026-12-10).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/equalizacao-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/equalizacao.svg">
+  <img src="../../docs/images/equalizacao.svg" alt="Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação." width="832">
+</picture>
+
+O que cada aparelho dispara depois de apontado para o servidor: cada `POST` leva `X-SIMUT-Uid` e `X-SIMUT-Cfg`, e o backend relê o aparelho quando o CRC difere do guardado. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 Pela API, com o SDK e a conta de serviço (a máscara `7945` inclui `SYS_CONFIG`), uma vez por aparelho:
 
 ```java
@@ -238,6 +254,14 @@ python3 simulator/simut_sim.py --port 18081 --uid SIMU000000000001 \
 </picture>
 
 O login do `SimutClient` no aparelho: o `nonce` e o serial, o SHA-256 da senha, a sessão `SIMUTSESS` e o logout. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/equalizacao-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/equalizacao.svg">
+  <img src="../../docs/images/equalizacao.svg" alt="Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação." width="832">
+</picture>
+
+O que o lote de teste percorre no servidor: a gravação, a resposta e, se o `X-SIMUT-Cfg` difere do guardado, a releitura do simulador pelo SDK. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 Cadastre-o com `('SIMU000000000001', '127.0.0.1', 18081, false)`, publique de novo e mande um lote como o aparelho faria (o simulador não envia telemetria sozinho):
 
@@ -413,6 +437,14 @@ Se o login falha, a causa está num destes pontos: o serial diferente do esperad
 </picture>
 
 Se a chamada falha depois do login, a causa está num destes pontos: o prazo ou o teto de tamanho da resposta, as esperas do `Retry-After` esgotadas, ou o status que o aparelho devolveu. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/equalizacao-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/equalizacao.svg">
+  <img src="../../docs/images/equalizacao.svg" alt="Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação." width="832">
+</picture>
+
+Se a equalização falha, a causa está num destes pontos: a recusa do webhook, com seu status e seu código, o banco indisponível ou a releitura que só deixa rastro no log. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 | Sintoma | Causa | O que fazer |
 |---|---|---|
