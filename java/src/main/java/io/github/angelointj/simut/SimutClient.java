@@ -126,6 +126,12 @@ public final class SimutClient implements AutoCloseable {
      */
     private volatile String expectedSerial;
 
+    /**
+     * Creates a client backed by an {@link HttpClient} that it creates itself (HTTP/1.1, never following redirects)
+     * and, on Java 21 and newer, closes in {@link #close()}.
+     *
+     * @param config how to reach the device and with which service account; must not be {@code null}
+     */
     public SimutClient(SimutConfig config) {
         this(config, HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
@@ -137,6 +143,11 @@ public final class SimutClient implements AutoCloseable {
      * Creates a client backed by a caller-supplied {@link HttpClient}.
      * Useful for sharing a single {@code HttpClient} across many devices or providing
      * a custom {@code SSLContext} for internal/self-signed device certificates.
+     *
+     * @param config how to reach the device and with which service account; must not be {@code null}
+     * @param http the client that sends the requests; {@link #close()} leaves it open; must not be {@code null}
+     * @throws IllegalArgumentException if {@code http} follows redirects, since a redirect would carry the password
+     *     hash to another host
      */
     public SimutClient(SimutConfig config, HttpClient http) {
         this(config, refuseRedirects(http), false);
@@ -198,6 +209,11 @@ public final class SimutClient implements AutoCloseable {
         return http;
     }
 
+    /**
+     * Returns the configuration this client was created with.
+     *
+     * @return the configuration given to the constructor
+     */
     public SimutConfig getConfig() {
         return config;
     }
@@ -207,6 +223,8 @@ public final class SimutClient implements AutoCloseable {
      *
      * @return {@code true} if login succeeded and redirect is {@code "/"},
      *         {@code false} if a forced password change is pending ({@code "/force_chpass"}).
+     * @throws SimutAuthException if the device refuses the login, for example with a wrong password or a lockout
+     * @throws SimutException if the device cannot be reached or the client is closed
      */
     public boolean login() {
         lock.lock();
@@ -274,6 +292,12 @@ public final class SimutClient implements AutoCloseable {
      * sends the change again. A second 403 means nothing is pending and is thrown as {@link SimutApiException} with status
      * 403, as before; the price of that case is one more login, because then the two answers cannot be told apart. A 403 on
      * a session this very call opened is thrown at once: that session is live, so nothing is pending.
+     *
+     * @param newPassword the new password: at least 8 characters, with an ASCII letter and an ASCII digit, no control
+     *     character and none above U+00FF; must not be {@code null}
+     * @throws IllegalArgumentException if {@code newPassword} breaks those rules; nothing is sent
+     * @throws SimutApiException with status 403 if the account has no password change pending
+     * @throws SimutException if the request fails, the device answers with another error or the client is closed
      */
     public void changeForcedPassword(String newPassword) {
         Objects.requireNonNull(newPassword, "newPassword is required");
@@ -307,7 +331,19 @@ public final class SimutClient implements AutoCloseable {
         }
     }
 
-    /** Pre-auth voluntary password change ({@code POST /api/login_chpass}). */
+    /**
+     * Pre-auth voluntary password change ({@code POST /api/login_chpass}).
+     *
+     * <p>When {@code username} is this client's own account (compared exactly, case included), the client then
+     * uses the new password and logs in again on its next call.
+     *
+     * @param username the account whose password changes; must not be {@code null}
+     * @param oldPassword the current password of that account; must not be {@code null}
+     * @param newPassword the new password, under the rules of {@link #changeForcedPassword(String)}; not {@code null}
+     * @throws IllegalArgumentException if {@code newPassword} breaks those rules; nothing is sent
+     * @throws SimutAuthException if the device refuses the change, for example with a wrong old password or a lockout
+     * @throws SimutException if the device cannot be reached or sends an answer the client cannot read
+     */
     public void changePassword(String username, String oldPassword, String newPassword) {
         Objects.requireNonNull(username, "username is required");
         Objects.requireNonNull(oldPassword, "oldPassword is required");
@@ -336,6 +372,12 @@ public final class SimutClient implements AutoCloseable {
         }
     }
 
+    /**
+     * Lists the user accounts of the device ({@code GET /api/users}).
+     *
+     * @return the accounts, as an unmodifiable list
+     * @throws SimutException if the request fails, the device answers with an error or the client is closed
+     */
     public List<SimutUser> listUsers() {
         HttpResponse<String> resp = executeAuthenticated("GET", "/api/users", null, false);
         if (resp.statusCode() != 200) throw toApiException(resp);
@@ -349,6 +391,13 @@ public final class SimutClient implements AutoCloseable {
         return Collections.unmodifiableList(users);
     }
 
+    /**
+     * Reads the panel PIN policy the device enforces ({@code GET /api/config}).
+     *
+     * @return the policy; a field the device omits takes the default documented in {@link PinPolicy}
+     * @throws SimutApiException with status 403 if the account lacks {@link SimutPermissions#SYS_CONFIG}
+     * @throws SimutException if the request fails, the device answers with another error or the client is closed
+     */
     public PinPolicy getPinPolicy() {
         HttpResponse<String> resp = executeAuthenticated("GET", "/api/config", null, false);
         if (resp.statusCode() != 200) throw toApiException(resp);
@@ -364,6 +413,19 @@ public final class SimutClient implements AutoCloseable {
      * Creates a new user account and returns its one-time temporary password.
      * If {@code pin} is provided and the device rejects {@code users.pin}, the account
      * is still created without a PIN and {@link CreatedUser#pinRejected()} is {@code true}.
+     *
+     * @param name the account name: 1 to 15 UTF-8 bytes once trimmed, with no control character, lone surrogate,
+     *     double quote, backslash, closing bracket or closing brace; must not be {@code null}
+     * @param perms the permission bits of the account, as in {@link SimutPermissions}
+     * @param pin the panel PIN, or {@code null} or empty for an account without one; it is checked against the
+     *     device's PIN policy or, if the account cannot read that policy, must be made of {@code [0-9A-Za-z]}
+     * @return the account name and its one-time temporary password, and whether the device refused the PIN
+     * @throws IllegalArgumentException if {@code name} is not acceptable, or the account cannot read the PIN policy
+     *     and {@code pin} is blank or has a character outside {@code [0-9A-Za-z]}
+     * @throws SimutRejectedException if the device creates no account, for example for {@code perms} outside the
+     *     caller's mask
+     * @throws SimutException if {@code pin} does not match the PIN policy, the request fails, the device answers with
+     *     an error or the client is closed
      */
     public CreatedUser createUser(String name, int perms, String pin) {
         Objects.requireNonNull(name, "name is required");
@@ -384,6 +446,19 @@ public final class SimutClient implements AutoCloseable {
         return new CreatedUser(cred.username(), cred.password(), pinRejected);
     }
 
+    /**
+     * Sets a user's panel PIN and waits for the device to come back if it reboots; the same as
+     * {@link #setUserPin(int, String, boolean)} with {@code waitForReboot} set to {@code true}.
+     *
+     * @param userId the id of the account, as in {@link SimutUser#id()}
+     * @param pin the new PIN, checked against the device's PIN policy; must not be {@code null}
+     * @return the result of the commit
+     * @throws IllegalArgumentException if the account cannot read the PIN policy and {@code pin} is blank or has a
+     *     character outside {@code [0-9A-Za-z]}
+     * @throws SimutRejectedException if the device refuses the PIN
+     * @throws SimutException if {@code pin} does not match the PIN policy, the request fails, the client is closed or
+     *     the device is not back online within {@link SimutConfig#rebootTimeout()}
+     */
     public CommitResult setUserPin(int userId, String pin) {
         return setUserPin(userId, pin, true);
     }
@@ -392,6 +467,16 @@ public final class SimutClient implements AutoCloseable {
      * Sets a user's panel PIN. Setting the admin's ({@code id=0}) first non-factory PIN
      * triggers a device reboot ({@code reboot_for: ["web"]}); when {@code waitForReboot}
      * is {@code true}, this method waits until the device is back online.
+     *
+     * @param userId the id of the account, as in {@link SimutUser#id()}
+     * @param pin the new PIN, checked against the device's PIN policy; must not be {@code null}
+     * @param waitForReboot whether to wait for the device to come back online when the commit reboots it
+     * @return the result of the commit
+     * @throws IllegalArgumentException if the account cannot read the PIN policy and {@code pin} is blank or has a
+     *     character outside {@code [0-9A-Za-z]}
+     * @throws SimutRejectedException if the device refuses the PIN
+     * @throws SimutException if {@code pin} does not match the PIN policy, the request fails, the client is closed or
+     *     the device is not back online within {@link SimutConfig#rebootTimeout()}
      */
     public CommitResult setUserPin(int userId, String pin, boolean waitForReboot) {
         Objects.requireNonNull(pin, "pin is required (use clearUserPin to remove)");
@@ -410,6 +495,13 @@ public final class SimutClient implements AutoCloseable {
         return res;
     }
 
+    /**
+     * Removes the panel PIN of a user.
+     *
+     * @param userId the id of the account, as in {@link SimutUser#id()}
+     * @throws SimutRejectedException if the device refuses the removal
+     * @throws SimutException if the request fails, the device answers with an error or the client is closed
+     */
     public void clearUserPin(int userId) {
         Map<String, Object> action = new LinkedHashMap<>();
         action.put("type", "pin");
@@ -421,6 +513,14 @@ public final class SimutClient implements AutoCloseable {
         }
     }
 
+    /**
+     * Resets the password of a user: the device issues a new one-time temporary password.
+     *
+     * @param userId the id of the account, as in {@link SimutUser#id()}
+     * @return the account name and its temporary password, which the device returns only once
+     * @throws SimutRejectedException if the device refuses the reset or issues no credential
+     * @throws SimutException if the request fails, the device answers with an error or the client is closed
+     */
     public IssuedCredential resetUserPassword(int userId) {
         Map<String, Object> action = Map.of("type", "reset", "id", userId);
         CommitResult res = commitAll(SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action)))), false, false, false);
@@ -430,6 +530,13 @@ public final class SimutClient implements AutoCloseable {
         return res.creds().get(0);
     }
 
+    /**
+     * Deletes a user account.
+     *
+     * @param userId the id of the account, as in {@link SimutUser#id()}
+     * @throws SimutRejectedException if the device refuses the deletion
+     * @throws SimutException if the request fails, the device answers with an error or the client is closed
+     */
     public void deleteUser(int userId) {
         Map<String, Object> action = Map.of("type", "del", "id", userId);
         CommitResult res = commitAll(SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action)))), false, false, false);
@@ -448,6 +555,19 @@ public final class SimutClient implements AutoCloseable {
      * the payload is first validated with {@code _dry=1}; the live commit is only sent if the dry run has
      * no rejection other than {@code users.pin} (a rejected PIN still creates the account, see
      * {@link CreatedUser#pinRejected()}).
+     *
+     * @param userId the id of the account to re-create, as in {@link SimutUser#id()}
+     * @param name the name of the new account, which must not be {@code null}; the rules of
+     *     {@link #createUser(String, int, String)} apply
+     * @param newPerms the permission bits of the new account, as in {@link SimutPermissions}
+     * @param pin the panel PIN of the new account, or {@code null} or empty for none, as in {@code createUser}
+     * @return the account name and its new one-time temporary password, and whether the device refused the PIN
+     * @throws IllegalArgumentException if {@code name} is not acceptable, or the account cannot read the PIN policy
+     *     and {@code pin} is blank or has a character outside {@code [0-9A-Za-z]}
+     * @throws SimutRejectedException if the device rejects the dry run, which leaves the account untouched, or the
+     *     commit itself
+     * @throws SimutException if {@code pin} does not match the PIN policy, the request fails, the device answers with
+     *     an error or the client is closed
      */
     public CreatedUser updateUserPermissions(int userId, String name, int newPerms, String pin) {
         Objects.requireNonNull(name, "name is required");
@@ -484,6 +604,12 @@ public final class SimutClient implements AutoCloseable {
         }
     }
 
+    /**
+     * Reads the identity, health and live sensor readings of the device ({@code GET /api/status}).
+     *
+     * @return the status of the device
+     * @throws SimutException if the request fails, the device answers with an error or the client is closed
+     */
     public DeviceStatus getStatus() {
         HttpResponse<String> resp = executeAuthenticated("GET", "/api/status", null, false);
         if (resp.statusCode() != 200) throw toApiException(resp);
@@ -521,6 +647,9 @@ public final class SimutClient implements AutoCloseable {
     /**
      * Returns all 16 sensor slots merged with live alarm/maintenance state from {@code /api/alarms}.
      * Holds the device lock across both calls so concurrent threads cannot interleave requests.
+     *
+     * @return the sensor slots, as an unmodifiable list
+     * @throws SimutException if a request fails, the device answers with an error or the client is closed
      */
     public List<SimutSensor> listSensors() {
         lock.lock();
@@ -598,7 +727,12 @@ public final class SimutClient implements AutoCloseable {
      * timeout is looked at, so a very short positive {@code timeout} (or one that the wait for another scan has used up)
      * still gets the result of a scan that is already done, and a timeout only otherwise.
      *
+     * @param timeout how long to wait for another scan and then poll for the result, counted from the call;
+     *     {@code null} means 15 s
+     * @return the sensors found, as an unmodifiable list that is empty when the scan finds none
      * @throws IllegalArgumentException if {@code timeout} is zero or negative
+     * @throws SimutException if the scan does not end within {@code timeout}, the wait is interrupted, a request
+     *     fails, the device answers with an error or the client is closed
      */
     public List<ScanFoundSensor> scanSensors(Duration timeout) {
         Duration effective = timeout != null ? timeout : Duration.ofSeconds(15);
@@ -666,6 +800,16 @@ public final class SimutClient implements AutoCloseable {
      * Note: changing sensor names via {@code slots} reboots the device. Furthermore, paired DS18B20 sensors
      * reload their {@code friendlyName} from {@code /calib.csv} on boot — use {@link #renameSensorsLive(Map)}
      * ({@code POST /api/calib}, {@code PERM_CALIB}) to rename paired DS18B20s live and persist across reboots.
+     *
+     * @param namesBySlot the new name of each slot to rename, keyed by slot (0..15); must not be {@code null} or empty
+     * @param waitForReboot whether to wait for the device to come back online when the commit reboots it
+     * @return the result of the commit; a name the device refuses is listed in {@link CommitResult#rejected()}
+     *     and is not thrown
+     * @throws IllegalArgumentException if {@code namesBySlot} is null or empty, a slot is outside 0..15 or a name is
+     *     not 1 to 31 UTF-8 bytes without control characters, commas, double quotes, backslashes or lone surrogates;
+     *     nothing is sent
+     * @throws SimutException if the request fails, the device answers with an error, the client is closed or the
+     *     device is not back online within {@link SimutConfig#rebootTimeout()}
      */
     public CommitResult renameSensors(Map<Integer, String> namesBySlot, boolean waitForReboot) {
         if (namesBySlot == null || namesBySlot.isEmpty()) {
@@ -698,6 +842,13 @@ public final class SimutClient implements AutoCloseable {
      * <p>A slot with no active sensor is skipped by the firmware (WebManager_Calib.cpp, v3.0.4-pro) and the call still
      * answers 200: nothing is renamed and nothing says so. The SDK does not ask the device first, which would be one more
      * request; check with {@link #listSensors()} ({@link SimutSensor#active()}) which slots hold an active sensor.
+     *
+     * @param namesBySlot the new name of each slot to rename, keyed by slot (0..15); must not be {@code null} or empty
+     * @throws IllegalArgumentException if {@code namesBySlot} is null or empty, a slot is outside 0..15 or a name is
+     *     not 1 to 31 UTF-8 bytes without control characters, commas, double quotes, backslashes or lone surrogates;
+     *     nothing is sent
+     * @throws SimutException if the request fails, the device answers with an error (for example when the account
+     *     lacks {@code CALIB} or the device clock is not synced) or the client is closed
      */
     public void renameSensorsLive(Map<Integer, String> namesBySlot) {
         if (namesBySlot == null || namesBySlot.isEmpty()) {
@@ -737,6 +888,15 @@ public final class SimutClient implements AutoCloseable {
      * {@code rejected}. The SDK cannot refuse it without asking the device first (one more request); check with
      * {@link #listSensors()} ({@link SimutSensor#active()}) which slots hold an active sensor. The same goes for
      * {@link #setMaintenance(int, int)} and {@link #setAlarmEnabled(int, boolean)}, which call this method.
+     *
+     * @param updates the changes to apply, each naming its slot; must not be {@code null} or empty
+     * @return the result of the commit
+     * @throws IllegalArgumentException if {@code updates} is null or empty, a slot is outside 0..15, a
+     *     {@code maintSeconds} is outside {@code 0..}{@link #MAINT_MAX_SEC} or a limit cannot be written in 15 digits;
+     *     nothing is sent
+     * @throws SimutRejectedException if the device rejects any item, while it may still apply the others; see
+     *     {@link SimutRejectedException#getCommitResult()}
+     * @throws SimutException if the request fails, the device answers with an error or the client is closed
      */
     public CommitResult updateAlarms(List<AlarmLimitsUpdate> updates) {
         if (updates == null || updates.isEmpty()) {
@@ -780,6 +940,13 @@ public final class SimutClient implements AutoCloseable {
      * Opens (above 0, up to {@link #MAINT_MAX_SEC}) or ends (0) the maintenance window of one slot; see
      * {@link #updateAlarms(List)}. A slot with no active sensor is ignored by the firmware with a 200, nothing applied and
      * nothing in {@code rejected}: check with {@link #listSensors()} ({@link SimutSensor#active()}).
+     *
+     * @param slot the sensor slot, from 0 to 15
+     * @param durationSeconds the length of the window in seconds, up to {@link #MAINT_MAX_SEC}, or 0 to end it
+     * @return the result of the commit
+     * @throws IllegalArgumentException if {@code slot} or {@code durationSeconds} is out of range; nothing is sent
+     * @throws SimutRejectedException if the device rejects the update, as in {@link #updateAlarms(List)}
+     * @throws SimutException if the request fails, the device answers with an error or the client is closed
      */
     public CommitResult setMaintenance(int slot, int durationSeconds) {
         return updateAlarms(List.of(AlarmLimitsUpdate.forSlot(slot).maintSeconds(durationSeconds).build()));
@@ -789,12 +956,24 @@ public final class SimutClient implements AutoCloseable {
      * Turns the alarms of one slot on or off; see {@link #updateAlarms(List)}. A slot with no active sensor is ignored by the
      * firmware with a 200, nothing applied and nothing in {@code rejected}: check with {@link #listSensors()}
      * ({@link SimutSensor#active()}).
+     *
+     * @param slot the sensor slot, from 0 to 15
+     * @param enabled {@code true} to turn the alarms of the slot on, {@code false} to turn them off
+     * @return the result of the commit
+     * @throws IllegalArgumentException if {@code slot} is outside 0..15; nothing is sent
+     * @throws SimutRejectedException if the device rejects the update, as in {@link #updateAlarms(List)}
+     * @throws SimutException if the request fails, the device answers with an error or the client is closed
      */
     public CommitResult setAlarmEnabled(int slot, boolean enabled) {
         return updateAlarms(List.of(AlarmLimitsUpdate.forSlot(slot).active(enabled).build()));
     }
 
-    /** Fetches status, PIN policy, sensors, and users atomically under the device lock. */
+    /**
+     * Fetches status, PIN policy, sensors, and users atomically under the device lock.
+     *
+     * @return the four readings together
+     * @throws SimutException if a request fails, the device answers with an error or the client is closed
+     */
     public DeviceSnapshot fetchSnapshot() {
         lock.lock();
         try {
@@ -851,7 +1030,17 @@ public final class SimutClient implements AutoCloseable {
         return trimmed.toUpperCase(java.util.Locale.ROOT);
     }
 
-    /** Raw {@code POST /api/commit_all} wrapper. */
+    /**
+     * Raw {@code POST /api/commit_all} wrapper.
+     *
+     * @param payloadJson the {@code _payload} JSON, at most 6144 UTF-8 bytes; must not be {@code null}
+     * @param dry whether to only simulate the commit ({@code _dry=1}): the device validates it and writes nothing
+     * @param noSave whether to apply the commit in RAM only ({@code _nosave=1}), without saving it
+     * @param forceReboot whether to save and force a reboot ({@code _reboot=1}) even if the changes apply live
+     * @return the device's answer; fields it refused are in {@link CommitResult#rejected()}, not thrown here
+     * @throws IllegalArgumentException if {@code payloadJson} is longer than 6144 UTF-8 bytes; nothing is sent
+     * @throws SimutException if the request fails, the device answers with an error or the client is closed
+     */
     public CommitResult commitAll(String payloadJson, boolean dry, boolean noSave, boolean forceReboot) {
         Objects.requireNonNull(payloadJson, "payloadJson is required");
         if (payloadJson.getBytes(StandardCharsets.UTF_8).length > 6144) {
@@ -897,6 +1086,10 @@ public final class SimutClient implements AutoCloseable {
      *
      * <p>The device is always probed once, even when {@code timeout} is zero, negative or one nanosecond: the deadline
      * bounds the waiting between probes, not the first one, so a device that is up is never reported as not coming back.
+     *
+     * @param timeout how long to wait, or {@code null} for {@link SimutConfig#rebootTimeout()}
+     * @throws SimutException if the device is not back within {@code timeout}, the wait is interrupted or the client
+     *     is closed
      */
     public void waitForOnline(Duration timeout) {
         Duration effective = timeout != null ? timeout : config.rebootTimeout();
@@ -1549,6 +1742,10 @@ public final class SimutClient implements AutoCloseable {
      * Computes lowercase SHA-256 hex over the Latin-1 (ISO-8859-1) bytes of {@code plain}.
      * Rejects characters above U+00FF (e.g. {@code €} or emoji), matching SIMUT firmware
      * {@code passwordPolicyOk} instead of silently substituting {@code '?'}.
+     *
+     * @param plain the text to hash; must not be {@code null}
+     * @return the 64 lowercase hex digits of the hash
+     * @throws IllegalArgumentException if {@code plain} has a character above U+00FF
      */
     public static String sha256Latin1Hex(String plain) {
         Objects.requireNonNull(plain, "plain is required");

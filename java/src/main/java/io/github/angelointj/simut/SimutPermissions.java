@@ -7,21 +7,36 @@ import java.util.List;
  * Bitmask constants and helpers for SIMUT user permissions.
  */
 public final class SimutPermissions {
+    /** Permission to read the dashboard and the device status. */
     public static final int DASHBOARD = 0x0001;
+    /** Permission to read the history. */
     public static final int HISTORY = 0x0002;
+    /** Permission to read the system logs. */
     public static final int LOGS = 0x0004;
+    /** Permission to read and change the system configuration. */
     public static final int SYS_CONFIG = 0x0008;
+    /** Permission to change the network, Wi-Fi and server configuration. */
     public static final int NET_CONFIG = 0x0010;
+    /** Permission to read files. */
     public static final int FILE_READ = 0x0020;
+    /** Permission to upload files, including OTA updates. */
     public static final int FILE_UPLOAD = 0x0040;
+    /** Permission to delete files. */
     public static final int FILE_DELETE = 0x0080;
+    /** Permission to manage users: create, edit, remove, and reset their passwords and PINs. */
     public static final int USER_MGR = 0x0100;
+    /** Permission to calibrate sensors and to write {@code /api/calib}, such as live sensor renames. */
     public static final int CALIB = 0x0200;
+    /** Permission to edit the alarm limits. */
     public static final int ALARM_LIMITS = 0x0400;
+    /** Permission to block and unblock alarms. */
     public static final int ALARM_BLOCK = 0x0800;
+    /** Permission to use the maintenance mode, which opens maintenance windows. */
     public static final int MAINT = 0x1000;
 
+    /** Mask with every permission bit that has a constant, {@code 0x1FFF} (8191). */
     public static final int ALL_BITS = 0x1FFF;
+    /** Mask of the full administrator: {@code 0xFFFF} (65535), which also sets the bits that have no constant. */
     public static final int FULL_ADMIN = 0xFFFF;
 
     /** Recommended service-account mask (7433) able to manage users, panel roles, sensors, and alarms. */
@@ -40,12 +55,24 @@ public final class SimutPermissions {
     private SimutPermissions() {
     }
 
-    /** Returns true if every bit in {@code requested} is present in {@code caller}. */
+    /**
+     * Returns true if every bit in {@code requested} is present in {@code caller}.
+     *
+     * @param requested the permission mask to grant
+     * @param caller the permission mask of the account that grants it, which can only grant bits it holds
+     * @return {@code true} if {@code caller} holds every bit of {@code requested}
+     */
     public static boolean isSubset(int requested, int caller) {
         return (requested & ~caller) == 0;
     }
 
-    /** Human-readable list of permission names enabled in {@code mask}. */
+    /**
+     * Human-readable list of permission names enabled in {@code mask}.
+     *
+     * @param mask the permission mask to describe
+     * @return the names of the known bits set in {@code mask}, in bit order;
+     *     only {@code "FULL_ADMIN"} when {@code mask} is {@link #FULL_ADMIN}
+     */
     public static List<String> describe(int mask) {
         if (mask == FULL_ADMIN) {
             return List.of("FULL_ADMIN");

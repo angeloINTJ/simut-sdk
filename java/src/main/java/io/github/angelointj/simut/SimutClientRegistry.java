@@ -69,6 +69,10 @@ public final class SimutClientRegistry implements AutoCloseable {
         }
     }
 
+    /**
+     * Creates a registry with its own daemon thread pool and its own shared {@link HttpClient}, and no sync cooldown.
+     * {@link #close()} shuts that pool down and, on Java 21 and newer, closes that client.
+     */
     public SimutClientRegistry() {
         this(Executors.newCachedThreadPool(r -> {
             Thread t = new Thread(r, "simut-sdk-worker");
@@ -79,6 +83,9 @@ public final class SimutClientRegistry implements AutoCloseable {
 
     /**
      * Allows Java 21 / Tomcat 11 callers to supply {@code Executors.newVirtualThreadPerTaskExecutor()}.
+     *
+     * @param executor runs the synchronizations; it stays the caller's to shut down, while the registry creates and
+     *     closes its own {@link HttpClient}; must not be {@code null}
      */
     public SimutClientRegistry(ExecutorService executor) {
         this(executor, false, defaultHttpClient(), true, Duration.ZERO);
@@ -87,6 +94,13 @@ public final class SimutClientRegistry implements AutoCloseable {
     /**
      * Allows callers to supply both a custom {@link ExecutorService} (such as Java 21 virtual threads)
      * and a custom shared {@link HttpClient} (for example, with a custom {@code SSLContext}).
+     *
+     * @param executor runs the synchronizations; it stays the caller's, and {@link #close()} does not shut it
+     *     down; must not be {@code null}
+     * @param httpClient the client every device shares; it stays the caller's, and {@link #close()} leaves it
+     *     open; must not be {@code null}
+     * @throws IllegalArgumentException if {@code httpClient} follows redirects, since a redirect would carry the
+     *     password hash to another host
      */
     public SimutClientRegistry(ExecutorService executor, HttpClient httpClient) {
         this(executor, false, SimutClient.refuseRedirects(httpClient), false, Duration.ZERO);
@@ -95,6 +109,13 @@ public final class SimutClientRegistry implements AutoCloseable {
     /**
      * Allows callers to supply a custom {@link ExecutorService}, shared {@link HttpClient},
      * and a minimum per-UID {@code syncCooldown} to mitigate unauthenticated webhook amplification.
+     *
+     * @param executor runs the synchronizations; it stays the caller's, and {@link #close()} does not shut it
+     *     down; must not be {@code null}
+     * @param httpClient the client every device shares; it stays the caller's, and {@link #close()} leaves it
+     *     open; must not be {@code null}
+     * @param syncCooldown the minimum time between two synchronizations of a UID; {@code null} or zero means none
+     * @throws IllegalArgumentException if {@code httpClient} follows redirects or {@code syncCooldown} is negative
      */
     public SimutClientRegistry(ExecutorService executor, HttpClient httpClient, Duration syncCooldown) {
         this(executor, false, SimutClient.refuseRedirects(httpClient), false, syncCooldown);
@@ -124,10 +145,21 @@ public final class SimutClientRegistry implements AutoCloseable {
         return cooldown;
     }
 
+    /**
+     * Returns the minimum time between two synchronizations of the same UID.
+     *
+     * @return the cooldown; zero means none
+     */
     public Duration getSyncCooldown() {
         return syncCooldown;
     }
 
+    /**
+     * Changes the minimum time between two synchronizations of the same UID; see {@link #syncIfConfigChangedAsync}.
+     *
+     * @param cooldown the new cooldown; {@code null} or zero means none
+     * @throws IllegalArgumentException if {@code cooldown} is negative
+     */
     public void setSyncCooldown(Duration cooldown) {
         this.syncCooldown = normalizeCooldown(cooldown);
     }
@@ -139,6 +171,11 @@ public final class SimutClientRegistry implements AutoCloseable {
             .build();
     }
 
+    /**
+     * Returns the {@link HttpClient} that every client of this registry shares.
+     *
+     * @return the shared client: the one given to the constructor, or else the one the registry created
+     */
     public HttpClient getHttpClient() {
         return sharedHttpClient;
     }
@@ -191,6 +228,13 @@ public final class SimutClientRegistry implements AutoCloseable {
         return client;
     }
 
+    /**
+     * Returns the client registered for a device.
+     *
+     * @param uid the device's serial, as passed to {@link #register(String, SimutConfig)}
+     * @return the client registered for {@code uid}
+     * @throws SimutException if no client is registered for {@code uid}
+     */
     public SimutClient get(String uid) {
         SimutClient client = clients.get(uid);
         if (client == null) {
@@ -199,6 +243,12 @@ public final class SimutClientRegistry implements AutoCloseable {
         return client;
     }
 
+    /**
+     * Removes the client registered for a device, if there is one, and closes it: it logs out of the device.
+     * A follow-up synchronization still queued for {@code uid} fails with {@link SimutException}.
+     *
+     * @param uid the device's serial, as passed to {@link #register(String, SimutConfig)}
+     */
     public void remove(String uid) {
         // The client goes first: a sync finishing in between finds it gone and leaves no stamp behind.
         SimutClient removed = clients.remove(uid);
@@ -240,6 +290,11 @@ public final class SimutClientRegistry implements AutoCloseable {
      * device, and the header that triggered the call can differ from it (the display changed again, or the device
      * restarted, between the POST and the read), so storing the header would hide or repeat that change.
      *
+     * @param uid the device's serial, as passed to {@link #register(String, SimutConfig)}
+     * @param incomingCfgCrc the {@code X-SIMUT-Cfg} CRC of the incoming request; {@code null} fetches nothing
+     * @param lastKnownCfgCrc the CRC the server holds as known, compared ignoring case; {@code null} if it has none
+     * @param onUpdated receives the snapshot on a thread of the executor, only for the call that starts a collection
+     *     or the latest one that queues the follow-up; must not be {@code null}
      * @return future resolving to {@code true} if synchronization ran, {@code false} if nothing was fetched;
      *         failing with {@link SimutException} if no client is registered for {@code uid}.
      */
