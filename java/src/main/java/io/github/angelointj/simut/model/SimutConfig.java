@@ -10,6 +10,14 @@ import java.util.Objects;
  *
  * <p>{@link #toString()} masks {@code password}: the auto-generated record {@code toString()} would
  * otherwise leak the service-account password into application logs (e.g. {@code catalina.out}).
+ *
+ * @param baseUri base URI of the device, http or https, with host and port only
+ * @param username service account user name
+ * @param password service account password, masked by {@link #toString()}
+ * @param requestTimeout timeout of each request; {@code null} means 10 seconds
+ * @param maxBusyRetries retries on {@code 503 Display in use}; a negative value means 0
+ * @param rebootPollInterval interval between polls while the device reboots; {@code null} means 2 seconds
+ * @param rebootTimeout how long to wait for the device to come back after a reboot; {@code null} means 45 seconds
  */
 public record SimutConfig(
     URI baseUri,
@@ -20,6 +28,13 @@ public record SimutConfig(
     Duration rebootPollInterval,
     Duration rebootTimeout
 ) {
+    /**
+     * Validates the settings and fills in the defaults for the timeouts and intervals left {@code null}.
+     *
+     * @throws NullPointerException if {@code baseUri}, {@code username} or {@code password} is {@code null}
+     * @throws IllegalArgumentException if {@code baseUri} is not http or https with host and port only,
+     *     or if a timeout or an interval is zero or negative
+     */
     public SimutConfig {
         Objects.requireNonNull(baseUri, "baseUri is required");
         Objects.requireNonNull(username, "username is required");
@@ -45,10 +60,31 @@ public record SimutConfig(
         }
     }
 
+    /**
+     * Creates a config for plain http on port 80, with the SDK defaults for timeouts and retries.
+     *
+     * @param host device host name or IP address
+     * @param username service account user name
+     * @param password service account password
+     * @return the config for {@code http://host:80}
+     * @throws NullPointerException if {@code host}, {@code username} or {@code password} is {@code null}
+     * @throws IllegalArgumentException if {@code host} is not valid
+     */
     public static SimutConfig http(String host, String username, String password) {
         return http(host, 80, username, password);
     }
 
+    /**
+     * Creates a config for plain http on the given port, with the SDK defaults for timeouts and retries.
+     *
+     * @param host device host name or IP address
+     * @param port device port, from 1 to 65535
+     * @param username service account user name
+     * @param password service account password
+     * @return the config for {@code http://host:port}
+     * @throws NullPointerException if {@code host}, {@code username} or {@code password} is {@code null}
+     * @throws IllegalArgumentException if {@code host} is not valid or {@code port} is out of range
+     */
     public static SimutConfig http(String host, int port, String username, String password) {
         return new SimutConfig(
             buildUri("http", host, port),
@@ -61,6 +97,17 @@ public record SimutConfig(
         );
     }
 
+    /**
+     * Creates a config for https on the given port, with the SDK defaults for timeouts and retries.
+     *
+     * @param host device host name or IP address
+     * @param port device port, from 1 to 65535
+     * @param username service account user name
+     * @param password service account password
+     * @return the config for {@code https://host:port}
+     * @throws NullPointerException if {@code host}, {@code username} or {@code password} is {@code null}
+     * @throws IllegalArgumentException if {@code host} is not valid or {@code port} is out of range
+     */
     public static SimutConfig https(String host, int port, String username, String password) {
         return new SimutConfig(
             buildUri("https", host, port),
@@ -73,6 +120,12 @@ public record SimutConfig(
         );
     }
 
+    /**
+     * Tells whether the base URI is https.
+     *
+     * @return {@code true} for https, where password changes go in plain text inside TLS;
+     *     {@code false} for http, where they go as SHA-256
+     */
     public boolean isHttps() {
         return "https".equalsIgnoreCase(baseUri.getScheme());
     }
