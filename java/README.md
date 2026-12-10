@@ -26,6 +26,14 @@ A [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o m
 - **Segurança:** `toString()` de `SimutConfig`, `CreatedUser` e `IssuedCredential` mascara senhas (`***`); parser JSON estrito (RFC 8259, profundidade máxima 64); validação local da nova senha; `SimutConfig` rejeita esquema, host, path e user-info inválidos.
 - **Sensores, alarmes e equalização:** leitura unificada de slots + manutenção, edição ao vivo de limites/manutenção, renomeação em lote com espera automática de reboot e `SimutClientRegistry` com `HttpClient` compartilhado (testado com até 1.000 aparelhos falsos; números no [MANUAL §4](../docs/MANUAL.md#o-que-o-simutclient-e-o-simutclientregistry-fazem-internamente-por-você)) e `SSLContext` customizado e sincronização assíncrona por `X-SIMUT-Cfg`: chamadas com o mesmo CRC compartilham a coleta em andamento, e um CRC diferente enfileira **uma** coleta de seguimento (a em andamento pode ter lido a placa antes da mudança).
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../docs/images/chamada.svg">
+  <img src="../docs/images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+O caminho de uma chamada do `SimutClient`, que reúne a serialização por aparelho, o login automático, a nova tentativa no `503` e as exceções tipadas. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 ## Build e testes locais
 
 ### Com Maven
@@ -112,3 +120,11 @@ registry.syncIfConfigChangedAsync(uid, incomingCfgHeader, lastCfgInPostgres, sna
     // (o que a placa tinha quando foi lida), não incomingCfgHeader
 });
 ```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../docs/images/chamada.svg">
+  <img src="../docs/images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+O caminho que cada chamada do exemplo percorre no `SimutClient`: a trava, a sessão, o envio com prazo e as esperas, até o resultado ou a exceção. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.

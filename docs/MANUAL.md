@@ -46,6 +46,14 @@ O SIMUT é um microcontrolador (RP2040 / RP2350) com recursos de RAM e rede limi
 
 Entre o backend e o aparelho, a primeira conversa é o login: o `SimutClient` pede o `nonce`, confere o serial, envia o SHA-256 da senha e guarda a sessão. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/chamada.svg">
+  <img src="images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+Depois do login, cada chamada do backend ao aparelho percorre o mesmo caminho: uma de cada vez por aparelho, com prazo para a resposta, e termina em resultado ou em exceção. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 ### Por que o React nunca deve falar direto com o SIMUT
 
 1. **Segurança e credenciais:** a conta de serviço do servidor não pode ser exposta no JavaScript do navegador, e o aparelho não precisa de configuração de CORS para o domínio do painel web.
@@ -105,6 +113,14 @@ O `SimutClient` adapta automaticamente o formato da senha de acordo com `SimutCo
 ### Relógio sincronizado (obrigatório para `/api/calib`)
 
 O endpoint `POST /api/calib` (usado por `renameSensorsLive`) exige que o aparelho esteja com o relógio válido (`ntpSynced == true` ou hora ajustada manualmente no boot) e impõe um intervalo mínimo de **5 segundos** entre gravações consecutivas. Sem relógio válido, o firmware recusa a escrita de calibração/nome.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/chamada.svg">
+  <img src="images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+Sem o relógio válido, o `/api/calib` responde `503` sem `Retry-After`: o `SimutClient` não espera e lança `SimutApiException`. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 ---
 
@@ -231,6 +247,14 @@ public class SimutLifecycleListener implements ServletContextListener {
 
 O que o `SimutClient` faz sozinho antes de qualquer outra chamada: o login sob demanda, a sessão nas chamadas seguintes e o logout no `close()`. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/chamada.svg">
+  <img src="images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+O que o `SimutClient` faz em cada chamada, além do login: a trava do aparelho, o novo login quando a sessão é recusada, a espera do `Retry-After` e a exceção em que cada status termina. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 - **`HttpClient` compartilhado:** o `SimutClientRegistry` cria e compartilha **uma única instância de `java.net.http.HttpClient`** entre todos os aparelhos registrados, evitando abrir centenas de threads `SelectorManager`. Para aparelhos HTTPS com CA interna/certificado próprio, passe um `HttpClient` com `SSLContext` customizado:
   ```java
   HttpClient customHttp = HttpClient.newBuilder()
@@ -327,6 +351,14 @@ CREATE TABLE simut_users (
 </picture>
 
 Antes de ler ou corrigir a configuração que o `X-SIMUT-Cfg` apontou como diferente, o `SimutClient` entra no aparelho com a conta de serviço. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/chamada.svg">
+  <img src="images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+Cada leitura ou correção da equalização é uma chamada deste caminho: uma de cada vez por aparelho, com a sessão renovada quando o aparelho a recusa. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 Todo POST de telemetria ou de alarme que o SIMUT envia ao seu servidor leva quatro cabeçalhos de identidade, que o corpo não repete: `X-SIMUT-Uid` (número de série da placa, a chave do aparelho), `X-SIMUT-Ver` (versão do firmware), `X-SIMUT-Env` (variante do firmware) e `X-SIMUT-Cfg`, o CRC-32 da configuração ativa em 8 dígitos hexadecimais maiúsculos (ex.: `1A2B3C4D`). O SDK compara CRCs sem distinguir maiúsculas de minúsculas.
 
@@ -427,6 +459,14 @@ client.logout();
 </picture>
 
 O que `login()` troca com o aparelho, o que acontece com a senha temporária e o que o `close()` manda ao sair. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/chamada.svg">
+  <img src="images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+O que acontece com a sessão em cada chamada: sem sessão, o login; com a sessão recusada, um novo login e um único reenvio; com a senha temporária, a `SimutPasswordChangeRequiredException`. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 > **Sessão perdida antes da troca:** o aparelho responde `403 Forbidden` a `POST /api/force_chpass` tanto a um pedido sem sessão válida (15 minutos de ociosidade, ou outro login da mesma conta, que toma a sessão) quanto a uma conta sem troca pendente, e a resposta não diz qual. Por isso `changeForcedPassword`, quando já tinha uma sessão de antes, trata o `403` entrando de novo uma vez e reenviando a troca. Se o aparelho recusar de novo, a conta não tem troca pendente: a chamada lança `SimutApiException` com `getStatusCode() == 403`, depois de um login a mais. Se a sessão foi aberta pela própria chamada, ela está viva e o `403` só pode querer dizer que não há troca pendente: a exceção sai na hora, sem login extra. Conferido no código-fonte do firmware `v3.0.4-pro` (`WebManager_Auth.cpp`) e no simulador; este caminho ainda não rodou na placa.
 
@@ -631,6 +671,14 @@ Todas as falhas do SDK herdam de `SimutException` (`RuntimeException`). No backe
 
 De onde saem as exceções do login: `SimutException` quando o serial não é o esperado, `SimutAuthException` no bloqueio e na recusa, e `SimutPasswordChangeRequiredException` na senha temporária. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/chamada.svg">
+  <img src="images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+De onde saem as outras exceções: `SimutException` no prazo, no teto de tamanho e na rede, `SimutBusyException` quando as esperas do `Retry-After` se esgotam e `SimutApiException` nos demais status. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 | Exceção Java | Quando ocorre | Dados úteis na exceção | HTTP recomendado para o React |
 |---|---|---|---|
 | `SimutAuthException` | O aparelho recusou a conta de serviço: senha errada, sessão recusada ou IP bloqueado por tentativas | `getStatusCode()`, `getErrCode()`, `getLockSec()` | `502 Bad Gateway`, com um código como `device_auth_failed` (e, se `getLockSec() > 0`, quando tentar de novo) |
@@ -689,6 +737,14 @@ curl -X POST http://localhost:18081/_sim/panel_edit \
 curl -X POST http://localhost:18081/_sim/reset
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/chamada.svg">
+  <img src="images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+O que o `SimutClient` faz quando o simulador responde `503` com `Retry-After`, como no toque no display: espera, reenvia e, se as esperas acabam, lança a `SimutBusyException`. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 ### Usando o contrato OpenAPI no frontend React
 
 O arquivo [`../openapi/simut-api.yaml`](../openapi/simut-api.yaml) (OpenAPI `3.1.0`) serve como referência oficial dos payloads, enums e limites. Para validar alterações no contrato:
@@ -720,3 +776,11 @@ Os portões executam, um por linha no resumo e todos mesmo que um falhe: (0) lin
 - [ ] Endpoint receptor de telemetria/alarme lendo `X-SIMUT-Cfg` e chamando `syncIfConfigChangedAsync(...)` para equalizar o PostgreSQL.
 - [ ] Relógio NTP habilitado nos aparelhos para garantir funcionamento de `renameSensorsLive(...)`.
 - [ ] Comunicação em HTTPS (`SimutConfig.https(...)`) ou em VLAN/rede isolada dedicada à instrumentação.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/chamada.svg">
+  <img src="images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+O caminho de cada chamada em produção: a sessão, o prazo, as esperas e as exceções que o backend precisa tratar. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.

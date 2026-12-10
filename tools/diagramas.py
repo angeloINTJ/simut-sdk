@@ -8,10 +8,16 @@ cannot see the page's CSS, so each file carries the rules it uses in a <style>, 
 prefers-color-scheme (an SVG that switched by a media query of its own would follow the operating system, not GitHub's theme). The drawing is 832 px wide because GitHub's
 README column is 838 px wide (measured by the simut on 2026-11-07, Chrome, signed out), so its 13 px text is shown at 13 px there.
 
+The figures: `login` (a sequence: the login, the calls after it, the logout) and `chamada` (a flow: the path of one call of the SimutClient, from the lock of the device to
+the result or the exception).
+
 What it reads (every pattern is recorded in the Fonte of the builder, and tools/test_diagramas.py mangles each one in a scratch copy):
   lab/web/index.html                   the generated block of tokens of the Ângulo: the colours of the two themes and the font stacks
-  java/.../SimutClient.java            the routes, the fields, the status, the exceptions and the timeout of the login, of the calls after it and of the logout
-  java/.../model/SimutConfig.java      the default request timeout (the two factories have to agree) and what the change of a password sends over HTTPS
+  java/.../SimutClient.java            the routes, the fields, the status, the exceptions and the timeout of the login, of the calls after it and of the logout; for the call,
+                                       the lock, the new login and the single resend on a refused session, the wait of a Retry-After, the cap on an answer, the exits
+  java/.../model/SimutConfig.java      the default request timeout and the default number of waits (the two factories have to agree on each) and what the change of a
+                                       password sends over HTTPS
+  java/.../SimutException.java         that each exception the `chamada` names is declared there
 
 FIGURAS is the table: for each figure its slug, the places in the documents where it stands (a list of (document, section): a figure may stand in many), its alt text and the
 function that draws it. To add a figure: write its drawing function and one line there; --write draws it, --check holds it.
@@ -19,7 +25,8 @@ function that draws it. To add a figure: write its drawing function and one line
   --write      draws every figure in both themes and writes the files into --images (default docs/images); the same sources give the same bytes.
   --check      draws them again and compares the TEXT with the written files, and reads the documents. One line for each finding: a file that differs (with the line and the
                column of the first difference, and the SVG faults it has), is missing or is not UTF-8; an .svg in the folder that no line of FIGURAS names; a document that
-               cannot be read; a place whose section is gone or does not hold the figure's <picture> in the format below, with its caption. Exit 0 clean, 1 with findings, 2
+               cannot be read; a place whose section is gone or does not hold the figure's <picture> in the format below, with its caption; a section whose pictures do not stand
+               in the order of FIGURAS. Exit 0 clean, 1 with findings, 2
                when it cannot draw (a pattern gone from the sources, a file it reads gone, a text that does not fit or overlaps), with the file and the pattern in the message.
   --preview P  writes P/<slug>-<theme>.html: the theme's file through an <img>, on the background GitHub gives that theme, in a column of GitHub's width.
   --images     the folder of the files (the tests point it at a scratch copy).
@@ -29,7 +36,8 @@ function that draws it. To add a figure: write its drawing function and one line
 A place is a section of a document: the lines from its heading to the next heading of any level (a heading inside a code fence is no heading). The figure's <picture> has to
 stand in that section, and not just anywhere in the file, exactly as below (the paths are relative to the document: docs/images/... in the README.md of the root, images/...
 in docs/MANUAL.md, ../../docs/images/... in the example's README), and the paragraph that follows it is its caption: a sentence that says what the figure shows and ends with
-CAUDA. A section may hold the pictures of several figures; each is found by the names of its own files.
+CAUDA. A section may hold the pictures of several figures; each is found by the names of its own files, and they stand in the order of FIGURAS (login, then chamada):
+a picture out of that order is one finding, which names the document, the section and the two figures.
 
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
@@ -64,6 +72,7 @@ IMAGENS = ROOT / IMAGENS_REL
 LAB = "lab/web/index.html"  # the generated block of tokens of the Ângulo: the colours and the font stacks
 SC = "java/src/main/java/io/github/angelointj/simut/SimutClient.java"
 CFG = "java/src/main/java/io/github/angelointj/simut/model/SimutConfig.java"
+EXC = "java/src/main/java/io/github/angelointj/simut/SimutException.java"
 TEMAS = ("claro", "escuro")
 LARGURA = sa.LARGURA_README  # 832: GitHub's README column is 838 px (2026-11-07), and the <img> says 832 too
 SVG = "{http://www.w3.org/2000/svg}"
@@ -264,6 +273,239 @@ def desenhar_login(fonte: sa.Fonte, tema_css: TemaCss) -> str:
     return s.render(t["titulo"], tema_css(usadas))
 
 
+# ---- the words of the chamada figure -------------------------------------------------------------------------------------------------------------------------
+# {fields} are filled from the sources (fatos_chamada); `code` is set in the code's font and **x** in bold (the status of an exit). A "\n" starts a new line of an exit's label;
+# a no-break space (\u00a0) keeps a number with its unit on one line.
+TEXTOS_CHAMADA = {
+    "recipiente": "{classe}",
+    "entrada": "chamada pública, como `{metodo}()`",
+    "entrada_nota": "pega a trava: uma chamada por vez por aparelho",
+    "sessao": "tem sessão?",
+    "login": "faz o login",
+    "envio": "envia o pedido ao aparelho",
+    "envio_nota": "a resposta inteira chega em até `{prazo_nome}` ({prazo}\u00a0s por padrão) e tem no máximo {limite}\u00a0KiB",
+    "envio_nota_2": "conexão ociosa fechada antes do primeiro byte: reenvia uma vez",
+    "recusa": "`{codigo_sessao}`?",
+    "recusa_nota": "ou `{codigo_proibido}` em `{rota_sensores}` e `{rota_calib}`, se `{metodo_perms} {rota_perms}` responde `{codigo_sessao}`",
+    "relogin": "descarta a sessão, faz o login e reenvia uma vez",
+    "ocupado": "`{codigo_ocupado}` com `{cabecalho_espera}`?",
+    "ocupado_nota": "ou `{codigo_limite}` em `{rota_calib}`, até `{max_nome}` esperas: {max_padrao} por padrão",
+    "espera": "espera o `{cabecalho_espera}`",
+    "espera_nota": "de {espera_min} a {espera_max}\u00a0s, com a trava; `{fechar}()` acorda a espera",
+    "volta": "volta ao envio",
+    "sim": "sim",
+    "nao": "não",
+    "ok_pergunta": "status `{codigo_ok}`?",
+    "troca_pergunta": "`{codigo_conflito}` com `{rota_troca}`?",
+    "ocupado_final": "`{codigo_ocupado}` com `{cabecalho_espera}`?",
+    "outro": "qualquer outro status",
+    "outro_nota": "como `{codigo_ocupado}` sem `{cabecalho_espera}`, `{codigo_proibido}` ou `{codigo_limite}`",
+    "saida_login": "login que falha\n`{exc_auth}`\nou `{exc_base}`",
+    "saida_envio": "prazo, tamanho ou rede\n`{exc_base}`",
+    "saida_ok": "**{codigo_ok}** devolve o resultado",
+    "saida_troca": "**{codigo_conflito}** troca de senha pendente\n`{exc_troca}`",
+    "saida_ocupado": "**{codigo_ocupado}** esperas esgotadas\n`{exc_ocupado}`",
+    "saida_outro": "**outro** status\n`{exc_api}`",
+    "titulo": "Caminho de uma chamada do {classe}: a trava, a sessão, o envio, a nova tentativa e as exceções",
+}
+
+
+def fatos_chamada(fonte: sa.Fonte) -> dict[str, str]:
+    """What the chamada figure draws, read from the sources in `fonte`: every value is a group of a pattern, none is written here. It starts from what the login figure
+    reads (the class, the default timeout, the status of an answer, the 409 and the close( )) and adds the call's own."""
+    f = fatos_login(fonte)
+    f["codigo_ok"], f["codigo_conflito"] = f["ok_chamada"], f["conflito"]  # the status that returns the result, and the one that asks for the change of a password
+
+    def ler(rel: str, padrao: str, *nomes: str) -> None:
+        for nome, valor in zip(nomes, fonte.achar(rel, padrao).groups(), strict=True):
+            f[nome] = valor
+
+    def concordar(nome: str, outro: str, onde: str) -> None:
+        if f[nome] != f[outro]:
+            raise sa.Falta(f"{SC}: {onde}: {f[nome]} here and {f[outro]} there: the figure draws one value, so they have to agree")
+
+    # the entry: a public call takes the lock of the device, and logs in when it has no session
+    fonte.exigir(SC, r"Serializes all HTTP requests with a \{@link ReentrantLock\} \(one request at a time per device\),", "the figure says one call at a time for each device")
+    fonte.exigir(SC, r"private final ReentrantLock lock = new ReentrantLock\(\);", "the figure says a call takes the lock of the device")
+    ler(SC, r'public List<SimutSensor> (listSensors)\(\) \{\s+lock\.lock\(\);\s+try \{\s+HttpResponse<String> sensorsResp = executeAuthenticated\("GET", "(/api/sensors)", null, true\);',
+        "metodo", "rota_sensores")
+    fonte.exigir(SC, r"boolean sensors403Quirk\s+\) \{\s+lock\.lock\(\);\s+try \{\s+if \(token == null\) \{\s+loginLocked\(\);\s+\}\s+for \(int busyAttempt = 0; ; busyAttempt\+\+\) \{\s+checkOpen\(\);"
+                     r"\s+HttpResponse<String> resp = sendAuthOnce\(method, path, form\);", "the figure says a call logs in when it has no session, and then sends inside the loop of the waits")
+    # the send: the deadline of the whole answer, its cap, the resend of a connection closed before the first byte, and what a failure is
+    ler(SC, r"HttpRequest\.Builder b = HttpRequest\.newBuilder\(uri\(path\)\)\s+\.timeout\(config\.(requestTimeout)\(\)\)\s+\.GET\(\);\s+if \(token != null\) \{\s+b\.header\(\"Authorization\", \"Bearer \" \+ token\);"
+                r"\s+\}\s+try \{\s+return sendOnceMoreIfClosedUnanswered\(http, b\.build\(\)\);\s+\} catch \(IOException e\) \{\s+throw new (SimutException)\(\"HTTP request failed for \" \+ path, e\);",
+        "prazo_nome_envio", "exc_base")
+    if f["prazo_nome_envio"] != f["prazo_nome"]:
+        raise sa.Falta(f"{SC}: the login waits for {f['prazo_nome']} and the call for {f['prazo_nome_envio']}: the figure draws one name")
+    ler(SC, r"static final int MAX_RESPONSE_BYTES = (\d+) \* (\d+);", "bytes_a", "bytes_b")
+    produto = int(f["bytes_a"]) * int(f["bytes_b"])
+    if produto % 1024:
+        raise sa.Falta(f"{SC}: MAX_RESPONSE_BYTES is {produto} bytes, which is no whole number of KiB: the figure shows KiB")
+    f["limite"] = str(produto // 1024)
+    fonte.exigir(SC, r"http\.sendAsync\(req, cappedUtf8\(MAX_RESPONSE_BYTES\)\);", "the figure says the answer is held to MAX_RESPONSE_BYTES")
+    fonte.exigir(SC, r"return timeout\.isPresent\(\)\s+\? pending\.get\(saturatedNanos\(timeout\.get\(\)\), TimeUnit\.NANOSECONDS\)\s+: pending\.get\(\);\s+\} catch \(TimeoutException e\) \{\s+pending\.cancel\(true\);"
+                     r"\s+throw new HttpTimeoutException\(", "the figure says the whole answer has to arrive within the timeout")
+    fonte.exigir(SC, r'return new IOException\(refusal != null \? refusal : "device answer larger than " \+ max \+ " bytes"\);', "the figure says an answer past the cap is a failure of the send")
+    fonte.exigir(SC, r"try \{\s+return boundedSend\(http, req\);\s+\} catch \(IOException e\) \{\s+if \(!closedBeforeAnyAnswerByte\(e\)\) \{\s+throw e;\s+\}\s+return boundedSend\(http, req\);",
+                 "the figure says a connection closed before the first byte is sent once more")
+    fonte.exigir(SC, r'if \(msg != null && msg\.contains\("header parser received no bytes"\)\) \{\s+return true;', "the figure says it is the connection closed before the first byte that is sent once more")
+    # the session: a 401, and a 403 of /api/sensors and /api/calib when GET /api/perms answers 401, drop the session, log in and send once more (the two paths of the client agree)
+    ler(SC, r"boolean needsRelogin = resp\.statusCode\(\) == (\d+)\s+\|\| \(sensors403Quirk && resp\.statusCode\(\) == (\d+) && isSessionExpiredOnPermsLocked\(\)\);"
+            r"\s+if \(needsRelogin\) \{\s+token = null;\s+loginLocked\(\);\s+resp = sendAuthOnce\(method, path, form\);\s+\}", "codigo_sessao", "codigo_proibido")
+    ler(SC, r"private HttpResponse<String> executeAuthenticatedJson\(String path, String jsonBody\) \{\s+lock\.lock\(\);\s+try \{\s+if \(token == null\) \{\s+loginLocked\(\);\s+\}"
+            r"\s+for \(int retry = 0; ; retry\+\+\) \{\s+checkOpen\(\);\s+HttpResponse<String> resp = sendJsonOnce\(path, jsonBody, token\);\s+boolean needsRelogin = resp\.statusCode\(\) == (\d+)"
+            r"\s+\|\| \(resp\.statusCode\(\) == (\d+) && isSessionExpiredOnPermsLocked\(\)\);\s+if \(needsRelogin\) \{\s+token = null;\s+loginLocked\(\);"
+            r"\s+resp = sendJsonOnce\(path, jsonBody, token\);\s+\}", "codigo_sessao_json", "codigo_proibido_json")
+    concordar("codigo_sessao", "codigo_sessao_json", "the 401 of the two paths of the client")
+    concordar("codigo_proibido", "codigo_proibido_json", "the 403 of the two paths of the client")
+    ler(SC, r'private boolean isSessionExpiredOnPermsLocked\(\) \{\s+HttpResponse<String> perms = sendAuthOnce\("(GET)", "(/api/perms)", null\);\s+return perms\.statusCode\(\) == (\d+);',
+        "metodo_perms", "rota_perms", "codigo_perms")
+    concordar("codigo_sessao", "codigo_perms", "the 401 that /api/perms answers and the one that drops the session")
+    ler(SC, r'HttpResponse<String> resp = executeAuthenticatedJson\("(/api/calib)", jsonBody\);', "rota_calib")
+    # the wait: a 503 with Retry-After (and a 429 of /api/calib) up to maxBusyRetries times, from 1 s to MAX_RETRY_AFTER_SEC, with the lock; close( ) wakes it
+    ler(SC, r"if \(resp\.statusCode\(\) == (\d+) && isTransientBusy\(resp\) && busyAttempt < config\.(maxBusyRetries)\(\)\) \{\s+sleepUnlessClosed\(TimeUnit\.SECONDS\.toNanos\("
+            r"retrySleepSeconds\(resp\.headers\(\), \d+\)\)\);\s+continue;\s+\}\s+return resp;", "codigo_ocupado", "max_nome")
+    ler(SC, r"boolean retryable = resp\.statusCode\(\) == (\d+) \|\| \(resp\.statusCode\(\) == (\d+) && isTransientBusy\(resp\)\);\s+if \(retryable && retry < config\.(maxBusyRetries)\(\)\) \{"
+            r"\s+sleepUnlessClosed\(TimeUnit\.SECONDS\.toNanos\(retrySleepSeconds\(resp\.headers\(\), \d+\)\)\);\s+continue;\s+\}\s+return resp;",
+        "codigo_limite", "codigo_ocupado_json", "max_nome_json")
+    concordar("codigo_ocupado", "codigo_ocupado_json", "the 503 of the two paths of the client")
+    concordar("max_nome", "max_nome_json", "the number of waits of the two paths of the client")
+    ler(SC, r'private static boolean isTransientBusy\(HttpResponse<String> resp\) \{\s+return resp\.headers\(\)\.firstValue\("(Retry-After)"\)\.isPresent\(\);', "cabecalho_espera")
+    ler(SC, r"return Math\.max\((\d+), Integer\.parseInt\(v\.trim\(\)\)\);", "espera_min")
+    ler(SC, r"static final int MAX_RETRY_AFTER_SEC = (\d+);", "espera_max")
+    fonte.exigir(SC, r"return Math\.min\(MAX_RETRY_AFTER_SEC, parseRetryAfter\(headers, fallback\)\);", "the figure says the wait is held to MAX_RETRY_AFTER_SEC")
+    fonte.exigir(SC, r"private void sleepUnlessClosed\(long nanos\) \{\s+try \{\s+if \(closeSignal\.await\(Math\.max\(1L, nanos\), TimeUnit\.NANOSECONDS\)\) \{\s+throw new SimutException\(\"SimutClient is closed\"\);",
+                 "the figure says close( ) wakes the wait")
+    # the number of waits: the two factories of the configuration give it, and they have to agree
+    de = {
+        esquema: fonte.achar(
+            CFG,
+            rf'public static SimutConfig {esquema}\(String host, int port, String username, String password\) \{{\s+return new SimutConfig\(\s+buildUri\("{esquema}", host, port\),'
+            r"\s+username,\s+password,\s+Duration\.ofSeconds\(\d+\),\s+(\d+),\s+Duration\.ofSeconds\(\d+\),",
+        ).group(1)
+        for esquema in ("http", "https")
+    }
+    if de["http"] != de["https"]:
+        raise sa.Falta(f"{CFG}: SimutConfig.http gives {de['http']} waits and SimutConfig.https {de['https']}: the figure draws one default, so they have to agree")
+    f["max_padrao"] = de["http"]
+    # the exits: what a status becomes (toApiException), and that each exception the figure names is declared in the exception file
+    ler(SC, r'if \(code == (\d+) && isTransientBusy\(resp\)\) \{\s+return new (SimutBusyException)\(parseRetryAfter\(resp, \d+\), "Device busy \(\d+\): " \+ excerpt\(body\)\);\s+\}\s+return new (SimutApiException)\(code, ',
+        "codigo_ocupado_final", "exc_ocupado", "exc_api")
+    concordar("codigo_ocupado", "codigo_ocupado_final", "the 503 that waits and the 503 that becomes busy")
+    fonte.exigir(EXC, r"^public class (SimutException) extends RuntimeException \{", "the figure names SimutException")
+    for nome in (f["exc_auth"], f["exc_troca"], f["exc_ocupado"], f["exc_api"]):
+        fonte.exigir(EXC, rf"^    public static final class ({nome}) extends SimutException \{{", f"the figure names {nome}")
+    return f
+
+
+# ---- the chamada figure --------------------------------------------------------------------------------------------------------------------------------------
+def runs_marcados(texto: str) -> sa.Runs:
+    """The runs of a line of an exit's label: `code` in the code's font, **x** in bold."""
+    if texto.count("`") % 2 or texto.count("**") % 2:
+        raise ValueError(f"unbalanced marks in {texto!r}")
+    runs: sa.Runs = []
+    for k, pedaco in enumerate(texto.split("**")):
+        for j, parte in enumerate(pedaco.split("`")):
+            if parte:
+                runs.append(("dg-b" if k % 2 else "dg-m" if j % 2 else "", parte))
+    return runs
+
+
+def desenhar_chamada(fonte: sa.Fonte, tema_css: TemaCss) -> str:
+    """The SVG of the chamada figure, its <style> being `tema_css(the classes it uses)`. A column of steps and questions in a frame (the SimutClient), joined by arrows with
+    "sim" and "não"; the actions that a question starts (the login, the new login, the wait) in a column beside it; the exits go to the right in the colour of their status."""
+    f = fatos_chamada(fonte)
+    t = {chave: texto.format(**f) for chave, texto in TEXTOS_CHAMADA.items()}
+    s = sa.SvgReadme("chamada")
+    acento, ok, perigo = ("dg-fio-acento", "dg-ponta-acento"), ("dg-fio-ok", "dg-ponta-ok"), ("dg-fio-perigo", "dg-ponta-perigo")
+    x0, x1 = 16, 504  # the frame; the exits cross its right edge and their labels start 16 px past it
+    x_col, l_col = 32, 240  # the column of steps
+    x_lado, l_lado = 304, 168  # the column of actions beside it
+    x_volta, x_rotulo, x_fim = 484, 520, 816  # the way back to the send, the labels of the exits, the end of their arrows
+    x_m, x_d = x_col + l_col // 2, x_col + l_col
+
+    def itens(largura: int, titulo: str, *notas: str) -> list[tuple[sa.Conteudo, str]]:
+        linhas: list[tuple[sa.Conteudo, str]] = [(linha, "dg-t") for linha in sa.quebrar_runs(sa.runs_de(titulo), largura - 24)]
+        for nota in notas:
+            linhas += [(linha, "dg-n dg-c2") for linha in sa.quebrar_runs(sa.runs_de(nota), largura - 24)]
+        return linhas
+
+    passos = {
+        "entrada": itens(l_col, t["entrada"], t["entrada_nota"]),
+        "sessao": itens(l_col, t["sessao"]),
+        "envio": itens(l_col, t["envio"], t["envio_nota"], t["envio_nota_2"]),
+        "recusa": itens(l_col, t["recusa"], t["recusa_nota"]),
+        "ocupado": itens(l_col, t["ocupado"], t["ocupado_nota"]),
+        "ok": itens(l_col, t["ok_pergunta"]),
+        "troca": itens(l_col, t["troca_pergunta"]),
+        "final": itens(l_col, t["ocupado_final"]),
+        "outro": itens(l_col, t["outro"], t["outro_nota"]),
+    }
+    abaixo = {"entrada": 16, "sessao": 24, "envio": 16, "recusa": 24, "ocupado": 24, "ok": 24, "troca": 24, "final": 24, "outro": 0}  # the space to the next step
+    y, pos = 56, {}
+    for nome, linhas in passos.items():
+        pos[nome] = (y, 16 + 16 * len(linhas))
+        y += pos[nome][1] + abaixo[nome]
+    fim = y + 16
+    s.caixa(x0, 16, x1 - x0, fim - 16, "dg-caixa-2", 12)
+    s.texto(x_col, 36, [("dg-b", t["recipiente"])], "dg-t")
+    c = {nome: sa.bloco(s, x_col, pos[nome][0], l_col, linhas) for nome, linhas in passos.items()}
+    # the actions a question starts, each centred on its question
+    login = sa.bloco(s, x_lado, None, l_lado, itens(l_lado, t["login"]), centro=c["sessao"].y + c["sessao"].h // 2)
+    relogin = sa.bloco(s, x_lado, None, l_lado, itens(l_lado, t["relogin"]), centro=c["recusa"].y + c["recusa"].h // 2)
+    # the wait is centred on its question, but not higher than 4 px above it: the way of the new login back into the column runs above the question
+    linhas_espera = itens(l_lado, t["espera"], t["espera_nota"])
+    y_espera = max(c["ocupado"].y + c["ocupado"].h // 2 - (16 + 16 * len(linhas_espera)) // 2, c["ocupado"].y - 4)
+    espera = sa.bloco(s, x_lado, y_espera, l_lado, linhas_espera)
+    if espera.y < relogin.y + relogin.h + 8 or espera.y + espera.h > c["ocupado"].y + c["ocupado"].h + 24:
+        raise ValueError("the box of the wait touches the box of the new login or hangs too far below its question: shorten its text")
+
+    def rotulo_de(nome: str, chave: str) -> None:  # the "sim" or "não" of the arrow that leaves the bottom of a step, at its left
+        s.texto(x_m - 12, c[nome].y + c[nome].h + 16, t[chave], "dg-n dg-c2", "end")
+
+    def ramo(nome: str, lado: sa.Cx, rotulo: str) -> None:  # the arrow from a question to the action it starts, at the height of the question
+        s.seta([c[nome].dir(), (lado.x, c[nome].y + c[nome].h // 2)], *acento)
+        s.texto(x_d + 4, c[nome].y + c[nome].h // 2 - 8, t[rotulo], "dg-n dg-c2")
+
+    def junta(lado: sa.Cx, nome: str) -> None:  # the action's way back into the column, above the step that follows it
+        y_junta = c[nome].y - 12
+        s.linha([lado.base(), (lado.base()[0], y_junta), (x_m, y_junta)], "dg-fio-acento")
+        s.no(x_m, y_junta, "dg-no-acento")
+
+    def saida(x_ini: int, y_seta: int, texto: str, cor: tuple[str, str], classe: str) -> None:
+        s.seta([(x_ini, y_seta), (x_fim, y_seta)], *cor)
+        linhas = texto.split("\n")
+        for k, linha in enumerate(linhas):
+            runs = runs_marcados(linha)
+            if x_rotulo + sa.largura_runs(runs) > x_fim - 4:
+                raise ValueError(f"the line {linha!r} of an exit is about {sa.largura_runs(runs)} px wide from x={x_rotulo}, past {x_fim - 4}")
+            s.texto(x_rotulo, y_seta - 8 - 16 * (len(linhas) - 1 - k), runs, f"dg-t {classe}")
+
+    ordem = list(passos)
+    for de, para in zip(ordem, ordem[1:], strict=False):
+        s.seta([c[de].base(), c[para].topo()], *acento)
+        if abaixo[de] == 24:
+            rotulo_de(de, "sim" if de == "sessao" else "nao")
+    ramo("sessao", login, "nao")
+    junta(login, "envio")
+    ramo("recusa", relogin, "sim")
+    junta(relogin, "ocupado")
+    ramo("ocupado", espera, "sim")
+    # the wait goes back to the send, under the exit of the send
+    y_volta = c["envio"].y + c["envio"].h - 16
+    s.seta([espera.dir(), (x_volta, espera.dir()[1]), (x_volta, y_volta), (x_d, y_volta)], *acento)
+    s.texto(x_d + 12, y_volta - 8, t["volta"], "dg-n dg-c2")
+    # the exits, each at the height of the step that gives it
+    saida(login.x + login.w, login.y + login.h // 2, t["saida_login"], perigo, "dg-perigo")
+    saida(x_d, c["envio"].y + 16, t["saida_envio"], perigo, "dg-perigo")
+    for nome, chave, cor, classe in (("ok", "saida_ok", ok, "dg-ok"), ("troca", "saida_troca", perigo, "dg-perigo"), ("final", "saida_ocupado", perigo, "dg-perigo"), ("outro", "saida_outro", perigo, "dg-perigo")):
+        saida(x_d, c[nome].y + c[nome].h // 2, t[chave], cor, classe)
+    usadas = set(s.pontas)
+    for m in re.finditer(r'class="([^"]+)"', "\n".join(s.corpo)):
+        usadas.update(m.group(1).split())
+    return s.render(t["titulo"], tema_css(usadas))
+
+
 # ---- the table -----------------------------------------------------------------------------------------------------------------------------------------------
 # The places of each figure, in the order they stand in the documents; within a section the pictures follow the order of this table (arquitetura, login, chamada, equalizacao).
 FIGURAS: tuple[Figura, ...] = (
@@ -282,6 +524,34 @@ FIGURAS: tuple[Figura, ...] = (
         "Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, "
         "o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout.",
         desenhar_login,
+    ),
+    Figura(
+        "chamada",
+        (
+            Lugar("README.md", "## Foco da integração"),
+            Lugar("docs/MANUAL.md", "## 1. Visão geral e arquitetura de integração"),
+            Lugar("docs/MANUAL.md", "### Relógio sincronizado (obrigatório para `/api/calib`)"),
+            Lugar("docs/MANUAL.md", "### O que o `SimutClient` e o `SimutClientRegistry` fazem internamente por você"),
+            Lugar("docs/MANUAL.md", "### Fluxo de equalização via `X-SIMUT-Cfg`"),
+            Lugar("docs/MANUAL.md", "### 6.1 Autenticação e troca de senha"),
+            Lugar("docs/MANUAL.md", "## 7. Tratamento de erros e mapeamento para a API do React"),
+            Lugar("docs/MANUAL.md", "### Rotas de simulação e injeção de falhas (`/_sim/*`)"),
+            Lugar("docs/MANUAL.md", "### Checklist antes de ir para produção"),
+            Lugar("examples/tomcat11-postgresql/README.md", "## O que ele faz"),
+            Lugar("examples/tomcat11-postgresql/README.md", "### 5. Configure o Tomcat"),
+            Lugar("examples/tomcat11-postgresql/README.md", "### Respostas"),
+            Lugar("examples/tomcat11-postgresql/README.md", "## Problemas comuns"),
+            Lugar("java/README.md", "## O que ela resolve"),
+            Lugar("java/README.md", "### Exemplos rápidos"),
+            Lugar("SECURITY.md", "## Modelo de ameaça e boas práticas de integração"),
+            Lugar("openapi/README.md", "## Cuidados essenciais na implementação"),
+            Lugar("simulator/README.md", "## Endpoints de teste e injeção de falha (`/_sim/*`)"),
+            Lugar("lab/README.md", "## Experimentos recomendados na tela"),
+        ),
+        "Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, "
+        "refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com "
+        "SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException.",
+        desenhar_chamada,
     ),
 )
 
@@ -487,10 +757,30 @@ def conferir_lugar(fig: Figura, documento: str, secao: str, texto: str) -> list[
     return achados
 
 
+def conferir_ordem(figuras: Sequence[Figura], documento: str, secao: str, corpo: str) -> list[str]:
+    """One finding for each two neighbouring pictures of a section that stand against the order of `figuras` (the order of FIGURAS). A figure that does not stand once in the
+    section has no place in the order: its own finding says so (conferir_lugar)."""
+    em_ordem = ", ".join(fig.slug for fig in figuras)
+    posicoes: list[tuple[int, Figura]] = []
+    for fig in figuras:
+        seus = re.compile(rf"(?<![\w.-]){re.escape(fig.slug)}(?:-dark)?\.svg\b")
+        blocos = [m for m in PICTURE.finditer(corpo) if seus.search(m.group(0))]
+        if len(blocos) == 1:
+            posicoes.append((blocos[0].start(), fig))
+    na_pagina = sorted(posicoes, key=lambda p: p[0])
+    achados: list[str] = []
+    for (_, antes), (_, depois) in zip(na_pagina, na_pagina[1:], strict=False):
+        if figuras.index(antes) > figuras.index(depois):
+            achados.append(f'{documento}: the section "{secao}" has the picture of {antes.slug} before the picture of {depois.slug}, and the order of FIGURAS is {em_ordem}')
+    return achados
+
+
 def conferir_documentos(raiz: str | pathlib.Path, figuras: Sequence[Figura]) -> list[str]:
-    """One line for each document that cannot be read (once, however many places it holds) and for each place that does not hold its figure as it must."""
+    """One line for each document that cannot be read (once, however many places it holds), for each place that does not hold its figure as it must, and for each section
+    whose pictures do not stand in the order of FIGURAS."""
     achados: list[str] = []
     textos: dict[str, str | None] = {}
+    secoes: dict[tuple[str, str], list[Figura]] = {}
     for fig in figuras:
         for documento, secao in fig.lugares:
             if documento not in textos:
@@ -502,6 +792,12 @@ def conferir_documentos(raiz: str | pathlib.Path, figuras: Sequence[Figura]) -> 
             texto = textos[documento]
             if texto is not None:
                 achados += conferir_lugar(fig, documento, secao, texto)
+            secoes.setdefault((documento, secao), []).append(fig)
+    for (documento, secao), da_secao in secoes.items():
+        texto = textos[documento]
+        corpo = secao_de(texto, secao) if texto is not None and len(da_secao) > 1 else None
+        if corpo is not None:
+            achados += conferir_ordem(da_secao, documento, secao, corpo)
     return achados
 
 

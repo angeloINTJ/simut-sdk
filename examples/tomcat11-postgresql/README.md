@@ -16,6 +16,14 @@ Requer aparelhos com o firmware simut-pro **v3.0.4-pro ou mais novo**; o ambient
 | `GET /simut/api/devices/{uid}/sensors` | O front | Sensores, nomes e limites, lidos do banco: o aparelho não é consultado |
 | `PUT /simut/api/devices/{uid}/sensors/{slot}/alarms` | O front | Muda limites de alarme no aparelho pelo SDK; corpo como `{"tempMin":2.5,"tempMax":8.0}` |
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/chamada.svg">
+  <img src="../../docs/images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+O caminho de cada chamada que a aplicação faz ao aparelho pelo SDK: a trava do aparelho, a sessão, o prazo e a exceção em que cada status termina. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 As rotas `/api/*` exigem `Authorization: Bearer <SIMUT_API_TOKEN>` (veja [Acesso à API do front](#acesso-à-api-do-front)); o webhook não exige, porque o aparelho não autentica o que envia.
 
 O aparelho não assina o que envia, então o webhook confere cada pedido antes de acreditar nele. Ele recusa:
@@ -108,6 +116,14 @@ sudo cp ~/.m2/repository/org/postgresql/postgresql/42.7.15/postgresql-42.7.15.ja
 ```
 
 Esse é o jar que o passo 4 baixou, o mesmo que a verificação usou.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/chamada.svg">
+  <img src="../../docs/images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+Com o Tomcat configurado, cada chamada da aplicação ao aparelho percorre este caminho: a trava, a sessão, o prazo de `requestTimeout` e as esperas. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 **Configuração.** Tudo vem de variáveis de ambiente, num arquivo que só o root lê, entregue ao Tomcat pelo systemd:
 
@@ -219,6 +235,14 @@ Nos dois, decida também quem pode mexer em qual aparelho: o `uid` e o `slot` v�
 
 Toda resposta da aplicação é JSON, com `X-Content-Type-Options: nosniff`. Um erro sempre tem `error`, um código estável para o código do front decidir, e `message`, um texto para mostrar ao operador. A exceção é o pedido que falha antes de a aplicação poder responder, como um corpo que para no meio até o conector desistir: ele recebe a página de erro do Tomcat, que a `ErrorReportValve` de [O que fica por sua conta](#o-que-fica-por-sua-conta) deixa sem stack trace e sem versão. O `run_e2e.py` lê os tipos TypeScript abaixo deste README e confere que as respostas da API têm exatamente essas chaves; ele também provoca e confere os erros `400`, `404`, `413`, `415`, `502` e `503`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/chamada.svg">
+  <img src="../../docs/images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+De onde saem as exceções que a aplicação traduz nas respostas abaixo: o prazo, o teto de tamanho e a rede, a sessão recusada, o `Retry-After` esgotado e o status que o aparelho devolve. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 | Status | `error` | Quando | O que o front faz |
 |---|---|---|---|
 | `400` | `invalid_body`, `invalid_slot`, `invalid_value`, `bad_request` | Dado inválido, recusado antes de chegar ao aparelho | Mostra `message` e deixa corrigir |
@@ -325,6 +349,14 @@ Depois de um `PUT` bem-sucedido, o banco mostra os limites novos quando o aparel
 </picture>
 
 Se o login falha, a causa está num destes pontos: o serial diferente do esperado, o bloqueio por tentativas, a senha recusada ou a senha temporária ainda por trocar. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/chamada.svg">
+  <img src="../../docs/images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+Se a chamada falha depois do login, a causa está num destes pontos: o prazo ou o teto de tamanho da resposta, as esperas do `Retry-After` esgotadas, ou o status que o aparelho devolveu. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 | Sintoma | Causa | O que fazer |
 |---|---|---|

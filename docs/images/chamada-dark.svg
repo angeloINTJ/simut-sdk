@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="832" height="840" viewBox="0 0 832 840" role="img" class="dg">
+<title>Caminho de uma chamada do SimutClient: a trava, a sessão, o envio, a nova tentativa e as exceções</title>
+<style>svg.dg text{fill:#ebe7df;font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}svg.dg .dg-t{font-size:13px}svg.dg .dg-n{font-size:13px}svg.dg .dg-m{font-family:ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace}svg.dg .dg-b{font-weight:600}svg.dg .dg-c2{fill:#a39c90}svg.dg .dg-ok{fill:#6fbe8e}svg.dg .dg-perigo{fill:#e07862}svg.dg .dg-caixa,svg.dg .dg-caixa-2{stroke-width:1;vector-effect:non-scaling-stroke}svg.dg .dg-caixa{fill:#201e1b;stroke:#78716a}svg.dg .dg-caixa-2{fill:#2a2723;stroke:#78716a}svg.dg .dg-fio-acento{fill:none;stroke-linejoin:round}svg.dg .dg-fio-acento{stroke:#5fb39a;stroke-width:2}svg.dg .dg-fio-ok,svg.dg .dg-fio-perigo{fill:none;stroke-linejoin:round;stroke-width:2}svg.dg .dg-fio-ok{stroke:#6fbe8e}svg.dg .dg-fio-perigo{stroke:#e07862}svg.dg .dg-ponta-ok{fill:#6fbe8e}svg.dg .dg-ponta-perigo{fill:#e07862}svg.dg .dg-no-acento{fill:#5fb39a}svg.dg .dg-ponta-acento{fill:#5fb39a}svg.dg .dg-quadro{fill:#201e1b;stroke:#383430;stroke-width:1}</style>
+<rect class="dg-quadro" x=".5" y=".5" width="831" height="839" rx="12"/>
+<defs>
+<marker id="chamada-ponta-acento" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="dg-ponta-acento" d="M0 0L8 4L0 8z"/></marker>
+<marker id="chamada-ponta-ok" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="dg-ponta-ok" d="M0 0L8 4L0 8z"/></marker>
+<marker id="chamada-ponta-perigo" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="dg-ponta-perigo" d="M0 0L8 4L0 8z"/></marker>
+</defs>
+<rect class="dg-caixa-2" x="16.5" y="16.5" width="487" height="807" rx="12"/>
+<text class="dg-t" x="32" y="36"><tspan class="dg-b">SimutClient</tspan></text>
+<rect class="dg-caixa" x="32.5" y="56.5" width="239" height="79" rx="6"/>
+<text class="dg-t" x="44" y="76">chamada pública, como</text>
+<text class="dg-t" x="44" y="92"><tspan class="dg-m">listSensors()</tspan></text>
+<text class="dg-n dg-c2" x="44" y="108">pega a trava: uma chamada por</text>
+<text class="dg-n dg-c2" x="44" y="124">vez por aparelho</text>
+<rect class="dg-caixa" x="32.5" y="152.5" width="239" height="31" rx="6"/>
+<text class="dg-t" x="44" y="172">tem sessão?</text>
+<rect class="dg-caixa" x="32.5" y="208.5" width="239" height="143" rx="6"/>
+<text class="dg-t" x="44" y="228">envia o pedido ao aparelho</text>
+<text class="dg-n dg-c2" x="44" y="244">a resposta inteira chega em até</text>
+<text class="dg-n dg-c2" x="44" y="260"><tspan class="dg-m">requestTimeout</tspan> (10 s por</text>
+<text class="dg-n dg-c2" x="44" y="276">padrão) e tem no máximo</text>
+<text class="dg-n dg-c2" x="44" y="292">256 KiB</text>
+<text class="dg-n dg-c2" x="44" y="308">conexão ociosa fechada antes</text>
+<text class="dg-n dg-c2" x="44" y="324">do primeiro byte: reenvia uma</text>
+<text class="dg-n dg-c2" x="44" y="340">vez</text>
+<rect class="dg-caixa" x="32.5" y="368.5" width="239" height="79" rx="6"/>
+<text class="dg-t" x="44" y="388"><tspan class="dg-m">401</tspan>?</text>
+<text class="dg-n dg-c2" x="44" y="404">ou <tspan class="dg-m">403</tspan> em <tspan class="dg-m">/api/sensors</tspan> e</text>
+<text class="dg-n dg-c2" x="44" y="420"><tspan class="dg-m">/api/calib</tspan>, se</text>
+<text class="dg-n dg-c2" x="44" y="436"><tspan class="dg-m">GET /api/perms</tspan> responde <tspan class="dg-m">401</tspan></text>
+<rect class="dg-caixa" x="32.5" y="472.5" width="239" height="79" rx="6"/>
+<text class="dg-t" x="44" y="492"><tspan class="dg-m">503</tspan> com <tspan class="dg-m">Retry-After</tspan>?</text>
+<text class="dg-n dg-c2" x="44" y="508">ou <tspan class="dg-m">429</tspan> em <tspan class="dg-m">/api/calib</tspan>, até</text>
+<text class="dg-n dg-c2" x="44" y="524"><tspan class="dg-m">maxBusyRetries</tspan> esperas: 3 por</text>
+<text class="dg-n dg-c2" x="44" y="540">padrão</text>
+<rect class="dg-caixa" x="32.5" y="576.5" width="239" height="31" rx="6"/>
+<text class="dg-t" x="44" y="596">status <tspan class="dg-m">200</tspan>?</text>
+<rect class="dg-caixa" x="32.5" y="632.5" width="239" height="31" rx="6"/>
+<text class="dg-t" x="44" y="652"><tspan class="dg-m">409</tspan> com <tspan class="dg-m">/api/force_chpass</tspan>?</text>
+<rect class="dg-caixa" x="32.5" y="688.5" width="239" height="31" rx="6"/>
+<text class="dg-t" x="44" y="708"><tspan class="dg-m">503</tspan> com <tspan class="dg-m">Retry-After</tspan>?</text>
+<rect class="dg-caixa" x="32.5" y="744.5" width="239" height="63" rx="6"/>
+<text class="dg-t" x="44" y="764">qualquer outro status</text>
+<text class="dg-n dg-c2" x="44" y="780">como <tspan class="dg-m">503</tspan> sem <tspan class="dg-m">Retry-After</tspan>,</text>
+<text class="dg-n dg-c2" x="44" y="796"><tspan class="dg-m">403</tspan> ou <tspan class="dg-m">429</tspan></text>
+<rect class="dg-caixa" x="304.5" y="152.5" width="167" height="31" rx="6"/>
+<text class="dg-t" x="316" y="172">faz o login</text>
+<rect class="dg-caixa" x="304.5" y="376.5" width="167" height="63" rx="6"/>
+<text class="dg-t" x="316" y="396">descarta a sessão,</text>
+<text class="dg-t" x="316" y="412">faz o login e reenvia</text>
+<text class="dg-t" x="316" y="428">uma vez</text>
+<rect class="dg-caixa" x="304.5" y="468.5" width="167" height="95" rx="6"/>
+<text class="dg-t" x="316" y="488">espera o</text>
+<text class="dg-t" x="316" y="504"><tspan class="dg-m">Retry-After</tspan></text>
+<text class="dg-n dg-c2" x="316" y="520">de 1 a 60 s, com a</text>
+<text class="dg-n dg-c2" x="316" y="536">trava; <tspan class="dg-m">close()</tspan></text>
+<text class="dg-n dg-c2" x="316" y="552">acorda a espera</text>
+<polyline class="dg-fio-acento" points="152,136 152,152" marker-end="url(#chamada-ponta-acento)"/>
+<polyline class="dg-fio-acento" points="152,184 152,208" marker-end="url(#chamada-ponta-acento)"/>
+<text class="dg-n dg-c2" x="140" y="200" text-anchor="end">sim</text>
+<polyline class="dg-fio-acento" points="152,352 152,368" marker-end="url(#chamada-ponta-acento)"/>
+<polyline class="dg-fio-acento" points="152,448 152,472" marker-end="url(#chamada-ponta-acento)"/>
+<text class="dg-n dg-c2" x="140" y="464" text-anchor="end">não</text>
+<polyline class="dg-fio-acento" points="152,552 152,576" marker-end="url(#chamada-ponta-acento)"/>
+<text class="dg-n dg-c2" x="140" y="568" text-anchor="end">não</text>
+<polyline class="dg-fio-acento" points="152,608 152,632" marker-end="url(#chamada-ponta-acento)"/>
+<text class="dg-n dg-c2" x="140" y="624" text-anchor="end">não</text>
+<polyline class="dg-fio-acento" points="152,664 152,688" marker-end="url(#chamada-ponta-acento)"/>
+<text class="dg-n dg-c2" x="140" y="680" text-anchor="end">não</text>
+<polyline class="dg-fio-acento" points="152,720 152,744" marker-end="url(#chamada-ponta-acento)"/>
+<text class="dg-n dg-c2" x="140" y="736" text-anchor="end">não</text>
+<polyline class="dg-fio-acento" points="272,168 304,168" marker-end="url(#chamada-ponta-acento)"/>
+<text class="dg-n dg-c2" x="276" y="160">não</text>
+<polyline class="dg-fio-acento" points="388,184 388,196 152,196"/>
+<circle class="dg-no-acento" cx="152" cy="196" r="4"/>
+<polyline class="dg-fio-acento" points="272,408 304,408" marker-end="url(#chamada-ponta-acento)"/>
+<text class="dg-n dg-c2" x="276" y="400">sim</text>
+<polyline class="dg-fio-acento" points="388,440 388,460 152,460"/>
+<circle class="dg-no-acento" cx="152" cy="460" r="4"/>
+<polyline class="dg-fio-acento" points="272,512 304,512" marker-end="url(#chamada-ponta-acento)"/>
+<text class="dg-n dg-c2" x="276" y="504">sim</text>
+<polyline class="dg-fio-acento" points="472,516 484,516 484,336 272,336" marker-end="url(#chamada-ponta-acento)"/>
+<text class="dg-n dg-c2" x="284" y="328">volta ao envio</text>
+<polyline class="dg-fio-perigo" points="472,168 816,168" marker-end="url(#chamada-ponta-perigo)"/>
+<text class="dg-t dg-perigo" x="520" y="128">login que falha</text>
+<text class="dg-t dg-perigo" x="520" y="144"><tspan class="dg-m">SimutAuthException</tspan></text>
+<text class="dg-t dg-perigo" x="520" y="160">ou <tspan class="dg-m">SimutException</tspan></text>
+<polyline class="dg-fio-perigo" points="272,224 816,224" marker-end="url(#chamada-ponta-perigo)"/>
+<text class="dg-t dg-perigo" x="520" y="200">prazo, tamanho ou rede</text>
+<text class="dg-t dg-perigo" x="520" y="216"><tspan class="dg-m">SimutException</tspan></text>
+<polyline class="dg-fio-ok" points="272,592 816,592" marker-end="url(#chamada-ponta-ok)"/>
+<text class="dg-t dg-ok" x="520" y="584"><tspan class="dg-b">200</tspan> devolve o resultado</text>
+<polyline class="dg-fio-perigo" points="272,648 816,648" marker-end="url(#chamada-ponta-perigo)"/>
+<text class="dg-t dg-perigo" x="520" y="624"><tspan class="dg-b">409</tspan> troca de senha pendente</text>
+<text class="dg-t dg-perigo" x="520" y="640"><tspan class="dg-m">SimutPasswordChangeRequiredException</tspan></text>
+<polyline class="dg-fio-perigo" points="272,704 816,704" marker-end="url(#chamada-ponta-perigo)"/>
+<text class="dg-t dg-perigo" x="520" y="680"><tspan class="dg-b">503</tspan> esperas esgotadas</text>
+<text class="dg-t dg-perigo" x="520" y="696"><tspan class="dg-m">SimutBusyException</tspan></text>
+<polyline class="dg-fio-perigo" points="272,776 816,776" marker-end="url(#chamada-ponta-perigo)"/>
+<text class="dg-t dg-perigo" x="520" y="752"><tspan class="dg-b">outro</tspan> status</text>
+<text class="dg-t dg-perigo" x="520" y="768"><tspan class="dg-m">SimutApiException</tspan></text>
+</svg>

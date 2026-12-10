@@ -1,28 +1,34 @@
 #!/usr/bin/env python3
-"""Tests for tools/diagramas.py, the generator of the documentation's figures (2026-12-10; the first figure is `login`).
+"""Tests for tools/diagramas.py, the generator of the documentation's figures (2026-12-10; the figures are `login` and `chamada`, in that order).
 
 `--check` is only worth running if it can fail. Each control below puts ONE fault into a scratch copy of the figures' files, of the documents or of the sources the
 figure reads its facts from (never into the tree) and requires exactly the findings that fault is about; the first ones require none, on the files as committed.
 
-  clean            `--check` on the tree exits 0 (by the command line); the table names the five places of `login` and the files on disk are the two it draws; the committed
-                   files pass the SVG checker; that checker is held by nine faults put into a copy of the light file (the width, a colour that is no token, the other theme's
+  clean            `--check` on the tree exits 0 (by the command line); the table names the two figures, the eight places of `login` and the nineteen of `chamada`, and the
+                   files on disk are the four it draws; the committed files pass the SVG checker; that checker is held by nine faults put into a copy of the light file (the width, a colour that is no token, the other theme's
                    ink, a fill=, a style=, a class with no rule, a var( ), an open tag, no <title>): exactly one fault each, and by the command line a literal colour in a
                    written file exits 1 with one line naming it
-  numbers          LOGOUT_TIMEOUT 3 -> 4 changes login.svg and login-dark.svg alone and the text says 4 s; the request timeout of the two factories 10 -> 20 changes the
-                   figure and the text says 20 s; one factory changed exits 2 naming the file. The number expected is read here with this file's own pattern, not the tool's
+  numbers          LOGOUT_TIMEOUT 3 -> 4 changes the two files of `login` alone and the text says 4 s; the request timeout of the two factories 10 -> 20 changes both figures
+                   and the text says 20 s; maxBusyRetries of the two factories 3 -> 5, MAX_RESPONSE_BYTES 256 * 1024 -> 128 * 1024 and MAX_RETRY_AFTER_SEC 60 -> 30 change the
+                   two files of `chamada` alone and the text says 5, 128 KiB and 30; one factory changed exits 2 naming the file (the timeout and maxBusyRetries). The number
+                   expected is read here with this file's own pattern, not the tool's
   tokens           a light token changed in a copy of lab/web/index.html changes the light file alone, a dark one the dark file alone; the block gone exits 2
   pattern gone     every (file, pattern) the tool read, mangled in a scratch copy, exits 2 naming the file and the pattern, and --write writes nothing; every file it read,
-                   deleted, exits 2 naming it
+                   deleted, exits 2 naming it; an exception of `chamada` renamed in SimutException.java exits 2 naming that file and the name
   files            one character changed in a written SVG: exactly 1 finding, with the line and the column; a file that is not UTF-8: 1; a file deleted: 1; an .svg in
                    docs/images that no line of the table names: 1
-  documents        the figure stands in eight places (README.md, MANUAL.md five times, the example's README twice), a section being the lines from its heading to the next
-                   heading of any level: each fault is put into ONE place and gives exactly 1 finding, which names the document and the section, and the seven others stay clean (no <picture>, the sources swapped, the dark
+  documents        the figures stand in 27 places (8 of `login`, 19 of `chamada`), a section being the lines from its heading to the next heading of any level: each fault
+                   is put into ONE place of ONE figure and gives exactly 1 finding, which names the document and the section, and the 26 others stay clean (no <picture>, the sources swapped, the dark
                    source on another figure, all on another figure, an empty, a blank, a missing and a different alt, a width of 800 or none, no caption, a caption without
                    tools/diagramas.py, another format, the section renamed); a document gone: 1 finding for the document, however many places it holds; a picture of another
-                   figure in the same section: 0; one that takes the caption's place: 1
+                   figure in the same section: 0; one that takes the caption's place: 1; a section renamed: one finding for each figure that stands in it
+  order            in a section with two figures the pictures stand in the order of the table (login, chamada): the two units (picture and caption) swapped, or the two
+                   pictures alone, give exactly 1 finding that names the document, the section and both figures, in each of the seven sections that hold both; the table
+                   reversed gives one finding for each of those seven and nothing else
   unfit text       a label swapped, by a monkeypatch, for a word wider than its box: exit 2 naming the slug, and --write writes nothing
   determinism      two draws give the same bytes; two --write in two processes with the hash seeds 1 and 2 give the same files, and the committed ones
-  content          the visible text has no .cpp, no .h, no symbol (category So: an emoji) and no title; every number in it is one of the sources' (read here); every colour is a token
+  content          the visible text has no .cpp, no .h, no symbol (category So: an emoji) and no title; every number in it is one of the sources' (read here); every colour is a
+                   token; every exception `chamada` names is declared in SimutException.java
   budget           each SVG stays under a watermark of bytes, measured on the first --write
   command line     0 clean, 1 with a finding, 2 when it cannot draw; --write then --check; --preview writes one page for each figure and theme, on GitHub's background
   the tree         the files the tests copy are the same bytes at the end as at the start (tearDownModule)
@@ -58,17 +64,20 @@ import svg_angulo as sa  # noqa: E402
 
 SC = "java/src/main/java/io/github/angelointj/simut/SimutClient.java"
 CFG = "java/src/main/java/io/github/angelointj/simut/model/SimutConfig.java"
+EXC = "java/src/main/java/io/github/angelointj/simut/SimutException.java"
 LAB = "lab/web/index.html"
 MANUAL = "docs/MANUAL.md"
 CLARO, ESCURO = "login.svg", "login-dark.svg"
-SVGS = (CLARO, ESCURO)
+CH_CLARO, CH_ESCURO = "chamada.svg", "chamada-dark.svg"
+SVGS_LOGIN, SVGS_CHAMADA = (CLARO, ESCURO), (CH_CLARO, CH_ESCURO)
+SVGS = SVGS_LOGIN + SVGS_CHAMADA
 LARGURA = 832
 SVG = "{http://www.w3.org/2000/svg}"
 CAUDA = "A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele."
-# The eight places of the figure `login`, spelled out here and not taken from the tool: (document, the section's heading line, the folder of the images as that document
-# writes it). A control that holds the tool to the names it gave itself holds nothing. A section runs from its heading to the next heading of ANY level.
+# The places of the figures, spelled out here and not taken from the tool: (document, the section's heading line, the folder of the images as that document writes it).
+# A control that holds the tool to the names it gave itself holds nothing. A section runs from its heading to the next heading of ANY level.
 EXEMPLO = "examples/tomcat11-postgresql/README.md"
-LUGARES = (
+LUGARES_LOGIN = (
     ("README.md", "## Foco da integração", "docs/images/"),
     (MANUAL, "## 1. Visão geral e arquitetura de integração", "images/"),
     (MANUAL, "### O que o `SimutClient` e o `SimutClientRegistry` fazem internamente por você", "images/"),
@@ -78,10 +87,35 @@ LUGARES = (
     (EXEMPLO, "### 6. Cadastre os aparelhos e publique", "../../docs/images/"),
     (EXEMPLO, "## Problemas comuns", "../../docs/images/"),
 )
+LUGARES_CHAMADA = (
+    ("README.md", "## Foco da integração", "docs/images/"),
+    (MANUAL, "## 1. Visão geral e arquitetura de integração", "images/"),
+    (MANUAL, "### Relógio sincronizado (obrigatório para `/api/calib`)", "images/"),
+    (MANUAL, "### O que o `SimutClient` e o `SimutClientRegistry` fazem internamente por você", "images/"),
+    (MANUAL, "### Fluxo de equalização via `X-SIMUT-Cfg`", "images/"),
+    (MANUAL, "### 6.1 Autenticação e troca de senha", "images/"),
+    (MANUAL, "## 7. Tratamento de erros e mapeamento para a API do React", "images/"),
+    (MANUAL, "### Rotas de simulação e injeção de falhas (`/_sim/*`)", "images/"),
+    (MANUAL, "### Checklist antes de ir para produção", "images/"),
+    (EXEMPLO, "## O que ele faz", "../../docs/images/"),
+    (EXEMPLO, "### 5. Configure o Tomcat", "../../docs/images/"),
+    (EXEMPLO, "### Respostas", "../../docs/images/"),
+    (EXEMPLO, "## Problemas comuns", "../../docs/images/"),
+    ("java/README.md", "## O que ela resolve", "../docs/images/"),
+    ("java/README.md", "### Exemplos rápidos", "../docs/images/"),
+    ("SECURITY.md", "## Modelo de ameaça e boas práticas de integração", "docs/images/"),
+    ("openapi/README.md", "## Cuidados essenciais na implementação", "../docs/images/"),
+    ("simulator/README.md", "## Endpoints de teste e injeção de falha (`/_sim/*`)", "../docs/images/"),
+    ("lab/README.md", "## Experimentos recomendados na tela", "../docs/images/"),
+)
+LUGARES = LUGARES_LOGIN + LUGARES_CHAMADA
+FIGURAS_ESPERADAS = (("login", SVGS_LOGIN, LUGARES_LOGIN), ("chamada", SVGS_CHAMADA, LUGARES_CHAMADA))
 DOCUMENTOS = sorted({doc for doc, _, _ in LUGARES})
+# The seven sections that hold both figures: there the pictures have to stand in the order of the table (login, then chamada).
+COMPARTILHADAS = tuple(lugar for lugar in LUGARES_LOGIN if lugar[:2] in {lugar2[:2] for lugar2 in LUGARES_CHAMADA})
 # The watermark of each file, in bytes: what the first `--write` gave on 2026-12-10, rounded up to the next hundred. It goes down in the change that shrinks a file, and
 # a figure that grows past it says so here, on purpose, and not by surprise.
-MARCA = {CLARO: 6400, ESCURO: 6400}
+MARCA = {CLARO: 6400, ESCURO: 6400, CH_CLARO: 9900, CH_ESCURO: 9900}  # chamada: 9829 bytes each on its first --write, 2026-12-10
 RESUMO = re.compile(r"diagramas: (\d+) files drawn again from the sources and compared as text, (\d+) places read in the documents, (\d+) finding\(s\)")
 
 BASE = Path(".")
@@ -91,8 +125,8 @@ ANTES: dict[str, str] = {}
 
 def impressao() -> dict[str, str]:
     """{relative path: sha256} of what the tests copy: the sources, the documents and the two figures."""
-    arquivos = [SC, CFG, LAB, *DOCUMENTOS, *(f"docs/images/{n}" for n in SVGS)]
-    return {rel: hashlib.sha256((ROOT / rel).read_bytes()).hexdigest() for rel in arquivos}
+    arquivos = [SC, CFG, EXC, LAB, *DOCUMENTOS, *(f"docs/images/{n}" for n in SVGS)]
+    return {rel: hashlib.sha256((ROOT / rel).read_bytes()).hexdigest() if (ROOT / rel).is_file() else "absent" for rel in arquivos}
 
 
 def setUpModule() -> None:
@@ -102,9 +136,11 @@ def setUpModule() -> None:
     BASE = Path(_TMP.name)
     fonte = sa.Fonte(ROOT)
     dg.desenhar_todas(fonte)  # which files the tool reads
-    for rel in [*fonte.lidos, *DOCUMENTOS, *(f"docs/images/{n}" for n in SVGS)]:
-        (BASE / rel).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / rel, BASE / rel)
+    # A file that is not there (a figure not drawn yet) is not copied: the tests that need it fail on their own, and do not take the others with them.
+    for rel in sorted({*fonte.lidos, SC, CFG, EXC, LAB, *DOCUMENTOS, *(f"docs/images/{n}" for n in SVGS)}):
+        if (ROOT / rel).is_file():
+            (BASE / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, BASE / rel)
 
 
 def tearDownModule() -> None:
@@ -193,14 +229,20 @@ def limites_da_secao(texto: str, titulo: str) -> tuple[int, int]:
     return ini, len(texto)
 
 
-def bloco(prefixo: str) -> str:
-    """The <picture> as a document at `prefixo` (the folder of the images, as it writes it) must carry it."""
-    alt = html.escape(dg.FIGURAS[0].alt)
+def alt_de(slug: str) -> str:
+    """The alt text of the figure `slug` as the tool's table has it, written as an attribute. It is prose: the control cannot work it out, and holds that the documents
+    carry the tool's text. The `outra` figure (one the table does not know) has an alt of its own."""
+    alt = next((f.alt for f in dg.FIGURAS if f.slug == slug), "Outra figura, que a tabela não conhece")
+    return html.escape(alt, quote=False).replace('"', "&quot;")
+
+
+def bloco(prefixo: str, slug: str = "login") -> str:
+    """The <picture> of the figure `slug` as a document at `prefixo` (the folder of the images, as it writes it) must carry it."""
     return (
         "<picture>\n"
-        f'  <source media="(prefers-color-scheme: dark)" srcset="{prefixo}{ESCURO}">\n'
-        f'  <source media="(prefers-color-scheme: light)" srcset="{prefixo}{CLARO}">\n'
-        f'  <img src="{prefixo}{CLARO}" alt="{alt}" width="{LARGURA}">\n'
+        f'  <source media="(prefers-color-scheme: dark)" srcset="{prefixo}{slug}-dark.svg">\n'
+        f'  <source media="(prefers-color-scheme: light)" srcset="{prefixo}{slug}.svg">\n'
+        f'  <img src="{prefixo}{slug}.svg" alt="{alt_de(slug)}" width="{LARGURA}">\n'
         "</picture>"
     )
 
@@ -219,13 +261,48 @@ def troca(antigo: str, novo: str) -> Callable[[str], str]:
     return lambda corpo: corpo.replace(antigo, novo, 1)
 
 
-def troca_fontes(escura: str, clara: str) -> Callable[[str], str]:
+def troca_fontes(escura: str, clara: str, slug: str = "login") -> Callable[[str], str]:
     """The two <source> swapped: the dark one shows the light file and the light one the dark file."""
-    return lambda corpo: corpo.replace(escura, "@@").replace(clara, clara.replace(CLARO, ESCURO)).replace("@@", escura.replace(ESCURO, CLARO))
+    return lambda corpo: corpo.replace(escura, "@@").replace(clara, clara.replace(f"{slug}.svg", f"{slug}-dark.svg")).replace("@@", escura.replace(f"{slug}-dark.svg", f"{slug}.svg"))
 
 
-def sem_legenda(corpo: str) -> str:
-    return re.sub(r"(</picture>\n\n)[^\n]+\n\n", r"\1", corpo, count=1)
+def sem_legenda(b: str) -> Callable[[str], str]:
+    """The caption of the picture `b` removed (the paragraph after it): the caption of another picture of the section stays."""
+    return lambda corpo: re.sub(re.escape(b) + r"\n\n[^\n]+(\n\n|\n?\Z)", lambda m: b + (m.group(1) or "\n"), corpo, count=1)
+
+
+def na_legenda(b: str, antigo: str, novo: str) -> Callable[[str], str]:
+    """`antigo` replaced by `novo` once in the text that follows the picture `b` (its own caption comes first there)."""
+
+    def fn(corpo: str) -> str:
+        i = corpo.index(b) + len(b)
+        return corpo[:i] + corpo[i:].replace(antigo, novo, 1)
+
+    return fn
+
+
+def fim_da_legenda(corpo: str, depois_do_bloco: int) -> int:
+    """Where the caption that follows a picture ends: its paragraph, up to the blank line (or the end of the section)."""
+    m = re.compile(r"\n[ \t]*\n|\s*\Z").search(corpo, depois_do_bloco + 2)
+    assert m is not None
+    return m.start()
+
+
+def troca_unidades(ba: str, bb: str) -> Callable[[str], str]:
+    """The two units (picture and caption) of the pictures `ba` and `bb` swapped: `ba` stands first in the section and `bb` after it."""
+
+    def fn(corpo: str) -> str:
+        ia, ib = corpo.index(ba), corpo.index(bb)
+        assert ia < ib, "the section must hold the two pictures in the order of the table before the fault"
+        fa, fb = fim_da_legenda(corpo, ia + len(ba)), fim_da_legenda(corpo, ib + len(bb))
+        return corpo[:ia] + corpo[ib:fb] + corpo[fa:ib] + corpo[ia:fa] + corpo[fb:]
+
+    return fn
+
+
+def troca_blocos(ba: str, bb: str) -> Callable[[str], str]:
+    """The two pictures swapped, each caption staying where it was."""
+    return lambda corpo: corpo.replace(ba, "\0").replace(bb, ba).replace("\0", bb)
 
 
 def anexa(outra: str) -> Callable[[str], str]:
@@ -249,6 +326,19 @@ class Base(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         return Path(tmp.name)
 
+    def com_defeito(self, raiz: Path, doc: str, secao: str, fn: Callable[[str], str]) -> list[str]:
+        """The findings of `--check` over the scratch tree with the section `secao` of `doc` edited by `fn` (the edit is put back at the end)."""
+        alvo = raiz / doc
+        original = alvo.read_text(encoding="utf-8")
+        ini, fim = limites_da_secao(original, secao)
+        novo = fn(original[ini:fim])
+        assert novo != original[ini:fim], "the edit changed nothing"
+        alvo.write_text(original[:ini] + novo + original[fim:], encoding="utf-8")
+        try:
+            return achados(raiz)
+        finally:
+            alvo.write_text(original, encoding="utf-8")
+
 
 class CleanTests(Base):
     def test_check_on_the_tree_by_the_command_line_exits_0(self) -> None:
@@ -259,28 +349,42 @@ class CleanTests(Base):
     def test_the_scratch_copy_is_clean(self) -> None:
         self.assertEqual(achados(self.rascunho()), [])
 
-    def test_the_table_names_the_eight_places_and_the_two_files(self) -> None:
-        self.assertEqual([f.slug for f in dg.FIGURAS], ["login"])
-        self.assertEqual([(lugar.documento, lugar.secao) for lugar in dg.FIGURAS[0].lugares], [(d, s) for d, s, _ in LUGARES])
+    def test_the_table_names_the_two_figures_their_27_places_and_the_four_files(self) -> None:
+        self.assertEqual([f.slug for f in dg.FIGURAS], ["login", "chamada"])
+        for fig, (slug, _, lugares) in zip(dg.FIGURAS, FIGURAS_ESPERADAS, strict=True):
+            self.assertEqual(fig.slug, slug)
+            self.assertEqual([(lugar.documento, lugar.secao) for lugar in fig.lugares], [(d, s) for d, s, _ in lugares], slug)
+        self.assertEqual((len(LUGARES_LOGIN), len(LUGARES_CHAMADA), len(COMPARTILHADAS)), (8, 19, 7))
         self.assertEqual(sorted(p.name for p in (ROOT / "docs" / "images").glob("*.svg")), sorted(SVGS))
 
     def test_each_place_of_the_documents_carries_the_picture_and_its_caption(self) -> None:
-        for doc, secao, prefixo in LUGARES:
+        for slug, _, lugares in FIGURAS_ESPERADAS:
+            for doc, secao, prefixo in lugares:
+                with self.subTest(slug=slug, doc=doc, secao=secao):
+                    texto = (ROOT / doc).read_text(encoding="utf-8")
+                    ini, fim = limites_da_secao(texto, secao)
+                    corpo = texto[ini:fim]
+                    b = bloco(prefixo, slug)
+                    self.assertEqual(corpo.count(b), 1)
+                    depois = corpo[corpo.index(b) + len(b):]
+                    paragrafo = depois.lstrip("\n").split("\n\n")[0].strip()  # the section may be the last of its file: no blank line after the caption
+                    self.assertTrue(paragrafo.endswith(CAUDA) and len(paragrafo) > len(CAUDA) + 20, paragrafo)
+                    self.assertTrue(depois.startswith("\n\n"), "the caption is the paragraph after the picture")
+
+    def test_where_the_two_figures_share_a_section_the_login_stands_first(self) -> None:
+        for doc, secao, prefixo in COMPARTILHADAS:
             with self.subTest(doc=doc, secao=secao):
                 texto = (ROOT / doc).read_text(encoding="utf-8")
                 ini, fim = limites_da_secao(texto, secao)
                 corpo = texto[ini:fim]
-                self.assertEqual(corpo.count(bloco(prefixo)), 1)
-                depois = corpo[corpo.index(bloco(prefixo)) + len(bloco(prefixo)):]
-                paragrafo = depois.lstrip("\n").split("\n\n")[0]
-                self.assertTrue(paragrafo.endswith(CAUDA) and len(paragrafo) > len(CAUDA) + 20, paragrafo)
-                self.assertTrue(depois.startswith("\n\n"), "the caption is the paragraph after the picture")
+                self.assertLess(corpo.index(bloco(prefixo, "login")), corpo.index(bloco(prefixo, "chamada")))
 
 
 class SvgTests(Base):
     def setUp(self) -> None:
         self.cores, self.familias = sa.tokens(sa.Fonte(ROOT), LAB)
         self.luz = (ROOT / "docs" / "images" / CLARO).read_text(encoding="utf-8")
+        self.luzes = {nome: (ROOT / "docs" / "images" / nome).read_text(encoding="utf-8") for nome in (CLARO, CH_CLARO)}
 
     def test_the_committed_files_pass_the_checker(self) -> None:
         for nome in SVGS:
@@ -297,61 +401,65 @@ class SvgTests(Base):
                 self.assertTrue(all(c == "dg" or c.startswith("dg-") for c in classes), classes)
                 self.assertNotIn("var(", texto)
 
-    def test_the_two_files_carry_their_own_theme(self) -> None:
-        escura = (ROOT / "docs" / "images" / ESCURO).read_text(encoding="utf-8")
-        claras, escuras = set(re.findall(r"#[0-9a-f]{6}", self.luz)), set(re.findall(r"#[0-9a-f]{6}", escura))
-        self.assertNotEqual(claras, escuras)
-        self.assertFalse(escuras & {self.cores["claro"]["tinta"], self.cores["claro"]["superficie"]}, "the dark file carries the colours of the light one")
+    def test_the_two_files_of_each_figure_carry_their_own_theme(self) -> None:
+        for claro, escuro in (SVGS_LOGIN, SVGS_CHAMADA):
+            with self.subTest(figura=claro):
+                escura = (ROOT / "docs" / "images" / escuro).read_text(encoding="utf-8")
+                claras, escuras = set(re.findall(r"#[0-9a-f]{6}", self.luzes[claro])), set(re.findall(r"#[0-9a-f]{6}", escura))
+                self.assertNotEqual(claras, escuras)
+                self.assertFalse(escuras & {self.cores["claro"]["tinta"], self.cores["claro"]["superficie"]}, "the dark file carries the colours of the light one")
 
     def test_the_checker_finds_each_fault_once(self) -> None:
         tinta, claras = self.cores["claro"]["tinta"], set(self.cores["claro"].values())
         self.assertNotIn(self.cores["escuro"]["tinta"], claras, "the control of the other theme's ink needs a colour the light theme does not have")
-        luz = self.luz
-        casos = (
-            ("a width of 800", luz.replace(f'width="{LARGURA}"', 'width="800"', 1), "width=800"),
-            ("a colour that is no token", luz.replace(tinta, "#123456", 1), "#123456"),
-            ("the dark theme's ink in a light file", luz.replace(tinta, self.cores["escuro"]["tinta"], 1), self.cores["escuro"]["tinta"]),
-            ("a fill= with a colour name", luz.replace("<rect ", '<rect fill="red" ', 1), 'fill="red"'),
-            ("a style= on an element", luz.replace("<rect ", '<rect style="opacity:.5" ', 1), 'style="opacity:.5"'),
-            ("a class with no rule", luz.replace('<text class="dg-t', '<text class="dg-zzz', 1), "dg-zzz"),
-            ("a var( ) left in the style", luz.replace(f"fill:{tinta}", "fill:var(--tinta)", 1), "var("),
-            ("an open tag", luz.replace("</svg>", "", 1), "not well-formed"),
-            ("no <title>", re.sub(r"<title>.*?</title>\n", "", luz, count=1), "no <title>"),
-        )
-        for descr, mutada, agulha in casos:
-            with self.subTest(descr):
-                falhas = dg.falhas_do_svg(mutada, claras)
-                self.assertNotEqual(mutada, luz)
-                self.assertEqual(len(falhas), 1, falhas)
-                self.assertIn(agulha, falhas[0])
+        for nome, luz in self.luzes.items():
+            casos = (
+                ("a width of 800", luz.replace(f'width="{LARGURA}"', 'width="800"', 1), "width=800"),
+                ("a colour that is no token", luz.replace(tinta, "#123456", 1), "#123456"),
+                ("the dark theme's ink in a light file", luz.replace(tinta, self.cores["escuro"]["tinta"], 1), self.cores["escuro"]["tinta"]),
+                ("a fill= with a colour name", luz.replace("<rect ", '<rect fill="red" ', 1), 'fill="red"'),
+                ("a style= on an element", luz.replace("<rect ", '<rect style="opacity:.5" ', 1), 'style="opacity:.5"'),
+                ("a class with no rule", luz.replace('<text class="dg-t', '<text class="dg-zzz', 1), "dg-zzz"),
+                ("a var( ) left in the style", luz.replace(f"fill:{tinta}", "fill:var(--tinta)", 1), "var("),
+                ("an open tag", luz.replace("</svg>", "", 1), "not well-formed"),
+                ("no <title>", re.sub(r"<title>.*?</title>\n", "", luz, count=1), "no <title>"),
+            )
+            for descr, mutada, agulha in casos:
+                with self.subTest(arquivo=nome, defeito=descr):
+                    falhas = dg.falhas_do_svg(mutada, claras)
+                    self.assertNotEqual(mutada, luz)
+                    self.assertEqual(len(falhas), 1, falhas)
+                    self.assertIn(agulha, falhas[0])
 
     def test_a_literal_colour_in_a_written_file_exits_1_by_the_command_line(self) -> None:
-        raiz = self.rascunho()
-        alvo = raiz / "docs" / "images" / CLARO
-        alvo.write_text(self.luz.replace(self.cores["claro"]["tinta"], "#123456", 1), encoding="utf-8")
-        r = cli("--check", "--fonte", str(raiz), "--docs", str(raiz), "--images", str(raiz / "docs" / "images"))
-        self.assertEqual((r.returncode, r.stderr), (1, ""), r.stdout)
-        nomeadas = [linha for linha in r.stdout.splitlines() if "#123456" in linha]
-        self.assertEqual(len(nomeadas), 1, r.stdout)
-        self.assertTrue(nomeadas[0].startswith(f"docs/images/{CLARO}: "), nomeadas)
+        for nome, luz in self.luzes.items():
+            with self.subTest(arquivo=nome):
+                raiz = self.rascunho()
+                alvo = raiz / "docs" / "images" / nome
+                alvo.write_text(luz.replace(self.cores["claro"]["tinta"], "#123456", 1), encoding="utf-8")
+                r = cli("--check", "--fonte", str(raiz), "--docs", str(raiz), "--images", str(raiz / "docs" / "images"))
+                self.assertEqual((r.returncode, r.stderr), (1, ""), r.stdout)
+                nomeadas = [linha for linha in r.stdout.splitlines() if "#123456" in linha]
+                self.assertEqual(len(nomeadas), 1, r.stdout)
+                self.assertTrue(nomeadas[0].startswith(f"docs/images/{nome}: "), nomeadas)
 
 
 class NumbersTests(Base):
-    def test_logout_timeout_3_to_4_changes_the_two_files_and_the_text(self) -> None:
+    def test_logout_timeout_3_to_4_changes_the_two_files_of_login_and_the_text(self) -> None:
         antes = desenhar_de(ROOT)
         n = int(re.search(r"LOGOUT_TIMEOUT = Duration\.ofSeconds\((\d+)\);", (ROOT / SC).read_text(encoding="utf-8")).group(1))  # type: ignore[union-attr]
         self.assertEqual(re.search(r"LOGOUT_TIMEOUT\D*(\d+) s", texto_visivel(antes[CLARO])).group(1), str(n))  # type: ignore[union-attr]
         raiz = self.rascunho()
         trocar(raiz / SC, f"LOGOUT_TIMEOUT = Duration.ofSeconds({n});", f"LOGOUT_TIMEOUT = Duration.ofSeconds({n + 1});")
         depois = desenhar_de(raiz)
-        self.assertEqual(mudados(antes, depois), sorted(SVGS))
-        for nome in SVGS:
+        self.assertEqual(mudados(antes, depois), sorted(SVGS_LOGIN))
+        for nome in SVGS_LOGIN:
             self.assertEqual(re.search(r"LOGOUT_TIMEOUT\D*(\d+) s", texto_visivel(depois[nome])).group(1), str(n + 1))  # type: ignore[union-attr]
         a = achados(raiz)
-        self.assertEqual(sorted(linha.split(": ")[0] for linha in a), sorted(f"docs/images/{s}" for s in SVGS), a)
+        self.assertEqual(sorted(linha.split(": ")[0] for linha in a), sorted(f"docs/images/{s}" for s in SVGS_LOGIN), a)
         self.assertTrue(all("differs from what the code draws" in linha for linha in a), a)
 
-    def test_the_request_timeout_of_the_two_factories_10_to_20(self) -> None:
+    def test_the_request_timeout_of_the_two_factories_10_to_20_changes_both_figures(self) -> None:
         antes = desenhar_de(ROOT)
         cfg = (ROOT / CFG).read_text(encoding="utf-8")
         padrao = r"(password,\s+Duration\.ofSeconds\()(\d+)(\),)"
@@ -359,50 +467,119 @@ class NumbersTests(Base):
         self.assertEqual(len(re.findall(padrao, cfg)), 2)
         self.assertEqual(len(valores), 1)
         n = int(valores.pop())
-        self.assertEqual(re.search(r"requestTimeout\D*(\d+) s", texto_visivel(antes[CLARO])).group(1), str(n))  # type: ignore[union-attr]
+        for nome in (CLARO, CH_CLARO):
+            self.assertEqual(re.search(r"requestTimeout\D*(\d+)\s+s", texto_visivel(antes[nome])).group(1), str(n), nome)  # type: ignore[union-attr]
         raiz = self.rascunho()
         alvo = raiz / CFG
         alvo.write_text(re.sub(padrao, rf"\g<1>{n * 2}\3", alvo.read_text(encoding="utf-8")), encoding="utf-8")
         depois = desenhar_de(raiz)
         self.assertEqual(mudados(antes, depois), sorted(SVGS))
-        self.assertEqual(re.search(r"requestTimeout\D*(\d+) s", texto_visivel(depois[CLARO])).group(1), str(n * 2))  # type: ignore[union-attr]
+        for nome in SVGS:
+            self.assertEqual(re.search(r"requestTimeout\D*(\d+)\s+s", texto_visivel(depois[nome])).group(1), str(n * 2), nome)  # type: ignore[union-attr]
 
-    def test_one_factory_changed_exits_2_naming_the_file(self) -> None:
+    def test_max_busy_retries_of_the_two_factories_3_to_5_changes_the_chamada_alone(self) -> None:
+        antes = desenhar_de(ROOT)
+        cfg = (ROOT / CFG).read_text(encoding="utf-8")
+        padrao = r"(password,\s+Duration\.ofSeconds\(\d+\),\s+)(\d+)(,)"
+        valores = {m.group(2) for m in re.finditer(padrao, cfg)}
+        self.assertEqual(len(re.findall(padrao, cfg)), 2)
+        self.assertEqual(len(valores), 1)
+        n = int(valores.pop())
+        self.assertEqual(re.search(r"maxBusyRetries\D*(\d+)", texto_visivel(antes[CH_CLARO])).group(1), str(n))  # type: ignore[union-attr]
         raiz = self.rascunho()
         alvo = raiz / CFG
-        t = alvo.read_text(encoding="utf-8")
-        ini = t.index("public static SimutConfig https(")
-        alvo.write_text(t[:ini] + t[ini:].replace("Duration.ofSeconds(10),", "Duration.ofSeconds(20),", 1), encoding="utf-8")
-        rc, so, se = verificar(raiz)
-        self.assertEqual((rc, so), (2, ""))
-        self.assertIn(CFG, se)
-        destino = self.pasta_vazia() / "nada"
-        rc, so, se = em_processo("--write", "--fonte", str(raiz), "--images", str(destino))
-        self.assertEqual(rc, 2)
-        self.assertFalse(destino.exists(), "--write on sources that disagree wrote something")
+        alvo.write_text(re.sub(padrao, rf"\g<1>{n + 2}\3", alvo.read_text(encoding="utf-8")), encoding="utf-8")
+        depois = desenhar_de(raiz)
+        self.assertEqual(mudados(antes, depois), sorted(SVGS_CHAMADA))
+        for nome in SVGS_CHAMADA:
+            self.assertEqual(re.search(r"maxBusyRetries\D*(\d+)", texto_visivel(depois[nome])).group(1), str(n + 2))  # type: ignore[union-attr]
+        a = achados(raiz)
+        self.assertEqual(sorted(linha.split(": ")[0] for linha in a), sorted(f"docs/images/{s}" for s in SVGS_CHAMADA), a)
 
-    def test_every_number_the_figure_shows_is_the_sources(self) -> None:
+    def test_max_response_bytes_256_to_128_kib_changes_the_chamada_alone(self) -> None:
+        antes = desenhar_de(ROOT)
+        m = re.search(r"MAX_RESPONSE_BYTES = (\d+) \* (\d+);", (ROOT / SC).read_text(encoding="utf-8"))
+        self.assertIsNotNone(m)
+        a, b = int(m.group(1)), int(m.group(2))  # type: ignore[union-attr]
+        kib = a * b // 1024
+        self.assertEqual(re.search(r"(\d+)\s+KiB", texto_visivel(antes[CH_CLARO])).group(1), str(kib))  # type: ignore[union-attr]
+        raiz = self.rascunho()
+        trocar(raiz / SC, f"MAX_RESPONSE_BYTES = {a} * {b};", f"MAX_RESPONSE_BYTES = {a // 2} * {b};")
+        depois = desenhar_de(raiz)
+        self.assertEqual(mudados(antes, depois), sorted(SVGS_CHAMADA))
+        for nome in SVGS_CHAMADA:
+            self.assertEqual(re.search(r"(\d+)\s+KiB", texto_visivel(depois[nome])).group(1), str(kib // 2))  # type: ignore[union-attr]
+        self.assertEqual(sorted(linha.split(": ")[0] for linha in achados(raiz)), sorted(f"docs/images/{s}" for s in SVGS_CHAMADA))
+
+    def test_max_retry_after_sec_60_to_30_changes_the_chamada_alone(self) -> None:
+        antes = desenhar_de(ROOT)
+        n = int(re.search(r"MAX_RETRY_AFTER_SEC = (\d+);", (ROOT / SC).read_text(encoding="utf-8")).group(1))  # type: ignore[union-attr]
+        self.assertEqual(re.search(r"\b(\d+) a (\d+)\s+s\b", texto_visivel(antes[CH_CLARO])).group(2), str(n))  # type: ignore[union-attr]
+        raiz = self.rascunho()
+        trocar(raiz / SC, f"MAX_RETRY_AFTER_SEC = {n};", f"MAX_RETRY_AFTER_SEC = {n // 2};")
+        depois = desenhar_de(raiz)
+        self.assertEqual(mudados(antes, depois), sorted(SVGS_CHAMADA))
+        for nome in SVGS_CHAMADA:
+            self.assertEqual(re.search(r"\b(\d+) a (\d+)\s+s\b", texto_visivel(depois[nome])).group(2), str(n // 2))  # type: ignore[union-attr]
+        self.assertEqual(sorted(linha.split(": ")[0] for linha in achados(raiz)), sorted(f"docs/images/{s}" for s in SVGS_CHAMADA))
+
+    def test_one_factory_changed_exits_2_naming_the_file(self) -> None:
+        for descr, antigo, novo in (("the request timeout", "Duration.ofSeconds(10),", "Duration.ofSeconds(20),"), ("maxBusyRetries", "            3,\n", "            5,\n")):
+            with self.subTest(descr):
+                raiz = self.rascunho()
+                alvo = raiz / CFG
+                t = alvo.read_text(encoding="utf-8")
+                ini = t.index("public static SimutConfig https(")
+                self.assertIn(antigo, t[ini:])
+                alvo.write_text(t[:ini] + t[ini:].replace(antigo, novo, 1), encoding="utf-8")
+                rc, so, se = verificar(raiz)
+                self.assertEqual((rc, so), (2, ""))
+                self.assertIn(CFG, se)
+                destino = self.pasta_vazia() / "nada"
+                rc, so, se = em_processo("--write", "--fonte", str(raiz), "--images", str(destino))
+                self.assertEqual(rc, 2)
+                self.assertFalse(destino.exists(), "--write on sources that disagree wrote something")
+
+    def test_every_number_the_figures_show_is_the_sources(self) -> None:
         sc, cfg = (ROOT / SC).read_text(encoding="utf-8"), (ROOT / CFG).read_text(encoding="utf-8")
-        esperados = {
-            re.search(r"password,\s+Duration\.ofSeconds\((\d+)\),", cfg).group(1),  # type: ignore[union-attr]
-            re.search(r"LOGOUT_TIMEOUT = Duration\.ofSeconds\((\d+)\);", sc).group(1),  # type: ignore[union-attr]
-            re.search(r"private boolean loginLocked[\s\S]*?statusCode\(\) != (\d+)", sc).group(1),  # type: ignore[union-attr]
-            re.search(r"code == (\d+) && body\.contains", sc).group(1),  # type: ignore[union-attr]
+
+        def le(texto: str, padrao: str) -> re.Match[str]:
+            m = re.search(padrao, texto)
+            assert m is not None, padrao
+            return m
+
+        timeout = le(cfg, r"password,\s+Duration\.ofSeconds\((\d+)\),").group(1)
+        logout = le(sc, r"LOGOUT_TIMEOUT = Duration\.ofSeconds\((\d+)\);").group(1)
+        ok = le(sc, r"private boolean loginLocked[\s\S]*?statusCode\(\) != (\d+)").group(1)
+        conflito = le(sc, r"code == (\d+) && body\.contains").group(1)
+        a, b = le(sc, r"MAX_RESPONSE_BYTES = (\d+) \* (\d+);").groups()
+        kib = str(int(a) * int(b) // 1024)
+        tentativas = le(cfg, r"password,\s+Duration\.ofSeconds\(\d+\),\s+(\d+),").group(1)
+        espera_min = le(sc, r"Math\.max\((\d+), Integer\.parseInt\(v\.trim\(\)\)\)").group(1)
+        espera_max = le(sc, r"MAX_RETRY_AFTER_SEC = (\d+);").group(1)
+        sessao = le(sc, r"boolean needsRelogin = resp\.statusCode\(\) == (\d+)").group(1)
+        proibido = le(sc, r"sensors403Quirk && resp\.statusCode\(\) == (\d+)").group(1)
+        ocupado = le(sc, r"resp\.statusCode\(\) == (\d+) && isTransientBusy\(resp\) && busyAttempt").group(1)
+        limite = le(sc, r"boolean retryable = resp\.statusCode\(\) == (\d+) \|\|").group(1)
+        esperados = {  # what each figure draws: nothing else, but the numbers of the steps that the login draws in their markers
+            "login": ({timeout, logout, ok, conflito}, {str(k) for k in range(1, 10)}),
+            "chamada": ({timeout, kib, tentativas, espera_min, espera_max, sessao, proibido, ocupado, limite, ok, conflito}, set()),
         }
-        for nome, texto in desenhar_de(ROOT).items():
-            visivel = texto_visivel(texto)
-            sem_nomes = re.sub(r"SHA-256|Latin-1", "", visivel)
-            numeros = set(re.findall(r"\d+", sem_nomes))
-            passos = {str(k) for k in range(1, 10)}  # the numbers of the steps, drawn in their markers
-            with self.subTest(nome=nome):
-                self.assertTrue(esperados <= numeros, f"{esperados} not all in {numeros}")
-                self.assertEqual(numeros - esperados - passos, set(), "a number the sources do not give")
+        desenhados = desenhar_de(ROOT)
+        for slug, (claro, escuro) in (("login", SVGS_LOGIN), ("chamada", SVGS_CHAMADA)):
+            for nome in (claro, escuro):
+                sem_nomes = re.sub(r"SHA-256|Latin-1", "", texto_visivel(desenhados[nome]))
+                numeros = set(re.findall(r"\d+", sem_nomes))
+                esperado, passos = esperados[slug]
+                with self.subTest(nome=nome):
+                    self.assertTrue(esperado <= numeros, f"{esperado} not all in {numeros}")
+                    self.assertEqual(numeros - esperado - passos, set(), "a number the sources do not give")
 
 
 class TokenTests(Base):
     def test_a_token_colour_changes_the_files_of_its_theme_alone(self) -> None:
         antes = desenhar_de(ROOT)
-        for tema, mudam in (("claro", [CLARO]), ("escuro", [ESCURO])):
+        for tema, mudam in (("claro", [CLARO, CH_CLARO]), ("escuro", [ESCURO, CH_ESCURO])):
             with self.subTest(tema=tema):
                 raiz = self.rascunho()
                 css = raiz / LAB
@@ -425,7 +602,7 @@ class PatternTests(Base):
     def test_every_pattern_the_tool_reads_with_is_held_to_a_control(self) -> None:
         fonte = sa.Fonte(ROOT)
         dg.desenhar_todas(fonte)
-        self.assertGreaterEqual(len(fonte.padroes), 25, f"the tool recorded only {len(fonte.padroes)} patterns")
+        self.assertGreaterEqual(len(fonte.padroes), 60, f"the tool recorded only {len(fonte.padroes)} patterns")  # 2026-12-10: 30 of the login and 30 more of the chamada
         raiz = self.rascunho()
         estragos = (lambda m: "§" + m.group(0)[1:], lambda m: m.group(0)[:-1] + "§")  # the first character of each match, and the last when the first leaves two patterns to be told
         for rel, padrao in fonte.padroes:
@@ -454,7 +631,7 @@ class PatternTests(Base):
     def test_every_file_the_tool_reads_deleted_exits_2_naming_it(self) -> None:
         fonte = sa.Fonte(ROOT)
         dg.desenhar_todas(fonte)
-        self.assertEqual(sorted(fonte.lidos), sorted([SC, CFG, LAB]))
+        self.assertEqual(sorted(fonte.lidos), sorted([SC, CFG, EXC, LAB]))
         for rel in fonte.lidos:
             with self.subTest(rel=rel):
                 raiz = self.rascunho()
@@ -462,6 +639,29 @@ class PatternTests(Base):
                 rc, so, se = verificar(raiz)
                 self.assertEqual((rc, so), (2, ""))
                 self.assertIn(rel, se)
+
+    def test_the_chamada_reads_each_exception_it_names_from_the_exception_file(self) -> None:
+        fonte = sa.Fonte(ROOT)
+        dg.desenhar_todas(fonte)
+        em_exc = [padrao for rel, padrao in fonte.padroes if rel == EXC]
+        for nome in ("SimutException", "SimutAuthException", "SimutPasswordChangeRequiredException", "SimutBusyException", "SimutApiException"):
+            self.assertTrue(any(nome in padrao for padrao in em_exc), f"no pattern reads {nome} from {EXC}")
+
+    def test_an_exception_renamed_in_the_exception_file_exits_2_naming_the_file_and_the_name(self) -> None:
+        for nome, depois_do_nome in (
+            ("SimutException", " extends RuntimeException"),
+            ("SimutAuthException", " extends SimutException"),
+            ("SimutPasswordChangeRequiredException", " extends SimutException"),
+            ("SimutBusyException", " extends SimutException"),
+            ("SimutApiException", " extends SimutException"),
+        ):
+            with self.subTest(nome=nome):
+                raiz = self.rascunho()
+                trocar(raiz / EXC, f"class {nome}{depois_do_nome}", f"class {nome}X{depois_do_nome}")
+                rc, so, se = verificar(raiz)
+                self.assertEqual((rc, so), (2, ""))
+                self.assertIn(EXC, se)
+                self.assertIn(nome, se)
 
 
 class FileTests(Base):
@@ -513,84 +713,82 @@ class FileTests(Base):
 
 
 class DocumentTests(Base):
-    """Each fault goes into ONE place of the eight; it gives exactly 1 finding, which names the document and the section, and the other seven stay clean."""
-
-    def com_defeito(self, raiz: Path, doc: str, secao: str, fn: Callable[[str], str]) -> list[str]:
-        alvo = raiz / doc
-        original = alvo.read_text(encoding="utf-8")
-        ini, fim = limites_da_secao(original, secao)
-        novo = fn(original[ini:fim])
-        assert novo != original[ini:fim], "the edit changed nothing"
-        alvo.write_text(original[:ini] + novo + original[fim:], encoding="utf-8")
-        try:
-            return achados(raiz)
-        finally:
-            alvo.write_text(original, encoding="utf-8")
+    """Each fault goes into ONE place of the 27, of one figure; it gives exactly 1 finding, which names the document, the section and the figure, and the other 26 stay clean."""
 
     def test_each_fault_in_one_place_gives_exactly_one_finding(self) -> None:
         raiz = self.rascunho()
-        alt = html.escape(dg.FIGURAS[0].alt)
-        for doc, secao, p in LUGARES:
-            b = bloco(p)
-            escura = f'<source media="(prefers-color-scheme: dark)" srcset="{p}{ESCURO}">'
-            clara = f'<source media="(prefers-color-scheme: light)" srcset="{p}{CLARO}">'
-            outra = b.replace(ESCURO, "chamada-dark.svg").replace(CLARO, "chamada.svg")
-            defeitos: tuple[tuple[str, Callable[[str], str], str], ...] = (  # (what is wrong, the edit, what the finding says)
-                ("the <picture> removed", troca(b + "\n", ""), "has no <picture>"),
-                ("the two sources swapped", troca_fontes(escura, clara), " shows "),
-                ("the dark source on another figure", troca(escura, escura.replace(ESCURO, "chamada-dark.svg")), " shows "),
-                ("all three files of another figure", troca(b, outra), "has no <picture>"),
-                ("an empty alt", troca(f'alt="{alt}"', 'alt=""'), "has no alt text"),
-                ("a blank alt", troca(f'alt="{alt}"', 'alt="   "'), "has no alt text"),
-                ("the alt attribute gone", troca(f' alt="{alt}"', ""), "is not in the format"),
-                ("another alt", troca(f'alt="{alt}"', 'alt="Outra descrição"'), "alt text of the <img>"),
-                ("a width of 800", troca(f'width="{LARGURA}">', 'width="800">'), "is not width="),
-                ("no width", troca(f' width="{LARGURA}">', ">"), "is not width="),
-                ("no caption", sem_legenda, "paragraph after the <picture>"),
-                ("a caption without tools/diagramas.py", troca("`tools/diagramas.py`", "o código"), "paragraph after the <picture>"),
-                ("the picture in another format", troca(b, b.replace("\n  <source", "\n    <source")), "not written exactly"),
-                ("a caption taken by another figure's picture", troca(b + "\n\n", b + "\n\n" + outra + "\n\n"), "paragraph after the <picture>"),
-            )
-            for descr, fn, agulha in defeitos:
-                with self.subTest(doc=doc, secao=secao, defeito=descr):
-                    a = self.com_defeito(raiz, doc, secao, fn)
-                    self.assertEqual(len(a), 1, a)
-                    self.assertTrue(a[0].startswith(f"{doc}: ") and f'"{secao}"' in a[0], a[0])
-                    self.assertIn(agulha, a[0])
+        for slug, _, lugares in FIGURAS_ESPERADAS:
+            alt = alt_de(slug)
+            for doc, secao, p in lugares:
+                b = bloco(p, slug)
+                escura = f'<source media="(prefers-color-scheme: dark)" srcset="{p}{slug}-dark.svg">'
+                clara = f'<source media="(prefers-color-scheme: light)" srcset="{p}{slug}.svg">'
+                outra = bloco(p, "outra")  # a figure the table does not know: the other figure of the table would be a second finding in a section that holds both
+                defeitos: tuple[tuple[str, Callable[[str], str], str], ...] = (  # (what is wrong, the edit, what the finding says)
+                    ("the <picture> removed", troca(b + "\n", ""), "has no <picture>"),
+                    ("the two sources swapped", troca_fontes(escura, clara, slug), " shows "),
+                    ("the dark source on another figure", troca(escura, escura.replace(f"{slug}-dark.svg", "outra-dark.svg")), " shows "),
+                    ("all three files of another figure", troca(b, outra), "has no <picture>"),
+                    ("an empty alt", troca(f'alt="{alt}"', 'alt=""'), "has no alt text"),
+                    ("a blank alt", troca(f'alt="{alt}"', 'alt="   "'), "has no alt text"),
+                    ("the alt attribute gone", troca(f' alt="{alt}"', ""), "is not in the format"),
+                    ("another alt", troca(f'alt="{alt}"', 'alt="Outra descrição"'), "alt text of the <img>"),
+                    ("a width of 800", troca(b, b.replace(f'width="{LARGURA}">', 'width="800">')), "is not width="),
+                    ("no width", troca(b, b.replace(f' width="{LARGURA}">', ">")), "is not width="),
+                    ("no caption", sem_legenda(b), "paragraph after the <picture>"),
+                    ("a caption without tools/diagramas.py", na_legenda(b, "`tools/diagramas.py`", "o código"), "paragraph after the <picture>"),
+                    ("the picture in another format", troca(b, b.replace("\n  <source", "\n    <source")), "not written exactly"),
+                    ("a caption taken by another figure's picture", troca(b + "\n\n", b + "\n\n" + outra + "\n\n"), "paragraph after the <picture>"),
+                )
+                for descr, fn, agulha in defeitos:
+                    with self.subTest(slug=slug, doc=doc, secao=secao, defeito=descr):
+                        a = self.com_defeito(raiz, doc, secao, fn)
+                        self.assertEqual(len(a), 1, a)
+                        self.assertTrue(a[0].startswith(f"{doc}: ") and f'"{secao}"' in a[0], a[0])
+                        self.assertIn(f" of {slug} ", a[0])
+                        self.assertIn(agulha, a[0])
 
     def test_a_picture_of_another_figure_in_the_same_section_is_no_finding(self) -> None:
         raiz = self.rascunho()
-        for doc, secao, p in LUGARES:
-            outra = bloco(p).replace(ESCURO, "chamada-dark.svg").replace(CLARO, "chamada.svg")
-            with self.subTest(doc=doc, secao=secao):
-                self.assertEqual(self.com_defeito(raiz, doc, secao, anexa(outra)), [])
+        for slug, _, lugares in FIGURAS_ESPERADAS:
+            for doc, secao, p in lugares:
+                with self.subTest(slug=slug, doc=doc, secao=secao):
+                    self.assertEqual(self.com_defeito(raiz, doc, secao, anexa(bloco(p, "outra"))), [])
 
     def test_a_picture_under_the_next_heading_does_not_satisfy_the_section(self) -> None:
-        """A section runs to the next heading of ANY level: the block and its caption moved under that heading are 1 finding citing the section they left."""
+        """A section runs to the next heading of ANY level: the block and its caption moved under that heading are 1 finding citing the section they left (2 when that
+        heading is a place of the same figure, which then holds the picture twice)."""
         raiz = self.rascunho()
-        for doc, secao, p in LUGARES:
-            with self.subTest(doc=doc, secao=secao):
-                alvo = raiz / doc
-                original = alvo.read_text(encoding="utf-8")
-                ini, fim = limites_da_secao(original, secao)
-                corpo = original[ini:fim]
-                i = corpo.index(bloco(p))
-                j = corpo.index("\n\n", corpo.index("\n\n", i + len(bloco(p))) + 2) + 2  # the block, a blank line, its caption, a blank line
-                sem = corpo[:i] + corpo[j:]
-                texto = original[:ini] + sem + original[fim:]
-                k = texto.index("\n", ini + len(sem)) + 1  # just after the next heading's line
-                alvo.write_text(texto[:k] + "\n" + corpo[i:j] + texto[k:], encoding="utf-8")
-                try:
-                    a = achados(raiz)
-                finally:
-                    alvo.write_text(original, encoding="utf-8")
-                self.assertEqual(len(a), 1, a)
-                self.assertTrue(a[0].startswith(f"{doc}: ") and f'"{secao}"' in a[0], a)
+        for slug, _, lugares in FIGURAS_ESPERADAS:
+            for doc, secao, p in lugares:
+                with self.subTest(slug=slug, doc=doc, secao=secao):
+                    alvo = raiz / doc
+                    original = alvo.read_text(encoding="utf-8")
+                    ini, fim = limites_da_secao(original, secao)
+                    corpo = original[ini:fim]
+                    b = bloco(p, slug)
+                    i = corpo.index(b)
+                    m = re.compile(r"\n\n[^\n]+(?:\n\n|\n?\Z)").match(corpo, i + len(b))  # a blank line, the caption, and a blank line (or the end of the file)
+                    self.assertIsNotNone(m)
+                    j = m.end()  # type: ignore[union-attr]
+                    sem = corpo[:i] + corpo[j:]
+                    proximo = original[fim:].split("\n", 1)[0]  # the heading the picture goes under (none when the section is the last of the file)
+                    texto = original[:ini] + sem + (original[fim:] if fim < len(original) else "## Depois\n\n")
+                    k = texto.index("\n", ini + len(sem)) + 1  # just after the next heading's line
+                    alvo.write_text(texto[:k] + "\n" + corpo[i:j] + texto[k:], encoding="utf-8")
+                    try:
+                        a = achados(raiz)
+                    finally:
+                        alvo.write_text(original, encoding="utf-8")
+                    esperados = 1 + (1 if (doc, proximo) in {(d, s) for d, s, _ in lugares} else 0)
+                    self.assertEqual(len(a), esperados, a)
+                    self.assertTrue(any(x.startswith(f"{doc}: ") and f'"{secao}"' in x for x in a), a)
 
-    def test_the_section_renamed_gives_one_finding(self) -> None:
+    def test_the_section_renamed_gives_one_finding_for_each_figure_that_stands_in_it(self) -> None:
         raiz = self.rascunho()
-        for doc, secao, _ in LUGARES:
+        for doc, secao in sorted({(d, s) for _, _, ls in FIGURAS_ESPERADAS for d, s, _ in ls}):
             with self.subTest(doc=doc, secao=secao):
+                esperados = sum(1 for _, _, ls in FIGURAS_ESPERADAS for d, s, _ in ls if (d, s) == (doc, secao))
                 alvo = raiz / doc
                 original = alvo.read_text(encoding="utf-8")
                 self.assertEqual(original.count(f"\n{secao}\n"), 1)
@@ -599,30 +797,32 @@ class DocumentTests(Base):
                     a = achados(raiz)
                 finally:
                     alvo.write_text(original, encoding="utf-8")
-                self.assertEqual(len(a), 1, a)
-                self.assertEqual(a[0].split(" (")[0], f'{doc}: no section "{secao}"', a)
+                self.assertEqual(len(a), esperados, a)
+                self.assertTrue(all(x == f'{doc}: no section "{secao}"' for x in a), a)
 
     def test_a_picture_in_the_wrong_section_does_not_satisfy_the_right_one(self) -> None:
-        """The MANUAL shows the figure in five sections of one file: the block of one of them removed is 1 finding citing that section, though the file still has the other four."""
+        """The MANUAL shows the figures in 13 sections of one file: the block of one of them removed is 1 finding citing that section, though the file still has the other 12."""
         raiz = self.rascunho()
         alvo = raiz / MANUAL
         original = alvo.read_text(encoding="utf-8")
-        for doc, secao, p in [lugar for lugar in LUGARES if lugar[0] == MANUAL]:
-            with self.subTest(secao=secao):
-                ini, fim = limites_da_secao(original, secao)
-                corpo = original[ini:fim]
-                self.assertEqual(corpo.count(bloco(p)), 1)
-                sem = original[:ini] + corpo.replace(bloco(p) + "\n", "", 1) + original[fim:]
-                restantes = sum(1 for d, _, _ in LUGARES if d == doc) - 1
-                self.assertEqual(sem.count("<picture>"), restantes, "the file still has the blocks of its other sections")
-                self.assertGreaterEqual(restantes, 2)
-                alvo.write_text(sem, encoding="utf-8")
-                try:
-                    a = achados(raiz)
-                finally:
-                    alvo.write_text(original, encoding="utf-8")
-                self.assertEqual(len(a), 1, a)
-                self.assertTrue(a[0].startswith(f"{doc}: ") and f'"{secao}"' in a[0], a)
+        for slug, _, lugares in FIGURAS_ESPERADAS:
+            for doc, secao, p in [lugar for lugar in lugares if lugar[0] == MANUAL]:
+                with self.subTest(slug=slug, secao=secao):
+                    ini, fim = limites_da_secao(original, secao)
+                    corpo = original[ini:fim]
+                    b = bloco(p, slug)
+                    self.assertEqual(corpo.count(b), 1)
+                    sem = original[:ini] + corpo.replace(b + "\n", "", 1) + original[fim:]
+                    restantes = sum(1 for d, _, _ in LUGARES if d == doc) - 1
+                    self.assertEqual(sem.count("<picture>"), restantes, "the file still has the blocks of its other sections")
+                    self.assertGreaterEqual(restantes, 2)
+                    alvo.write_text(sem, encoding="utf-8")
+                    try:
+                        a = achados(raiz)
+                    finally:
+                        alvo.write_text(original, encoding="utf-8")
+                    self.assertEqual(len(a), 1, a)
+                    self.assertTrue(a[0].startswith(f"{doc}: ") and f'"{secao}"' in a[0], a)
 
     def test_a_document_gone_gives_one_finding_however_many_places_it_holds(self) -> None:
         for doc in DOCUMENTOS:
@@ -634,16 +834,43 @@ class DocumentTests(Base):
                 self.assertTrue(a[0].startswith(f"{doc}: cannot be read"), a)
 
 
+class OrderTests(Base):
+    """In a section with two figures the pictures stand in the order of the table (login, then chamada): a block out of order is exactly 1 finding."""
+
+    def test_the_two_pictures_out_of_order_give_exactly_one_finding(self) -> None:
+        raiz = self.rascunho()
+        for doc, secao, p in COMPARTILHADAS:
+            ba, bb = bloco(p, "login"), bloco(p, "chamada")
+            for descr, fn in (
+                ("the two units (picture and caption) swapped", troca_unidades(ba, bb)),
+                ("the two pictures swapped, the captions staying where they were", troca_blocos(ba, bb)),
+            ):
+                with self.subTest(doc=doc, secao=secao, defeito=descr):
+                    a = self.com_defeito(raiz, doc, secao, fn)
+                    self.assertEqual(len(a), 1, a)
+                    self.assertTrue(a[0].startswith(f"{doc}: ") and f'"{secao}"' in a[0], a[0])
+                    self.assertTrue("login" in a[0] and "chamada" in a[0] and "order" in a[0], a[0])
+
+    def test_the_order_is_the_one_of_the_table_reversed_it_gives_one_finding_for_each_shared_section(self) -> None:
+        raiz = self.rascunho()
+        with mock.patch.object(dg, "FIGURAS", tuple(reversed(dg.FIGURAS))):
+            a = achados(raiz)
+        self.assertEqual(len(a), len(COMPARTILHADAS), a)
+        citadas = sorted((x.split(": ")[0], re.search(r'the section "([^"]+)"', x).group(1)) for x in a)  # type: ignore[union-attr]
+        self.assertEqual(citadas, sorted((d, s) for d, s, _ in COMPARTILHADAS))
+
+
 class UnfitTests(Base):
     def test_a_label_wider_than_its_box_stops_the_draw_naming_the_figure(self) -> None:
-        for chave in ("aparelho", "nota_hash"):
-            with self.subTest(chave=chave), mock.patch.dict(dg.TEXTOS, {chave: "X" * 90 + " fim"}):
-                rc, so, se = em_processo("--check")
-                self.assertEqual((rc, so), (2, ""))
-                self.assertIn("login", se)
-                destino = self.pasta_vazia() / "nada"
-                rc, so, se = em_processo("--write", "--images", str(destino))
-                self.assertTrue(rc == 2 and not destino.exists() and "login" in se, (rc, se))
+        for slug, tabela, chaves in (("login", "TEXTOS", ("aparelho", "nota_hash")), ("chamada", "TEXTOS_CHAMADA", ("entrada", "envio_nota"))):
+            for chave in chaves:
+                with self.subTest(slug=slug, chave=chave), mock.patch.dict(getattr(dg, tabela), {chave: "X" * 90 + " fim"}):
+                    rc, so, se = em_processo("--check")
+                    self.assertEqual((rc, so), (2, ""))
+                    self.assertIn(slug, se)
+                    destino = self.pasta_vazia() / "nada"
+                    rc, so, se = em_processo("--write", "--images", str(destino))
+                    self.assertTrue(rc == 2 and not destino.exists() and slug in se, (rc, se))
 
 
 class DeterminismTests(Base):
@@ -674,6 +901,14 @@ class ContentTests(Base):
                 self.assertEqual([c for c in visivel if unicodedata.category(c) == "So"], [], "a symbol or an emoji")
                 self.assertNotIn(titulo, visivel, "the title lives in the Markdown, not in the drawing")
                 self.assertTrue(titulo.strip())
+
+    def test_every_exception_the_chamada_names_is_declared_in_the_exception_file(self) -> None:
+        declaradas = set(re.findall(r"^\s*public (?:static final )?class (\w+Exception) extends ", (ROOT / EXC).read_text(encoding="utf-8"), re.M))
+        for nome in SVGS_CHAMADA:
+            nomeadas = set(re.findall(r"\bSimut\w*Exception\b", texto_visivel((ROOT / "docs" / "images" / nome).read_text(encoding="utf-8"))))
+            with self.subTest(nome=nome):
+                self.assertEqual(nomeadas, {"SimutException", "SimutAuthException", "SimutPasswordChangeRequiredException", "SimutBusyException", "SimutApiException"})
+                self.assertEqual(nomeadas - declaradas, set())
 
 
 class BudgetTests(Base):
@@ -716,8 +951,13 @@ class CommandLineTests(Base):
         previa = self.pasta_vazia() / "previa"
         rc, so, se = em_processo("--preview", str(previa), "--images", str(raiz / "docs" / "images"))
         self.assertEqual((rc, se), (0, ""), so)
-        self.assertEqual(sorted(p.name for p in previa.iterdir()), ["login-claro.html", "login-escuro.html"])
-        for pagina, arquivo, fundo in (("login-claro.html", CLARO, "#ffffff"), ("login-escuro.html", ESCURO, "#0d1117")):
+        self.assertEqual(sorted(p.name for p in previa.iterdir()), ["chamada-claro.html", "chamada-escuro.html", "login-claro.html", "login-escuro.html"])
+        for pagina, arquivo, fundo in (
+            ("login-claro.html", CLARO, "#ffffff"),
+            ("login-escuro.html", ESCURO, "#0d1117"),
+            ("chamada-claro.html", CH_CLARO, "#ffffff"),
+            ("chamada-escuro.html", CH_ESCURO, "#0d1117"),
+        ):
             with self.subTest(pagina=pagina):
                 texto = (previa / pagina).read_text(encoding="utf-8")
                 imgs = re.findall(r'<img src="([^"]+)"', texto)

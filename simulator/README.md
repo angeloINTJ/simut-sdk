@@ -45,6 +45,14 @@ Sobe `simut-1` em `http://localhost:18081` (`SIMU000000000001`) e `simut-2` em `
 
 Úteis para suítes de integração (JUnit 5 / CI) validarem bordas do protocolo. **Não exigem autenticação** — mantenha o simulador em `127.0.0.1` ou em rede isolada. Corpos de requisição acima de 64 KiB são recusados com `413` em **toda** rota, não só em `/_sim/*` (veja a divergência "Limites e prazos").
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/images/chamada-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../docs/images/chamada.svg">
+  <img src="../docs/images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
+</picture>
+
+O caminho que o `SimutClient` percorre diante do que o simulador injeta: o `503` com `Retry-After` do toque no display e o `503` sem ele do relógio dessincronizado. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 - **`POST /_sim/reset`** — Restaura estado inicial limpo (contas, sensores e sessões).
 - **`POST /_sim/touch?sec=5`** — Simula toque no display físico por `sec` segundos (`commit_all`, `force_chpass` e `/api/action?op=reboot` passam a responder `503` com `Retry-After: 5`).
 - **`POST /_sim/panel_edit`** — Simula um operador editando limites, alarme ou manutenção direto no display físico (altera `X-SIMUT-Cfg` e dispara o webhook `alarmLineEvent` se `--webhook-url` estiver configurado):
