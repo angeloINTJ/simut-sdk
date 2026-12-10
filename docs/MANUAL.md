@@ -2,7 +2,7 @@
 
 **Classificação:** Living · **Versão:** 0.1.0
 
-Este manual orienta desenvolvedores e integradores a conectar um servidor backend (**Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL**) e um painel web (**React / TypeScript**) aos aparelhos **SIMUT** usando o **`simut-sdk`**.
+Este manual orienta desenvolvedores e integradores a conectar um servidor backend (**Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL**) e um painel web (**React / TypeScript**) aos aparelhos **SIMUT** usando o **`simut-sdk`**. Ele vale para aparelhos com o firmware **simut-pro v3.0.4-pro ou mais novo** e para esse ambiente, o único suportado por enquanto ([escopo de suporte](../README.md#escopo-de-suporte)).
 
 ---
 
@@ -56,11 +56,14 @@ O SIMUT é um microcontrolador (RP2040 / RP2350) com recursos de RAM e rede limi
 
 ## 2. Pré-requisitos e preparação do aparelho SIMUT
 
-### Ambiente recomendado
+### Ambiente suportado
 
+- **Aparelho:** firmware simut-pro **v3.0.4-pro ou mais novo**, na Pico W ou na Pico 2 W. Firmware anterior não é suportado. Confira a versão de cada aparelho com `client.getStatus().version()` (o campo `sys.ver` de `/api/status`), que devolve, por exemplo, `3.0.4-pro`. As versões testadas com cada versão do SDK estão na [tabela de compatibilidade](../README.md#escopo-de-suporte).
 - **Servidor:** Ubuntu Server, Java 21, Apache Tomcat 11 e PostgreSQL. Verificados em 2026-12-09 pelo [exemplo](../examples/tomcat11-postgresql/README.md): Tomcat 11.0.30, JDK 21.0.13.1, PostgreSQL 16.16 e 18.7. O SDK compila para Java 17 e as suítes dele passam também nos runtimes 17 e 25, mas o ambiente suportado é o Java 21.
 - **Frontend:** Node.js 20+ (React / TypeScript), que só fala com o backend; os tipos do exemplo foram conferidos com o `tsc` 5.9.
 - **Ferramentas:** Maven 3.9 (verificado com o 3.9.16; o `apt` do Ubuntu 26.04 traz o 3.9.12) e, para o CI local do SDK, Python 3.10+ e um JDK 21.
+
+Outros ambientes podem vir em versões futuras do SDK; até lá, só este é testado.
 
 ### Criando a conta de serviço dedicada no SIMUT
 
@@ -99,17 +102,7 @@ O endpoint `POST /api/calib` (usado por `renameSensorsLive`) exige que o aparelh
 
 ## 3. Instalação e compilação do SDK Java
 
-### Opção A: Via Maven (recomendada para projetos Tomcat)
-
-A partir da raiz do repositório `simut-sdk`:
-
-```bash
-mvn -f java/pom.xml package
-# Ou, para instalar no repositório Maven local (~/.m2):
-mvn -f java/pom.xml install
-```
-
-O Maven precisa de um JDK completo, com `javac`: o do ambiente suportado é o 21 (no Ubuntu, `sudo apt install openjdk-21-jdk`), e o 17 também compila. Numa máquina cujo `java` padrão é só um JRE (por exemplo `openjdk-25-jre`), o build para com `release version 17 not supported`; aponte `JAVA_HOME` para o JDK: `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 mvn -f java/pom.xml package`. O `pom.xml` compila com `-Xlint:all -Werror`, as mesmas flags da Opção B.
+### Opção A: Maven Central (recomendada)
 
 No `pom.xml` do seu backend (WAR para Tomcat 11):
 
@@ -121,7 +114,21 @@ No `pom.xml` do seu backend (WAR para Tomcat 11):
 </dependency>
 ```
 
-### Opção B: Sem Maven (via `build_and_test.sh`)
+O Maven baixa o JAR do Maven Central, também no CI da empresa, e o põe no `WEB-INF/lib` do WAR. O SDK não tem dependências. A [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes e o `SHA256SUMS`.
+
+### Opção B: Compilar a partir do código
+
+Para auditar o SDK ou testar uma mudança ainda não publicada, compile e instale a partir da raiz do repositório `simut-sdk`:
+
+```bash
+mvn -f java/pom.xml install
+```
+
+O `install` grava o JAR no repositório Maven local (`~/.m2`), que o Maven consulta antes do Central; para voltar ao JAR publicado, apague `~/.m2/repository/io/github/angelointj/simut-sdk/`. Só `mvn -f java/pom.xml package` gera o JAR em `java/target/` sem instalar.
+
+O Maven precisa de um JDK completo, com `javac`: o do ambiente suportado é o 21 (no Ubuntu, `sudo apt install openjdk-21-jdk`), e o 17 também compila. Numa máquina cujo `java` padrão é só um JRE (por exemplo `openjdk-25-jre`), o build para com `release version 17 not supported`; aponte `JAVA_HOME` para o JDK: `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 mvn -f java/pom.xml package`. O `pom.xml` compila com `-Xlint:all -Werror`, as mesmas flags da Opção C.
+
+### Opção C: Sem Maven (via `build_and_test.sh`)
 
 ```bash
 bash java/build_and_test.sh
@@ -218,6 +225,26 @@ public class SimutLifecycleListener implements ServletContextListener {
   );
   ```
   Um `HttpClient` passado no construtor continua seu: no `contextDestroyed`, depois de `registry.close()`, feche-o com `customHttp.close()` (Java 21), senão a thread seletora dele sobrevive ao undeploy. O `registry.close()` só fecha o `HttpClient` que o próprio registry criou.
+
+  Cada placa gera o próprio certificado autoassinado. Confie só nele, nunca num `TrustManager` que aceita tudo:
+  ```java
+  static SSLContext contextoQueConfiaSoNosAparelhos(Path pem) throws Exception {
+      KeyStore confiaveis = KeyStore.getInstance(KeyStore.getDefaultType());
+      confiaveis.load(null, null);
+      int n = 0;
+      try (InputStream in = Files.newInputStream(pem)) {
+          for (Certificate c : CertificateFactory.getInstance("X.509").generateCertificates(in)) {
+              confiaveis.setCertificateEntry("simut-" + n++, c);
+          }
+      }
+      TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+      tmf.init(confiaveis);
+      SSLContext ctx = SSLContext.getInstance("TLS");
+      ctx.init(null, tmf.getTrustManagers(), null);
+      return ctx;
+  }
+  ```
+  Ponha num mesmo arquivo PEM os certificados de todos os aparelhos. Cada certificado precisa trazer, no `subjectAltName`, o endereço que o servidor usa para falar com a placa (por exemplo `IP:192.168.3.24`): o JDK confere o host contra ele e, sem isso, recusa a conexão com `No subject alternative names`. Foi assim que a bancada de 2026-12-09 rodou por HTTPS ([VERIFICATION, passo 5](VERIFICATION.md#como-repetir-esta-bancada)). Não ligue `followRedirects` nesse `HttpClient`: um redirecionamento levaria o hash da senha a outro host.
 - **Serialização por aparelho:** um `ReentrantLock` interno garante que apenas uma chamada por vez fale com aquele microcontrolador, mesmo que várias virtual threads do Tomcat atendam requisições do React em paralelo.
 - **Re-login automático:** se a sessão expirar (timeout de 15 minutos de inatividade no aparelho) ou retornar HTTP `401`, o cliente renova o token e repete a operação de forma transparente.
 - **Retry em `503 Display in use`:** se o usuário estiver tocando no display TFT, o cliente lê o cabeçalho `Retry-After` (limitado a 60 s), aguarda segurando o lock daquela placa e tenta novamente até `config.maxBusyRetries()` (padrão: `3`). Um `503` **sem** `Retry-After` é condição duradoura (ex.: `NTP not synced` em `/api/calib`): não é repetido e vira `SimutApiException`.
@@ -426,7 +453,6 @@ String novaSenhaTemp = cred.password();
 // 6. Atualizar nome, permissões ou PIN (a conta é recriada e recebe NOVA senha temporária)
 //    O SDK valida antes com _dry=1: se o firmware rejeitar (ex.: users.perms fora da máscara da conta
 //    de serviço), lança SimutRejectedException SEM apagar o usuário original.
-//    Requer firmware v2.10.0 ou mais novo: o ensaio da seção users existe desde 2026-10-02 (antes, 400).
 CreatedUser updated = client.updateUserPermissions(2, "maria", SimutPermissions.PANEL_OPERATOR, null);
 
 // 7. Remover usuário
@@ -623,15 +649,15 @@ python3 openapi/validate_openapi.py
 
 ## 9. Validação local de qualidade e checklist de produção
 
-Antes de abrir PR ou gerar artefato para o Tomcat, rode todos os 10 portões locais de qualidade:
+Antes de abrir PR ou gerar artefato para o Tomcat, rode todos os 11 portões locais de qualidade (o mesmo `ci_local.py` roda no GitHub Actions a cada push):
 
 ```bash
 python3 tools/ci_local.py
 ```
 
-Os portões rodam com um JDK 21, o Java do ambiente suportado: o `ci_local.py` procura um em `SIMUT_JDK21_HOME`, `JAVA_HOME`, no `javac` do `PATH`, em `/usr/lib/jvm`, no SDKMAN e em `~/.local/opt`. Sem um JDK 21, um portão a mais, `J`, reprova a rodada, e os outros dez rodam assim mesmo.
+Os portões rodam com um JDK 21, o Java do ambiente suportado: o `ci_local.py` procura um em `SIMUT_JDK21_HOME`, `JAVA_HOME`, no `javac` do `PATH`, em `/usr/lib/jvm`, no SDKMAN e em `~/.local/opt`. Sem um JDK 21, um portão a mais, `J`, reprova a rodada, e os outros onze rodam assim mesmo. O portão 10 também precisa do Maven, que ele procura em `MAVEN_CMD`, no `PATH` e em `~/.local/opt/apache-maven-*`, e os portões 2, 3, 4 e 8 precisam do PyYAML e do jsonschema: `python3 -m pip install -r tools/requirements-ci.txt` (no Ubuntu, `sudo apt install maven python3-yaml python3-jsonschema`).
 
-Os portões executam, um por linha no resumo e todos mesmo que um falhe: (0) lint e tipagem Python com `ruff` e `mypy` em versão fixa (`check_python_quality.py --selftest`); (1) varredura de segredos em arquivos rastreados e não rastreados (`scan_secrets.py --selftest`); (2) validação do contrato OpenAPI 3.1 (`validate_openapi.py`); (3) mutantes do contrato (`check_openapi_mutants.py`); (4) suíte do simulador sem nenhum warning (`run_strict_unittest.py simulator`); (5) build Java com `-Xlint:all -Werror` e as suítes unitária, de comportamento contra aparelho falso e de integração contra o simulador (`java/build_and_test.sh`); (6) paridade SHA-256 Latin-1 Python ↔ Java (`check_sha256_parity.py`); (7) índice, links e âncoras da documentação (`check_docs_index.py --selftest`); (8) autotestes de `tools/`; (9) backend, scripts e CSP do laboratório (`lab/test_lab.py`). Os resultados datados e o registro da validação em hardware físico (Pico 2 W em 2026-12-08 e Pico W em 2026-12-09, firmware `3.0.4-pro`) estão em [`VERIFICATION.md`](VERIFICATION.md). A bancada em placa (os testes `SimutBench*` e `tools/bench_openapi_parity.py`) não roda no CI, porque precisa de uma placa; os passos para repeti-la estão no mesmo arquivo.
+Os portões executam, um por linha no resumo e todos mesmo que um falhe: (0) lint e tipagem Python com `ruff` e `mypy` em versão fixa (`check_python_quality.py --selftest`); (1) varredura de segredos em arquivos rastreados e não rastreados (`scan_secrets.py --selftest`); (2) validação do contrato OpenAPI 3.1 (`validate_openapi.py`); (3) mutantes do contrato (`check_openapi_mutants.py`); (4) suíte do simulador sem nenhum warning (`run_strict_unittest.py simulator`); (5) build Java com `-Xlint:all -Werror` e as suítes unitária, de comportamento contra aparelho falso e de integração contra o simulador (`java/build_and_test.sh`); (6) paridade SHA-256 Latin-1 Python ↔ Java (`check_sha256_parity.py`); (7) índice, links e âncoras da documentação (`check_docs_index.py --selftest`); (8) autotestes de `tools/`; (9) backend, scripts e CSP do laboratório (`lab/test_lab.py`); (10) build Maven de release reproduzível (dois builds, os três JARs idênticos byte a byte) e o exemplo Tomcat compilado contra ele (`check_maven_build.py`). Os resultados datados e o registro da validação em hardware físico (Pico 2 W em 2026-12-08 e Pico W em 2026-12-09, firmware `3.0.4-pro`) estão em [`VERIFICATION.md`](VERIFICATION.md). A bancada em placa (os testes `SimutBench*` e `tools/bench_openapi_parity.py`) não roda no CI, porque precisa de uma placa; os passos para repeti-la estão no mesmo arquivo.
 
 ### Checklist antes de ir para produção
 

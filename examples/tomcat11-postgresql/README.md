@@ -2,6 +2,8 @@
 
 Um backend mínimo e completo que recebe o que os aparelhos SIMUT enviam, mantém o PostgreSQL igual à configuração de cada aparelho e serve ao front React uma API JSON. Ele usa o `simut-sdk` do jeito que o [MANUAL](../../docs/MANUAL.md) recomenda. Copie o projeto, troque o pacote `com.example.simut` pelo da sua empresa e adapte.
 
+Requer aparelhos com o firmware simut-pro **v3.0.4-pro ou mais novo**; o ambiente é o único suportado por enquanto ([escopo de suporte](../../README.md#escopo-de-suporte)).
+
 **Verificado em 2026-12-09** pelo [`run_e2e.py`](run_e2e.py) com Tomcat 11.0.30 (tarball da Apache), JDK Temurin 21.0.13.1, Maven 3.9.16, PostgreSQL 16 e 18 (imagens Docker oficiais) e o simulador deste repositório no papel do aparelho (firmware `3.0.4-pro`). O resultado está em [`docs/VERIFICATION.md`](../../docs/VERIFICATION.md#exemplo-tomcat-11--postgresql-2026-12-09-host-e-simulador).
 
 ## O que ele faz
@@ -57,9 +59,11 @@ Onde fica cada coisa nos dois jeitos de instalar:
 | Logs | `/var/log/tomcat11/` e `journalctl -u tomcat11` | `$CATALINA_BASE/logs/` |
 | Serviço | `tomcat11.service`, usuário `tomcat` | uma unidade systemd sua |
 
-### 2. Instale o SDK no repositório Maven local
+### 2. O SDK vem do Maven Central
 
-O SDK ainda não está no Maven Central:
+O `pom.xml` do exemplo declara `io.github.angelointj:simut-sdk:0.1.0`, e o Maven o baixa no build do passo 4. Não há nada a instalar.
+
+Para testar o exemplo com o SDK deste repositório, por exemplo uma mudança ainda não publicada, instale-o antes no repositório Maven local, que o Maven consulta antes do Central (o [`run_e2e.py`](run_e2e.py) faz isso):
 
 ```bash
 mvn -f java/pom.xml install

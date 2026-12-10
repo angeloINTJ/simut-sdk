@@ -18,7 +18,7 @@
     </properties>
 
     <dependencies>
-        <!-- Install it first with: mvn -f java/pom.xml install (from the simut-sdk repository root). -->
+        <!-- From Maven Central. To build against this repository's SDK instead, run first: mvn -f java/pom.xml install -->
         <dependency>
             <groupId>io.github.angelointj</groupId>
             <artifactId>simut-sdk</artifactId>

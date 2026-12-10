@@ -2,6 +2,22 @@
 
 Biblioteca cliente em **Java puro (sem dependências externas)**, compilada em bytecode Java 17+ para rodar nativamente em **Java 21** e **Tomcat 11** (`WEB-INF/lib`).
 
+Vale para aparelhos com o firmware simut-pro **v3.0.4-pro ou mais novo** e para o ambiente Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL, o único suportado por enquanto ([escopo de suporte](../README.md#escopo-de-suporte)).
+
+## Instalação
+
+Do Maven Central, no `pom.xml` do seu backend:
+
+```xml
+<dependency>
+    <groupId>io.github.angelointj</groupId>
+    <artifactId>simut-sdk</artifactId>
+    <version>0.1.0</version>
+</dependency>
+```
+
+A [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes e o `SHA256SUMS`. Para compilar a partir do código, veja abaixo.
+
 ## O que ela resolve
 
 - **Serialização por aparelho:** `ReentrantLock` garante 1 requisição por vez por placa.

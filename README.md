@@ -6,6 +6,34 @@ Kit open-source de integração para servidores que se comunicam com aparelhos *
 
 O projeto reúne contrato de API, simulador local e biblioteca cliente para reduzir a curva de aprendizado e encapsular as particularidades da API REST de microcontrolador do SIMUT (autenticação em dois passos com SHA-256 em Latin-1, limite de 3 sessões, serialização de requisições por aparelho, `rejected` dentro de HTTP `200`, `503 Display in use` e reinícios ao provisionar/renomear sensores).
 
+## Escopo de suporte
+
+O `simut-sdk` é uma cortesia gratuita, sob a licença MIT, para quem integra servidores aos aparelhos SIMUT que rodam o **simut-pro**, firmware de código fechado. Este repositório não traz nem cita o código do firmware: descreve o comportamento dele.
+
+- **Firmware:** simut-pro **v3.0.4-pro ou mais novo**, na Pico W e na Pico 2 W. Firmware anterior não é suportado. Para ver a versão de um aparelho, use `client.getStatus().version()` (o campo `sys.ver` de `/api/status`), que devolve, por exemplo, `3.0.4-pro`.
+- **Ambiente:** um só, por enquanto: servidor **Ubuntu Server** com **Tomcat 11**, **Java 21** e **PostgreSQL**, e front **React / TypeScript** (Node.js 20+) que fala só com o backend. Outros ambientes podem vir depois, cada um provado como este.
+- **Evolução:** o SDK acompanha o simut-pro. Cada versão nova do firmware é conferida contra o contrato, o simulador e o SDK antes de entrar na tabela abaixo, e o que ela mudar sai numa versão nova do SDK, registrada no [`CHANGELOG.md`](CHANGELOG.md). Enquanto a versão do SDK for 0.x, uma versão menor pode mudar a API: fixe a versão exata no `pom.xml`.
+
+| `simut-sdk` | Firmware testado | Ambiente testado |
+|---|---|---|
+| 0.1.0 | simut-pro `3.0.4-pro`: Pico W em 2026-12-09; Pico 2 W em 2026-12-08, com o código de antes das revisões | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
+
+Os detalhes de cada teste estão em [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
+
+## Instalação
+
+O SDK está no Maven Central. No `pom.xml` do seu backend:
+
+```xml
+<dependency>
+    <groupId>io.github.angelointj</groupId>
+    <artifactId>simut-sdk</artifactId>
+    <version>0.1.0</version>
+</dependency>
+```
+
+Cada [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes e o `SHA256SUMS`. Para compilar a partir do código, veja o [MANUAL §3](docs/MANUAL.md#3-instalação-e-compilação-do-sdk-java).
+
 ## Foco da integração
 
 - **Gestão de usuários:** criação, remoção, reset de senha (com entrega única em `creds`), máscara de permissões por bits e definição/remoção de PIN do painel respeitando a política ativa (`pin_min`, `pin_max`, `pin_kb`, `pin_alpha`).
@@ -36,4 +64,5 @@ Os portões rodam com um JDK 21, o Java do ambiente suportado: o `ci_local.py` p
 ## Governança e Licença
 
 - Regras de desenvolvimento: [`AGENTS.md`](AGENTS.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`SECURITY.md`](SECURITY.md) · [`CHANGELOG.md`](CHANGELOG.md)
+- Falha de segurança: relate pelo formulário privado do GitHub, como diz o [`SECURITY.md`](SECURITY.md#reportando-vulnerabilidades), nunca numa issue pública.
 - Distribuído sob a licença [MIT](LICENSE).

@@ -1,6 +1,6 @@
 # Simulador Local do SIMUT
 
-Simulador HTTP em memória (Python 3 puro, sem dependências externas) que reproduz fielmente o comportamento do firmware do SIMUT para desenvolvimento e testes automatizados (inclusive JUnit 5 / Tomcat 11) **sem depender de hardware na bancada**.
+Simulador HTTP em memória (Python 3 puro, sem dependências externas) que reproduz o comportamento do firmware simut-pro **v3.0.4-pro**, a primeira versão suportada, para desenvolvimento e testes automatizados (inclusive JUnit 5 / Tomcat 11) **sem depender de hardware na bancada**. Ele se apresenta como essa versão (`sys.ver` = `3.0.4-pro` em `/api/status`), e onde ele difere da placa está em [Divergências conhecidas do firmware](#divergências-conhecidas-do-firmware).
 
 ## Como rodar
 

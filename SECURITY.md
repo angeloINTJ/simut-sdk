@@ -3,9 +3,15 @@
 ## Modelo de ameaça e boas práticas de integração
 
 1. **O navegador (React) nunca fala direto com o aparelho SIMUT.**
-   Apenas o backend Java 21 (Tomcat 11) deve manter credenciais da conta de serviço (`perms = 7433`) e o token `SIMUTSESS`.
+   Apenas o backend Java 21 (Tomcat 11) deve manter as credenciais da conta de serviço (`perms = 7945`, ou `7433` sem renomeação ao vivo, como no [MANUAL §2](docs/MANUAL.md#criando-a-conta-de-serviço-dedicada-no-simut)) e o token `SIMUTSESS`.
 2. **HTTP vs. HTTPS:**
-   - Em **HTTP puro**, o SHA-256 em Latin-1 protege a senha em claro contra captura passiva (reutilização em outros sistemas), mas o hash capturado na rede ainda permite login. Use rede/VLAN isolada ou **HTTPS** no SIMUT.
+   - Em **HTTP puro**, quem enxerga a rede entre o servidor e o aparelho lê e reaproveita:
+     - o hash SHA-256 da senha da conta de serviço, que vale como a senha: o `nonce` não entra no hash, então o hash capturado faz login;
+     - o token de sessão (`Authorization: Bearer`) da conta de serviço, que tem `USER_MGR`, até a sessão expirar;
+     - a senha temporária de cada conta criada ou redefinida, que volta em `creds` na resposta do commit;
+     - na troca de senha, o hash da senha nova, que também vale como ela.
+
+     O SHA-256 só evita que a senha em texto apareça na rede. Ele não tem sal, e uma senha curta (o firmware aceita 8 caracteres com uma letra e um dígito) se descobre por força bruta a partir de uma captura. Fora de uma VLAN só dos aparelhos, use **HTTPS** no SIMUT, com o certificado do aparelho fixado no `SSLContext` ([MANUAL §4](docs/MANUAL.md#o-que-o-simutclient-e-o-simutclientregistry-fazem-internamente-por-você)), e uma senha longa na conta de serviço.
    - Em **HTTPS**, as rotas de troca de senha (`/api/force_chpass` e `/api/login_chpass`) enviam a senha em texto puro para que o firmware aplique a política de força; nunca habilite envio em texto puro sobre HTTP.
 3. **Limite de sessões e bloqueio por IP:**
    - Cada aparelho possui no máximo **3 vagas de sessão** e **1 sessão por conta**; nunca compartilhe a mesma conta entre processos concorrentes.
@@ -22,6 +28,12 @@
    - **O portão acusa** chave privada (PEM, OpenSSH, PGP) e as extensões acima; token do GitHub (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`); chave de acesso AWS (`AKIA`, `ASIA`); token do Slack (`xoxb-` e afins) e webhook do Slack (`hooks.slack.com/services/...`); chave do Google (`AIza`); JWT (`eyJ`); chave da Anthropic (`sk-ant-`); chave da OpenAI (`sk-proj-`, `sk-svcacct-`, `sk-admin-` e a legada, `sk-` com 48 alfanuméricos); chave Stripe de produção (`sk_live_`, `rk_live_`); token do npm (`npm_`); token do GitLab (`glpat-`); chave do SendGrid (`SG.`); token de bot do Telegram (id numérico, dois-pontos e 35 caracteres).
    - **O portão não acusa** (limite de propósito; o `--selftest` tem um caso para cada item): senha em atribuição (`password = "..."`) e credencial em URL (`https://usuario:senha@host`), porque os testes e a documentação usam senhas de exemplo; segredo AWS sem o id da chave (a chave secreta de 40 caracteres, sozinha); chave de teste ou publicável da Stripe (`sk_test_`, `pk_live_`); e qualquer fornecedor fora da lista acima. Esses casos dependem da revisão humana: confira à mão antes de versionar.
 
+## Versões suportadas
+
+Só a versão mais recente do `simut-sdk` recebe correções de segurança (hoje, a 0.1.x), dentro do [escopo de suporte](README.md#escopo-de-suporte): firmware simut-pro v3.0.4-pro ou mais novo e o ambiente Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL.
+
 ## Reportando vulnerabilidades
 
-Não abra issues públicas para falhas de segurança. Entre em contato diretamente com o mantenedor (`angeloINTJ`) pelo perfil do GitHub com passos de reprodução e impacto estimado.
+Não abra issue pública para falha de segurança. Use o relato privado do GitHub: na aba **Security** do repositório, **Report a vulnerability** (<https://github.com/angeloINTJ/simut-sdk/security/advisories/new>). Só o mantenedor vê o relato. Inclua os passos para reproduzir, as versões do SDK e do firmware e o impacto estimado.
+
+O canal cobre tudo o que este repositório publica: o SDK, o contrato, o simulador, o exemplo e o laboratório.

@@ -2,6 +2,8 @@
 
 Obrigado pelo interesse em contribuir! Este repositório segue a disciplina de engenharia do projeto SIMUT.
 
+Contribuições valem para o [escopo de suporte](README.md#escopo-de-suporte): firmware simut-pro v3.0.4-pro ou mais novo e o ambiente Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL. Falha de segurança não vai em issue pública: veja o [`SECURITY.md`](SECURITY.md#reportando-vulnerabilidades).
+
 ## Fluxo de contribuição
 
 1. **Discuta ou reproduza:** para correções de bug, escreva primeiro um teste que falhe reproduzindo o problema (no simulador ou na suíte Java/Python).

@@ -1,16 +1,35 @@
 # Changelog
 
-Todas as mudanças relevantes deste repositório são registradas aqui.
+Todas as mudanças relevantes deste repositório são registradas aqui. As versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/): enquanto a versão for 0.x, uma versão menor pode mudar a API, e esta página diz o que muda para quem chama o SDK.
 
-## [Unreleased]
+## [0.1.0] — 2026-12-10
 
-### Adicionado / Melhorado
+Primeira versão publicada: no Maven Central (`io.github.angelointj:simut-sdk:0.1.0`) e no GitHub, com o JAR, as fontes e o `SHA256SUMS`.
+
+### Escopo de suporte
+- **Firmware:** simut-pro v3.0.4-pro ou mais novo, na Pico W e na Pico 2 W. Firmware anterior não é suportado, e o contrato, o simulador e a documentação não trazem mais ressalvas para ele: `name` e `serial` do `login_init` passaram a ser obrigatórios no contrato, e o simulador se apresenta como `3.0.4-pro` (antes, `2.14.0`).
+- **Ambiente:** um só, Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL, com o front React / TypeScript (Node.js 20+) falando só com o backend.
+- **Natureza:** cortesia gratuita, sob a licença MIT, para quem integra aparelhos com o simut-pro, que é de código fechado. O [`README.md`](README.md#escopo-de-suporte) publica o escopo e a tabela de compatibilidade.
+
+### Conteúdo
+- **SDK Java (`java/`):** `SimutClient`, um cliente por aparelho (login em dois passos com relogin automático, retentativa no `503 Display in use`, usuários, PIN, senhas, sensores, limites de alarme, manutenção, renomeação e `commitAll`), e `SimutClientRegistry`, que divide um `HttpClient` entre os aparelhos e equaliza o servidor pelo `X-SIMUT-Cfg`. Sem dependências, compilado com `--release 17` e testado no Java 21.
+- **Contrato OpenAPI 3.1 (`openapi/`):** 16 operações, 48 schemas e o webhook `alarmLineEvent`, com um validador de 50 regras e 330 mutantes que provam cada regra (medido em 2026-12-10).
+- **Simulador (`simulator/`):** Python sem dependências, com as rotas `/_sim/*` para simular o display, falhas e o relógio, e um Docker Compose com dois aparelhos.
+- **Exemplo (`examples/tomcat11-postgresql/`):** backend Tomcat 11 + PostgreSQL com os webhooks, a equalização e uma API para o React, provado de ponta a ponta pelo `run_e2e.py`.
+- **Laboratório (`lab/`):** painel e servidor de demonstração que usam o SDK contra dois simuladores, sem Tomcat, banco ou placa.
+- **Qualidade (`tools/`):** os portões do `tools/ci_local.py`.
+
+### Desenvolvimento antes da publicação (2026-12-08 a 2026-12-10)
+
+O código passou por três revisões de contexto limpo antes de ser publicado. O que segue é o registro dessa fase: "antes" e "Alterado" se referem a versões internas, que nunca foram publicadas.
+
+#### Adicionado / Melhorado
 - **Escalabilidade no SDK Java (`SimutClientRegistry` / `SimutClient`):**
   - Compartilhamento de uma única instância de `java.net.http.HttpClient` pelo `SimutClientRegistry` entre todos os aparelhos registrados (reduzindo centenas de threads `SelectorManager` para apenas 1).
   - Construtores públicos `SimutClient(SimutConfig, HttpClient)` e `SimutClientRegistry(ExecutorService, HttpClient)` para injeção de `HttpClient` / `SSLContext` customizados (ex.: certificados HTTPS internos/autoassinados).
   - Deduplicação *in-flight* em `SimutClientRegistry.syncIfConfigChangedAsync(...)`, evitando múltiplas coletas `fetchSnapshot()` simultâneas para o mesmo `uid` enquanto a primeira equalização ainda está em andamento.
 
-### Adicionado
+#### Adicionado
 - **Exemplo de backend no Tomcat 11 com PostgreSQL (`examples/tomcat11-postgresql/`)**, o ambiente suportado, para copiar e adaptar:
   - WAR com o listener do MANUAL (registry com virtual threads, aparelhos lidos de `simut_devices`, cooldown de 5 s), webhooks de telemetria e da 2ª linha e uma API JSON para o React com o mapeamento de erros do MANUAL §7.
   - O webhook grava antes de responder e não duplica nada num reenvio. Um registro inválido é pulado e contado, nunca o lote inteiro, que o aparelho reenviaria para sempre. A equalização por `X-SIMUT-Cfg` roda depois da resposta. Ele recusa `Origin`, uid desconhecido, IP de origem diferente do cadastrado, corpo acima de 256 KiB, `Content-Type` e JSON inválidos.
@@ -30,7 +49,7 @@ Todas as mudanças relevantes deste repositório são registradas aqui.
 - **Bancada em placa real, repetível:** `SimutBenchReviewTest` (premissas do firmware por trás das correções da revisão e as correções contra a placa), `SimutBenchHttpsTest` (senha Latin-1 por HTTPS com certificado fixado, sem "trust all"), `SimutBenchNtpTest` (`503 NTP not synced` sem retentativa), `SimutBenchTouchTest` (`503 Display in use` com o painel tocado pela `/api/touch`: o SDK espera o `Retry-After` e repete, e desiste com `SimutBusyException` sem retentativas ou com alguém tocando) e `BenchKeepAlive`, que mede na placa o instante em que ela fecha a conexão ociosa e espaça os POSTs em volta dele, contando quantas vezes o SDK reenviou: zero falhas sem nenhum reenvio não vale como prova, e o relatório diz isso. `tools/bench_openapi_parity.py` confere respostas reais com o contrato (cada pedido na sua conexão; sai `2`, e não `1`, quando não consegue ler a resposta; não ecoa valores recebidos nem a senha; `--spec` para conferir que um mutante do contrato reprova). Nada disso roda no CI, porque precisa de placa, mas compila com `-Xlint:all -Werror` e passa por `ruff`/`mypy`. Rodado numa Pico W em 2026-12-09 ([`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
 - **Limites de alarme na placa (`SimutBenchAlarmLimitTest`):** confere numa placa real como o firmware lê um limite (até 15 dígitos, sem expoente), o formato que o `updateAlarms` escreve, a reescrita da máxima quando a mínima é maior ou igual, `slots[].lim` e `maint` com expoente, as faixas dos quatro canais e as casas da leitura. Na Pico W em 2026-12-09: 9 de 9, com a flash restaurada byte a byte ([detalhes](docs/VERIFICATION.md#medições-na-bancada-física-2026-12-09-pico-w-limites-de-alarme)).
 
-### Alterado (pode afetar quem chama o SDK)
+#### Alterado (pode afetar quem chama o SDK)
 - `SimutClientRegistry.register()` depois de `close()` lança `IllegalStateException`. Antes, devolvia um cliente cujo `HttpClient` podia já estar fechado e que ninguém fecharia.
 - No Java 21 ou mais novo, `SimutClientRegistry.close()` e `SimutClient.close()` fecham o `HttpClient` que eles mesmos criaram (os construtores sem `HttpClient`), depois dos logouts. Antes, a thread seletora e os workers desse `HttpClient` seguiam vivos depois do undeploy no Tomcat 11.0.30 até uma coleta de lixo (medido com `jcmd`: `HttpClient-1-SelectorManager` e três workers), e o Tomcat não avisava. Um `HttpClient` passado no construtor continua de quem o criou, que deve fechá-lo. No Java 17 não há o que fechar, e nada muda.
 - `SimutClient.close()` é definitivo: depois dele, qualquer chamada que precise de sessão lança `SimutException("SimutClient is closed")` em vez de abrir uma sessão nova que ninguém encerraria.
@@ -55,7 +74,7 @@ Todas as mudanças relevantes deste repositório são registradas aqui.
   - `changeForcedPassword` reloga uma vez e reenvia quando recebe `403`: o firmware responde `403` tanto sem sessão válida quanto sem troca pendente. Quando a sessão era de antes e não há troca pendente, o custo é um login a mais antes do `SimutApiException(403)`; uma sessão aberta pela própria chamada está viva, e o `403` dela sai na hora, sem login extra.
   - `AlarmLimitsUpdate.Builder.lux(ChannelLimit)`, como já havia para `temp`, `hum` e `press`.
 
-### Corrigido / Endurecido
+#### Corrigido / Endurecido
 - **Referências ao firmware fechado (2026-12-09):** o repositório não cita mais número de linha do firmware, nem arquivo, função, constante, caminho, conteúdo ou commit que só exista no simut-pro; os nomes que também estão no [simut de código aberto](https://github.com/angeloINTJ/simut) ficaram. Nenhum comportamento mudou: só comentários, docstrings e documentação. Novo `tools/test_no_firmware_line_numbers.py` reprova número de linha do firmware em comentário, docstring e documento: depois do nome de um arquivo (`.cpp`, `.h`, `.hpp`, `.ino`, `.inc`) e de dois-pontos, vírgula, "e" ou "and", depois de dois-pontos solto e depois da palavra linha; a regra está no `AGENTS.md` §3. O histórico público recomeça num commit só (2026-12-10): o anterior citava o firmware fechado e ficou guardado pelo mantenedor, fora do repositório público; os hashes citados neste arquivo e no `docs/VERIFICATION.md` são daquele histórico.
 - **MANUAL: o que levava o programador a perguntar (2026-12-09), achado ao seguir o guia no ambiente suportado:**
   - §8, contas do simulador: são `servidor` / `servidor1234` e `admin` / `admin1234`; `server` / `Server1234` e `operador` não existem, e o primeiro login dava `401`.
@@ -134,17 +153,17 @@ Todas as mudanças relevantes deste repositório são registradas aqui.
   - **Validador OpenAPI** reescrito com 35 regras: reprova chave desconhecida na raiz, em Path Item (`gett` fazia a operação sumir em silêncio), Operation, Parameter, RequestBody, Response, MediaType e Header (`requestBdy`, `securty` e afins sumiam calados), parâmetro sem `name` ou com `in` inválido, resposta sem `description`, `{param}` sem `in: path` e `required: true`, `security` para esquema inexistente, `$ref` de schema fora de `components/schemas`, chave YAML repetida, operação ausente do inventário de 16 e schema inválido em qualquer posição (109 nós; 13 dos 42 schemas de `components` nunca eram validados). Aceita o que a OAS 3.1 permite: `x-*`, `openapi: 3.1.x`, respostas `default` e `1XX`..`5XX`. Os 5 mutantes viraram 120, cada um atribuído à regra certa, com 14 controles; o portão sai `2` quando ele mesmo quebra e leva 1,3 s (memória de `check_schema`; sem ela, 17,8 s).
 - **Docs:** `MANUAL.md` corrigido (o login **não** usa HMAC com o `nonce`), orientação de segurança para o endpoint de webhook e nota sobre a nova senha temporária em `updateUserPermissions`; `SECURITY.md` ampliado. Os exemplos de Tomcat (MANUAL e `java/README.md`) diziam que `registry.close()` encerra o executor e nunca chamavam `shutdown()`: o registry só encerra o executor que ele mesmo cria. O exemplo de `commitAll` usava `slot` em `alarms.sensors[]`, campo que o firmware ignora (o certo é `idx`). A tabela de exceções do MANUAL passou a refletir o `503` sem `Retry-After` e o cliente fechado.
 
-### Verificação
+#### Verificação
 - **Pico W com o código final (2026-12-09):** as suítes de verificação, de revisão (o 5b não foi exercitado), de limites de alarme (9 de 9) e de paridade (11 de 11) e o exemplo Tomcat 11 + PostgreSQL contra a placa, 12 de 12, com a telemetria e a 2ª linha da própria placa gravadas no PostgreSQL; flash restaurada byte a byte. Detalhes no [`docs/VERIFICATION.md`](docs/VERIFICATION.md#medições-na-bancada-física-2026-12-09-pico-w-código-final-e-exemplo-tomcat).
 
-## [0.1.0] — 2026-12-08
+#### Primeira versão interna (2026-12-08)
 
-### Adicionado
+##### Adicionado
 - **OpenAPI 3.1 (`openapi/`):** contrato [`simut-api.yaml`](openapi/simut-api.yaml) com 16 operações (incluindo `POST /api/calib`), 42 schemas e webhook `alarmLineEvent`, acompanhado de [`validate_openapi.py`](openapi/validate_openapi.py) (16 casos positivos e 5 negativos).
 - **Simulador local (`simulator/`):** [`simut_sim.py`](simulator/simut_sim.py) em Python stdlib com paridade de contrato (`nonce`, SHA-256 Latin-1, lockout exponencial, 3 sessões, `Cookie` vs. `Bearer`, `503 Display in use`, `409`, `creds`, política de PIN, `POST /api/calib` para DS18B20 pareados, scan e reboot simulado), rotas `/_sim/*`, Dockerfile/Compose e 5 suítes em [`test_simut_sim.py`](simulator/test_simut_sim.py).
 - **SDK Java (`java/`):** `io.github.angelointj:simut-sdk:0.1.0` sem dependências externas (`--release 17`, compatível com Java 21 / Tomcat 11; JAR medido: `42.841 B`), incluindo `SimutClient` (com `renameSensorsLive` via `/api/calib` e `renameSensors` via `slots`), `SimutClientRegistry`, `SimutPermissions`, `SimutJson` (UTF-8 direto sem escapes Unicode), exceções tipadas, suíte unit/fuzz (`SimutUnitAndFuzzTest`), suíte de integração (`SimutSdkIntegrationTest`) e suíte de bancada (`SimutBenchVerificationTest`).
 - **Qualidade (`tools/`):** portões locais (`scan_secrets.py`, `check_openapi_mutants.py`, `check_sha256_parity.py`, `check_docs_index.py`, `ci_local.py`) e documentação padrão (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `SECURITY.md`, `docs/VERIFICATION.md`).
 
-### Verificação
+##### Verificação
 - Validado integralmente contra o **simulador local** via `python3 tools/ci_local.py` (7/7 portões aprovados).
 - Validado integralmente em **bancada física** (Pico 2 W `6A73539D612923CA`, firmware `3.0.4-pro`, `releasetwo`), com restauração byte a byte da flash de 4 MiB verificada por SHA-256 ([`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
