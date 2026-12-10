@@ -4,7 +4,7 @@ Todas as mudanças relevantes deste repositório são registradas aqui. As vers�
 
 ## [0.1.0] — 2026-12-10
 
-Primeira versão publicada: no Maven Central (`io.github.angelointj:simut-sdk:0.1.0`) e no GitHub, com o JAR, as fontes e o `SHA256SUMS`.
+Primeira versão publicada: no Maven Central (`io.github.angelointj:simut-sdk:0.1.0`) e no GitHub, com o JAR, as fontes, o Javadoc e o `SHA256SUMS`. Cada JAR vem assinado pela chave `7B15 AC1A 4822 C9CE 9370  FA39 DA33 3BAE BAC5 64BA` ([como conferir](SECURITY.md#conferir-o-que-você-baixou)).
 
 ### Escopo de suporte
 - **Firmware:** simut-pro v3.0.4-pro ou mais novo, na Pico W e na Pico 2 W. Firmware anterior não é suportado, e o contrato, o simulador e a documentação não trazem mais ressalvas para ele: `name` e `serial` do `login_init` passaram a ser obrigatórios no contrato, e o simulador se apresenta como `3.0.4-pro` (antes, `2.14.0`).

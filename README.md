@@ -52,7 +52,7 @@ O SDK está no Maven Central. No `pom.xml` do seu backend:
 </dependency>
 ```
 
-Cada [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes e o `SHA256SUMS`. Para compilar a partir do código, veja o [MANUAL §3](docs/MANUAL.md#3-instalação-e-compilação-do-sdk-java).
+Cada [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes, o Javadoc, a assinatura de cada um e o `SHA256SUMS`; o [`SECURITY.md`](SECURITY.md#conferir-o-que-você-baixou) mostra como conferi-los. Para compilar a partir do código, veja o [MANUAL §3](docs/MANUAL.md#3-instalação-e-compilação-do-sdk-java).
 
 ## Foco da integração
 

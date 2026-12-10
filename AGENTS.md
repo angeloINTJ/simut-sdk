@@ -51,4 +51,13 @@ O workflow [`release.yml`](.github/workflows/release.yml) publica a versão quan
 
 O workflow confere a tag contra o `pom.xml`, roda os portões, assina o pacote e o envia ao Central Portal, que o valida e o deixa esperando: o mantenedor confere a implantação no portal e aperta **Publish**, porque uma versão no Maven Central nunca se apaga nem se troca. Em seguida ele cria a release no GitHub com os mesmos JARs, as assinaturas, o `SHA256SUMS` e a atestação de procedência.
 
-Os segredos do repositório (Settings → Secrets and variables → Actions) são só do mantenedor e nunca entram no repositório: `MAVEN_CENTRAL_USERNAME` e `MAVEN_CENTRAL_PASSWORD` (o token gerado no Central Portal), `MAVEN_GPG_KEY` (a chave privada de assinatura, em ASCII armor) e `MAVEN_GPG_PASSPHRASE`. A chave pública correspondente fica num servidor de chaves (`keyserver.ubuntu.com` ou `keys.openpgp.org`), onde o Central confere as assinaturas.
+Os segredos do repositório (Settings → Secrets and variables → Actions) são só do mantenedor e nunca entram no repositório: `MAVEN_CENTRAL_USERNAME` e `MAVEN_CENTRAL_PASSWORD` (o token gerado no Central Portal), `MAVEN_GPG_KEY` (a chave privada de assinatura, em ASCII armor) e `MAVEN_GPG_PASSPHRASE`. A chave de release é a `7B15 AC1A 4822 C9CE 9370  FA39 DA33 3BAE BAC5 64BA`: RSA 4096, só de assinatura e sem subchaves, porque o Central só confere contra a chave principal, e válida até 2028-12-09. A chave pública está no `keyserver.ubuntu.com` e no `keys.openpgp.org`, onde o Central confere as assinaturas, e o [`SECURITY.md`](SECURITY.md#conferir-o-que-você-baixou) ensina quem baixa a conferi-las.
+
+O plugin de assinatura recusa chave vencida (`Secret key expired at`). Antes de 2028-12-09, na máquina que tem a chave privada:
+
+1. Estenda a validade: `gpg --quick-set-expire 7B15AC1A4822C9CE9370FA39DA333BAEBAC564BA 2y`.
+2. Reenvie a chave pública e confira que ela chegou: `gpg --armor --export 7B15AC1A4822C9CE9370FA39DA333BAEBAC564BA > pub.asc` e `curl --data-urlencode keytext@pub.asc https://keyserver.ubuntu.com/pks/add`, cuja resposta tem de trazer a chave em `inserted` ou `updated`. O `gpg --send-keys` já perdeu um envio sem acusar erro ([VERIFICATION](docs/VERIFICATION.md#preparação-da-010-2026-12-10-host)). Mande também ao `keys.openpgp.org`, com `gpg --keyserver hkps://keys.openpgp.org --send-keys` e a mesma impressão digital.
+3. Troque o segredo: `gpg --armor --export-secret-keys 7B15AC1A4822C9CE9370FA39DA333BAEBAC564BA | gh secret set MAVEN_GPG_KEY --repo angeloINTJ/simut-sdk`. A validade viaja dentro da chave exportada: sem este passo, o segredo antigo vence na data antiga.
+4. Atualize a data aqui e no `SECURITY.md`.
+
+Se a chave privada ou a senha vazarem, revogue a chave com o certificado de revogação que o GnuPG criou junto com ela, guardado fora do repositório, e reenvie-a aos dois servidores; depois gere outra chave e troque os dois segredos `MAVEN_GPG_*` e a impressão digital nestes documentos.

@@ -16,7 +16,7 @@ Do Maven Central, no `pom.xml` do seu backend:
 </dependency>
 ```
 
-A [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes e o `SHA256SUMS`. Para compilar a partir do código, veja abaixo.
+A [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes, o Javadoc, a assinatura de cada um e o `SHA256SUMS`; o [`SECURITY.md`](../SECURITY.md#conferir-o-que-você-baixou) mostra como conferi-los. Para compilar a partir do código, veja abaixo.
 
 ## O que ela resolve
 

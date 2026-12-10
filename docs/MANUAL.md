@@ -156,7 +156,7 @@ No `pom.xml` do seu backend (WAR para Tomcat 11):
 </dependency>
 ```
 
-O Maven baixa o JAR do Maven Central, também no CI da empresa, e o põe no `WEB-INF/lib` do WAR. O SDK não tem dependências. A [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes e o `SHA256SUMS`.
+O Maven baixa o JAR do Maven Central, também no CI da empresa, e o põe no `WEB-INF/lib` do WAR. O SDK não tem dependências. A [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes, o Javadoc, a assinatura de cada um e o `SHA256SUMS`; o [`SECURITY.md`](../SECURITY.md#conferir-o-que-você-baixou) mostra como conferi-los.
 
 ### Opção B: Compilar a partir do código
 

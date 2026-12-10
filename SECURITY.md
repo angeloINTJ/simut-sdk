@@ -83,6 +83,30 @@ Fica com quem o adota, e o [README dele](examples/tomcat11-postgresql/README.md#
 - o `RemoteIpValve` confiando só no IP do proxy (o padrão confia em todas as redes privadas e anula a checagem de IP do webhook);
 - um papel do PostgreSQL só com `SELECT`, `INSERT`, `UPDATE` e `DELETE` para a aplicação (o passo 3 cria o dono do banco), e uma instância do Tomcat só dela: outro aplicativo na mesma JVM lê as variáveis de ambiente.
 
+## Conferir o que você baixou
+
+Cada JAR de uma versão, no Maven Central e na [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases), vem assinado pela chave de release do projeto:
+
+- **Impressão digital:** `7B15 AC1A 4822 C9CE 9370  FA39 DA33 3BAE BAC5 64BA`
+- **Chave:** RSA de 4096 bits, só de assinatura, criada em 2026-12-10 e válida até 2028-12-09.
+- **Identidade:** `Ângelo Moisés Alves <117550822+angeloINTJ@users.noreply.github.com>`
+- **Servidores de chaves:** `keyserver.ubuntu.com` e `keys.openpgp.org`. O segundo guarda a chave sem nome e sem e-mail, porque só publica a identidade depois de confirmar o e-mail.
+
+Na pasta com os arquivos baixados da release:
+
+```bash
+gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys 7B15AC1A4822C9CE9370FA39DA333BAEBAC564BA
+gpg --verify simut-sdk-0.1.0.jar.asc simut-sdk-0.1.0.jar
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify simut-sdk-0.1.0.jar --repo angeloINTJ/simut-sdk
+```
+
+- **`gpg --verify`:** tem de dizer `Good signature` e mostrar a impressão digital acima. O aviso de que a chave não está certificada por uma assinatura confiável só quer dizer que você não a assinou no seu chaveiro: quem prova a origem é a impressão digital.
+- **`sha256sum`:** tem de dizer `OK` em cada arquivo baixado.
+- **`gh attestation verify`:** confere que o JAR saiu do workflow de release deste repositório. Versões antigas do `gh` não têm esse comando (a 2.46.0 não tem).
+
+No Maven Central, cada arquivo, o pom também, tem o seu `.asc` ao lado, conferido pela mesma chave.
+
 ## Versões suportadas
 
 Só a versão mais recente do `simut-sdk` recebe correções de segurança (hoje, a 0.1.x), dentro do [escopo de suporte](README.md#escopo-de-suporte): firmware simut-pro v3.0.4-pro ou mais novo e o ambiente Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL.
