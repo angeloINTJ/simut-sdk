@@ -19,6 +19,7 @@ import io.github.angelointj.simut.model.SimutConfig;
 import io.github.angelointj.simut.model.SimutSensor;
 import io.github.angelointj.simut.model.SimutUser;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.MathContext;
@@ -29,6 +30,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -39,8 +42,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -66,6 +76,17 @@ public final class SimutClient implements AutoCloseable {
      * (a proxy, a hostile device) would park the calling thread, with the device lock held, for as long as it says.
      */
     static final int MAX_RETRY_AFTER_SEC = 60;
+
+    /**
+     * Largest answer the client reads from a device: 256 KiB. Real answers are a few KiB (the biggest, {@code /api/config}
+     * and {@code /api/sensors} with 16 slots, stay well under 64 KiB); without a cap a hostile or broken device answering
+     * with an endless chunked body, or a Content-Length of 4 GB, ran a 256 MiB JVM out of memory in the HttpClient selector
+     * thread that every device of a registry shares (reproduced 2026-12-10).
+     */
+    static final int MAX_RESPONSE_BYTES = 256 * 1024;
+
+    /** Characters of a device answer that an exception message keeps; the whole text stays in the exception's body. */
+    static final int MESSAGE_BODY_CHARS = 200;
 
     private final SimutConfig config;
     private final HttpClient http;
@@ -163,7 +184,7 @@ public final class SimutClient implements AutoCloseable {
                 .GET()
                 .build();
             try {
-                http.send(req, HttpResponse.BodyHandlers.discarding());
+                boundedSend(http, req);
             } catch (IOException | InterruptedException e) {
                 if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             } finally {
@@ -311,7 +332,7 @@ public final class SimutClient implements AutoCloseable {
         }
         CommitResult res = commitAll(SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action)))), false, false, false);
         if (res.creds().isEmpty()) {
-            throw new SimutRejectedException("User creation rejected: " + res.rejected(), res.rejected(), res);
+            throw new SimutRejectedException("User creation rejected: " + excerpt(String.valueOf(res.rejected())), res.rejected(), res);
         }
         IssuedCredential cred = res.creds().get(0);
         boolean pinRejected = res.rejected().contains("users.pin");
@@ -336,7 +357,7 @@ public final class SimutClient implements AutoCloseable {
         action.put("pin", prepared);
         CommitResult res = commitAll(SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action)))), false, false, false);
         if (!res.rejected().isEmpty()) {
-            throw new SimutRejectedException("PIN update rejected: " + res.rejected(), res.rejected(), res);
+            throw new SimutRejectedException("PIN update rejected: " + excerpt(String.valueOf(res.rejected())), res.rejected(), res);
         }
         if (res.reboot() && waitForReboot) {
             waitForOnline(config.rebootTimeout());
@@ -351,7 +372,7 @@ public final class SimutClient implements AutoCloseable {
         action.put("pin", "");
         CommitResult res = commitAll(SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action)))), false, false, false);
         if (!res.rejected().isEmpty()) {
-            throw new SimutRejectedException("PIN clear rejected: " + res.rejected(), res.rejected(), res);
+            throw new SimutRejectedException("PIN clear rejected: " + excerpt(String.valueOf(res.rejected())), res.rejected(), res);
         }
     }
 
@@ -359,7 +380,7 @@ public final class SimutClient implements AutoCloseable {
         Map<String, Object> action = Map.of("type", "reset", "id", userId);
         CommitResult res = commitAll(SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action)))), false, false, false);
         if (res.creds().isEmpty() || !res.rejected().isEmpty()) {
-            throw new SimutRejectedException("Password reset rejected: " + res.rejected(), res.rejected(), res);
+            throw new SimutRejectedException("Password reset rejected: " + excerpt(String.valueOf(res.rejected())), res.rejected(), res);
         }
         return res.creds().get(0);
     }
@@ -845,7 +866,7 @@ public final class SimutClient implements AutoCloseable {
                     .timeout(Duration.ofSeconds(3))
                     .GET()
                     .build();
-                HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                HttpResponse<String> resp = boundedSend(http, req);
                 if (resp.statusCode() == 200) {
                     return;
                 }
@@ -1003,7 +1024,7 @@ public final class SimutClient implements AutoCloseable {
         try {
             HttpResponse<String> resp = sendOnceMoreIfClosedUnanswered(http, req);
             if (resp.statusCode() != 200) {
-                throw new SimutAuthException(resp.statusCode(), 3, parseRetryAfter(resp, 5), "login_init failed: " + resp.body());
+                throw new SimutAuthException(resp.statusCode(), 3, parseRetryAfter(resp, 5), "login_init failed: " + excerpt(resp.body()));
             }
             Map<String, Object> m = SimutJson.parseObject(resp.body());
             if (asBool(m.get("locked"))) {
@@ -1061,9 +1082,9 @@ public final class SimutClient implements AutoCloseable {
             return new SimutPasswordChangeRequiredException("Password change required via /api/force_chpass");
         }
         if (code == 503 && isTransientBusy(resp)) {
-            return new SimutBusyException(parseRetryAfter(resp, 5), "Device busy (503): " + body);
+            return new SimutBusyException(parseRetryAfter(resp, 5), "Device busy (503): " + excerpt(body));
         }
-        return new SimutApiException(code, "SIMUT API error HTTP " + code + ": " + body, body);
+        return new SimutApiException(code, "SIMUT API error HTTP " + code + ": " + excerpt(body), body);
     }
 
     private static SimutAuthException parseAuthError(HttpResponse<String> resp) {
@@ -1075,7 +1096,7 @@ public final class SimutClient implements AutoCloseable {
             if (m.containsKey("lockSec")) lockSec = asInt(m.get("lockSec"));
         } catch (RuntimeException ignored) {
         }
-        return new SimutAuthException(resp.statusCode(), errCode, lockSec, "Auth failed HTTP " + resp.statusCode() + ": " + resp.body());
+        return new SimutAuthException(resp.statusCode(), errCode, lockSec, "Auth failed HTTP " + resp.statusCode() + ": " + excerpt(resp.body()));
     }
 
     /**
@@ -1156,13 +1177,138 @@ public final class SimutClient implements AutoCloseable {
     static HttpResponse<String> sendOnceMoreIfClosedUnanswered(HttpClient http, HttpRequest req)
         throws IOException, InterruptedException {
         try {
-            return http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return boundedSend(http, req);
         } catch (IOException e) {
             if (!closedBeforeAnyAnswerByte(e)) {
                 throw e;
             }
-            return http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return boundedSend(http, req);
         }
+    }
+
+    /**
+     * One exchange whose whole answer, headers and body, arrives within the request's timeout and holds at most
+     * {@link #MAX_RESPONSE_BYTES}; otherwise the exchange is cancelled, which closes its connection.
+     *
+     * <p>Why: {@link HttpRequest.Builder#timeout} bounds only the wait for the response headers. A device that sent the
+     * headers and 10 bytes of a 200-byte body, then went silent, kept the caller blocked for good, and with it the device
+     * lock that every other call and {@link #close()} need (reproduced 2026-12-10: still blocked after 15 s with a 2 s
+     * timeout). A timeout here is an {@link HttpTimeoutException}, like the JDK's own one for the headers, so callers that
+     * look for it in the cause chain (the Tomcat example answers 504) see both. A request without a timeout gets no
+     * deadline. An interrupt cancels the exchange and reaches the caller as {@link InterruptedException}.
+     */
+    static HttpResponse<String> boundedSend(HttpClient http, HttpRequest req) throws IOException, InterruptedException {
+        CompletableFuture<HttpResponse<String>> pending = http.sendAsync(req, cappedUtf8(MAX_RESPONSE_BYTES));
+        Optional<Duration> timeout = req.timeout();
+        try {
+            return timeout.isPresent()
+                ? pending.get(saturatedNanos(timeout.get()), TimeUnit.NANOSECONDS)
+                : pending.get();
+        } catch (TimeoutException e) {
+            pending.cancel(true);
+            throw new HttpTimeoutException("answer not complete within " + timeout.get() + " (request " + req.method() + " "
+                + req.uri().getPath() + ")");
+        } catch (InterruptedException e) {
+            pending.cancel(true);
+            throw e;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof IOException io) throw io;
+            if (cause instanceof RuntimeException re) throw re;
+            if (cause instanceof Error err) throw err;
+            throw new IOException(cause);
+        }
+    }
+
+    /** A UTF-8 body handler that refuses, without buffering it, an answer longer than {@code maxBytes}. */
+    static HttpResponse.BodyHandler<String> cappedUtf8(int maxBytes) {
+        return info -> {
+            OptionalLong declared = info.headers().firstValueAsLong("Content-Length");
+            return new CappedBody(maxBytes, declared.isPresent() && declared.getAsLong() > maxBytes);
+        };
+    }
+
+    /**
+     * Collects a body up to {@code max} bytes. A larger declared length fails before reading anything, and a body that
+     * streams past the cap cancels the subscription (which closes the connection) as it crosses it.
+     */
+    private static final class CappedBody implements HttpResponse.BodySubscriber<String> {
+        private final int max;
+        private final boolean declaredTooLarge;
+        private final CompletableFuture<String> body = new CompletableFuture<>();
+        private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        private Flow.Subscription subscription;
+        private long received;
+
+        CappedBody(int max, boolean declaredTooLarge) {
+            this.max = max;
+            this.declaredTooLarge = declaredTooLarge;
+        }
+
+        @Override
+        public CompletionStage<String> getBody() {
+            return body;
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription s) {
+            subscription = s;
+            if (declaredTooLarge) {
+                s.cancel();
+                body.completeExceptionally(tooLarge());
+                return;
+            }
+            s.request(Long.MAX_VALUE);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> items) {
+            if (body.isDone()) return;
+            for (ByteBuffer item : items) {
+                received += item.remaining();
+                if (received > max) {
+                    subscription.cancel();
+                    body.completeExceptionally(tooLarge());
+                    return;
+                }
+                byte[] chunk = new byte[item.remaining()];
+                item.get(chunk);
+                bytes.write(chunk, 0, chunk.length);
+            }
+        }
+
+        @Override
+        public void onError(Throwable t) {
+            body.completeExceptionally(t);
+        }
+
+        @Override
+        public void onComplete() {
+            body.complete(bytes.toString(StandardCharsets.UTF_8));
+        }
+
+        private IOException tooLarge() {
+            return new IOException("device answer larger than " + max + " bytes");
+        }
+    }
+
+    /**
+     * At most {@link #MESSAGE_BODY_CHARS} characters of text that came from a device or a request, with every control
+     * character (C0, DEL, C1) shown as {@code ?} and {@code ...} after a cut. Exception messages end up in server logs,
+     * and the device decides what it sends: a raw CR/LF forges log lines and an ANSI escape rewrites a terminal. The
+     * whole answer stays available where the exception keeps it ({@link SimutApiException#getResponseBody()}).
+     */
+    static String excerpt(String text) {
+        if (text == null) return "";
+        int n = Math.min(text.length(), MESSAGE_BODY_CHARS);
+        if (n < text.length() && n > 0 && Character.isHighSurrogate(text.charAt(n - 1))) n--;
+        StringBuilder out = new StringBuilder(n + 3);
+        for (int i = 0; i < n; i++) {
+            char c = text.charAt(i);
+            out.append(Character.isISOControl(c) ? '?' : c);
+        }
+        if (n < text.length()) out.append("...");
+        return out.toString();
     }
 
     private static boolean closedBeforeAnyAnswerByte(IOException e) {

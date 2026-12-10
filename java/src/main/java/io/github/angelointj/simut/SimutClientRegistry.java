@@ -179,7 +179,7 @@ public final class SimutClientRegistry implements AutoCloseable {
     public SimutClient get(String uid) {
         SimutClient client = clients.get(uid);
         if (client == null) {
-            throw new SimutException("No SIMUT client registered for UID: " + uid);
+            throw new SimutException("No SIMUT client registered for UID: " + SimutClient.excerpt(uid));
         }
         return client;
     }
@@ -240,7 +240,7 @@ public final class SimutClientRegistry implements AutoCloseable {
         }
         SimutClient client = uid == null ? null : clients.get(uid);
         if (client == null) {
-            return CompletableFuture.failedFuture(new SimutException("No SIMUT client registered for UID: " + uid));
+            return CompletableFuture.failedFuture(new SimutException("No SIMUT client registered for UID: " + SimutClient.excerpt(uid)));
         }
         long cooldownNanos = SimutClient.saturatedNanos(this.syncCooldown);
         if (cooldownNanos > 0) {

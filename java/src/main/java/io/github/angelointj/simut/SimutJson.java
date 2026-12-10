@@ -165,7 +165,7 @@ final class SimutJson {
                 if (c == '-' || (c >= '0' && c <= '9')) {
                     yield readNumber();
                 }
-                throw new SimutException("Unexpected character '" + c + "' at " + pos);
+                throw new SimutException("Unexpected character '" + SimutClient.excerpt(String.valueOf(c)) + "' at " + pos);
             }
         };
     }
@@ -338,13 +338,13 @@ final class SimutJson {
             if (isFloat) {
                 Double d = Double.valueOf(num);
                 if (!Double.isFinite(d)) {
-                    throw new SimutException("Number out of finite double range '" + num + "' at " + start);
+                    throw new SimutException("Number out of finite double range '" + SimutClient.excerpt(num) + "' at " + start);
                 }
                 return d;
             }
             return Long.valueOf(num);
         } catch (NumberFormatException e) {
-            throw new SimutException("Invalid number '" + num + "' at " + start, e);
+            throw new SimutException("Invalid number '" + SimutClient.excerpt(num) + "' at " + start, e);
         }
     }
 
