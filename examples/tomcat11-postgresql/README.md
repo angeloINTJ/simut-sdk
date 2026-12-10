@@ -141,7 +141,7 @@ As senhas e o token chegam ao Tomcat pelo ambiente, nunca pela linha de comando 
 psql -h 127.0.0.1 -U simut -d simut -c "INSERT INTO simut_devices (uid, host, port, use_https) VALUES ('E6642815E34C1824', '192.168.3.24', 80, false);"
 ```
 
-O `uid` é o número de série da placa, o mesmo do cabeçalho `X-SIMUT-Uid`. Se você não o sabe, aponte o aparelho para o servidor antes de cadastrá-lo (passo 7): o log do Tomcat mostra `Webhook recusado: uid desconhecido <serial> vindo de <ip>`.
+O `uid` é o número de série da placa, o mesmo do cabeçalho `X-SIMUT-Uid`, e o SDK confere que a placa no endereço cadastrado diz esse serial antes de mandar a senha. Para descobri-lo, `curl -s http://192.168.3.24:80/api/login_init` mostra o campo `serial`, sem login; no console serial, `show system info`. Um aparelho já apontado para o servidor e ainda fora de `simut_devices` também aparece no log do Tomcat: `Webhook recusado: uid desconhecido <serial> vindo de <ip>`.
 
 ```bash
 sudo cp examples/tomcat11-postgresql/target/simut.war /var/lib/tomcat11/webapps/
@@ -152,15 +152,18 @@ No log, `SIMUT backend pronto: 1 de 1 aparelho(s) registrado(s)` diz que a aplic
 
 ### 7. Aponte os aparelhos para o servidor
 
-No aparelho, configure a telemetria HTTP em modo JSON com o servidor, a porta e o caminho `/simut/webhook/simut`, e ligue a 2ª linha de alarmes com o caminho vazio: assim ela usa o da telemetria seguido de `/alarm`. Pelo console serial, segundo a ajuda do firmware `3.0.4-pro`, são estes comandos (esta verificação não os executou numa placa):
+Cada aparelho precisa mandar a telemetria em JSON para o servidor, na porta do Tomcat e no caminho `/simut/webhook/simut`, com a 2ª linha de alarmes ligada e o caminho dela vazio: assim ela usa o da telemetria seguido de `/alarm`. Isso se configura na interface web do aparelho ou pela API. O console serial é só de emergência e não tem esses comandos: numa Pico W com o firmware `3.0.4-pro`, `conf tel ...` respondeu "Comando desconhecido" (bancada de 2026-12-10).
 
-```text
-conf tel server 192.168.3.10
-conf tel port 8080
-conf tel path /simut/webhook/simut
-conf tel mode json
-alarm set on
+Pela API, com o SDK e a conta de serviço (a máscara `7945` inclui `SYS_CONFIG`), uma vez por aparelho:
+
+```java
+CommitResult r = registry.get("E6642815E34C1824").commitAll(
+    "{\"sys\":{\"t_srv\":\"192.168.3.10\",\"t_port\":8080,\"t_path\":\"/simut/webhook/simut\",\"a_path\":\"\"}}",
+    false, false, false);
+// r.applied() traz "telemetry" e "alarm_tel": o aparelho aplica na hora, sem reiniciar
 ```
+
+Confira em `GET /api/config`: `t_srv`, `t_port` e `t_path` com os valores novos, `t_mode` `0` (JSON), `a_en` `true` (2ª linha ligada) e `a_path` vazio. Se `a_en` estiver `false`, ligue a 2ª linha pela interface web. Na bancada de 2026-12-10, foi assim que a Pico W passou a postar no exemplo, sem reiniciar ([`VERIFICATION.md`](../../docs/VERIFICATION.md)).
 
 ### 8. Confira
 
@@ -315,7 +318,7 @@ Depois de um `PUT` bem-sucedido, o banco mostra os limites novos quando o aparel
 | O deploy falha com `O recurso JNDI jdbc/simut não existe` | O WAR saiu sem o `META-INF/context.xml` | Gere o WAR de novo pelo `pom.xml` do exemplo |
 | Webhook `403` `forbidden_source` | O IP do aparelho mudou, ou há um proxy na frente | Corrija `host` em `simut_devices` e publique de novo; com proxy, configure o `RemoteIpValve` |
 | Webhook `404` `device_not_found` | O uid não está em `simut_devices` | Passo 6; o log mostra o uid recusado |
-| Webhook `415` | O aparelho está em modo CSV ou personalizado | `conf tel mode json`; o aparelho guarda o que não entregou e reenvia |
+| Webhook `415` | O aparelho está em modo CSV ou personalizado (`t_mode` diferente de `0` em `GET /api/config`) | Escolha JSON na configuração de telemetria da interface web do aparelho; ele guarda o que não entregou e reenvia |
 | A API responde `502` `device_auth_failed` | O aparelho recusou a conta de serviço | Confira `SIMUT_SERVICE_USER`, `SIMUT_SERVICE_PASSWORD` e as permissões da conta |
 | A API responde `503` `api_auth_not_configured` | `SIMUT_API_TOKEN` ausente ou com menos de 32 caracteres | Gere um com `openssl rand -hex 32`, ponha no `/etc/simut/simut.env` e reinicie o Tomcat |
 | A API responde `401` `unauthorized` | O pedido chegou sem `Authorization: Bearer <token>`, ou com outro token | Confira o que o seu backend ou proxy acrescenta |

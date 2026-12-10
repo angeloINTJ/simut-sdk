@@ -377,10 +377,15 @@ SimutClient client = registry.get("A1B2C3D4E5F60718");
 Normalmente não é necessário chamar `login()` manualmente: qualquer método do `SimutClient` faz login sob demanda. Quando quiser validar credenciais no startup ou encerrar sessão explícita:
 
 ```java
+// login() devolve false quando a conta ainda está com a senha temporária: o aparelho manda trocá-la primeiro.
+if (!client.login()) {
+    client.changeForcedPassword(novaSenhaForte);
+}
+
+// Com a troca pendente, as outras chamadas lançam SimutPasswordChangeRequiredException (HTTP 409):
 try {
-    boolean ok = client.login();
+    client.listUsers();
 } catch (SimutException.SimutPasswordChangeRequiredException ex) {
-    // HTTP 409: conta criada/resetada ainda está com senha temporária
     client.changeForcedPassword(novaSenhaForte);
 }
 
