@@ -269,7 +269,10 @@ def _commit_payload_of_bytes(size: int) -> str:
 
 # (target, sample): the sample is valid for the firmware and the target must accept it.
 POSITIVE_CASES: list[tuple[SampleTarget, Any]] = [
-    ("LoginInitResponse", {"nonce": "a" * 32, "locked": False, "lockSec": 0}),
+    (
+        "LoginInitResponse",
+        {"nonce": "a" * 32, "locked": False, "lockSec": 0, "name": "simut", "serial": "6A73539D612923CA"},
+    ),
     ("LoginSuccessResponse", {"ok": True, "redirect": "/force_chpass"}),
     ("UserAccount", {"id": 3, "name": "joao", "perms": 6144, "pin": True}),
     (
@@ -323,7 +326,7 @@ POSITIVE_CASES: list[tuple[SampleTarget, Any]] = [
         {
             "sys": {
                 "name": "simut",
-                "ver": "2.14.0",
+                "ver": "3.0.4-pro",
                 "env": "releasetwo",
                 "uid": "6A73539D612923CA",
                 "mac": "28:cd:c1:0a:1b:2c",
@@ -502,7 +505,24 @@ NEGATIVE_CASES: list[tuple[str, SampleTarget, Any, str]] = [
     ("required_fields", "LoginSuccessResponse", {"ok": True}, "login sem redirect"),
     ("required_fields", "UserActionAdd", {"type": "add"}, "add sem name"),
     ("required_fields", "CommitResponse", {"status": "ok"}, "commit sem reboot"),
-    ("required_fields", "LoginInitResponse", {"locked": False, "lockSec": 0}, "login_init sem nonce"),
+    (
+        "required_fields",
+        "LoginInitResponse",
+        {"locked": False, "lockSec": 0, "name": "simut", "serial": "6A73539D612923CA"},
+        "login_init sem nonce",
+    ),
+    (
+        "required_fields",
+        "LoginInitResponse",
+        {"nonce": "a" * 32, "locked": False, "lockSec": 0, "serial": "6A73539D612923CA"},
+        "login_init sem name",
+    ),
+    (
+        "required_fields",
+        "LoginInitResponse",
+        {"nonce": "a" * 32, "locked": False, "lockSec": 0, "name": "simut"},
+        "login_init sem serial",
+    ),
     # maxLength counts characters and the firmware counts bytes: these names pass maxLength and break x-max-bytes.
     ("max_bytes", "UserActionAdd", {"type": "add", "name": "ç" * 8}, "nome de conta com 8 caracteres e 16 bytes"),
     ("max_bytes", "UserAccount", {"id": 3, "name": "ç" * 8, "perms": 1}, "conta listada com 16 bytes de nome"),

@@ -509,7 +509,7 @@ class SimutDevice:
         self,
         uid: str = "SIMU000000000001",
         name: str = "simut-sim",
-        ver: str = "2.14.0",
+        ver: str = "3.0.4-pro",
         env: str = "releasetwo",
         https_mode: bool = False,
         reboot_ms: int = 800,

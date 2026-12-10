@@ -169,18 +169,14 @@ class LogoutAnswerTests(unittest.TestCase):
 
 
 class LoginInitNameAndSerialTests(unittest.TestCase):
-    """Since which firmware GET /api/login_init sends `name` and `serial`.
+    """GET /api/login_init sends `name` and `serial` on every supported firmware.
 
-    3.0.4-pro answers {"nonce","locked","lockSec","name","serial"} every time (WebManager_Auth.cpp). The two last keys
-    first appear in firmware v2.16.4-pro: on 2026-12-09 the releases v2.14.0 and v2.16.3-pro had the three-key body, and
-    v2.16.4-pro, v2.19.3-pro, v3.0.0-pro, v3.0.3-pro and v3.0.4-pro the five-key one. The note used to say the opposite ("opcional em firmwares
-    recentes"). The two keys stay out of `required`: docs/MANUAL.md still supports firmware from v2.10.0 on, which does not
-    send them (the validator's positive sample of login_init, with three keys, holds that too).
+    The supported range starts at v3.0.4-pro (README, "Escopo de suporte"), which answers
+    {"nonce","locked","lockSec","name","serial"} every time, so both keys are required. The notes used to keep them out
+    of `required` because firmware older than v2.16.4-pro did not send them; that firmware is not supported.
     """
 
     FIELDS = ("name", "serial")
-    FIRST_FIRMWARE = "v2.16.4-pro"
-    LAST_FIRMWARE_WITHOUT = "v2.16.3-pro"
 
     @staticmethod
     def schema() -> dict[str, Any]:
@@ -191,18 +187,15 @@ class LoginInitNameAndSerialTests(unittest.TestCase):
     def description(self, field: str) -> str:
         return str(self.schema()["properties"][field]["description"])
 
-    def test_the_notes_do_not_call_the_fields_optional_in_recent_firmwares(self) -> None:
-        for field in self.FIELDS:
-            self.assertNotIn("opcional em firmwares recentes", self.description(field), field)
+    def test_the_fields_are_required_because_every_supported_firmware_sends_them(self) -> None:
+        self.assertEqual(set(self.schema()["required"]) & set(self.FIELDS), set(self.FIELDS))
 
-    def test_the_notes_say_from_which_firmware_the_field_is_always_sent(self) -> None:
+    def test_the_notes_do_not_mention_unsupported_firmware(self) -> None:
         for field in self.FIELDS:
             text = self.description(field)
-            self.assertIn(f"Sempre presente a partir do firmware {self.FIRST_FIRMWARE}", text, field)
-            self.assertIn(f"ausente nos anteriores (até a {self.LAST_FIRMWARE_WITHOUT})", text, field)
-
-    def test_the_fields_stay_out_of_required_because_older_firmware_does_not_send_them(self) -> None:
-        self.assertEqual(set(self.schema()["required"]) & set(self.FIELDS), set())
+            self.assertNotIn("v2.", text, field)
+            self.assertNotIn("fora de `required`", text, field)
+            self.assertNotIn("opcional em firmwares recentes", text, field)
 
 
 if __name__ == "__main__":

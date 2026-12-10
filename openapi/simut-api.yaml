@@ -1,12 +1,16 @@
 openapi: 3.1.0
 info:
   title: SIMUT Integration API
-  version: 1.0.0
+  version: 0.1.0
   summary: Contrato OpenAPI 3.1 para integração servidor ↔ aparelho SIMUT
   description: |
     Especificação da API REST do SIMUT para integração de servidores (gestão de usuários,
     senhas, PIN do painel, leitura/renomeação de sensores, limites de alarme, manutenção
     e equalização servidor ↔ display).
+
+    Descreve o firmware simut-pro v3.0.4-pro, a primeira versão suportada; firmware anterior
+    não é suportado. A versão deste contrato é a do simut-sdk que o traz, e cada versão nova
+    do firmware que o SDK passar a suportar atualiza o contrato junto.
 
     ### Regras operacionais do aparelho (RP2040 / RP2350)
     - **Uma requisição por vez por aparelho:** o SIMUT atende em fila única. Não envie
@@ -953,7 +957,7 @@ components:
 
     LoginInitResponse:
       type: object
-      required: [nonce, locked, lockSec]
+      required: [nonce, locked, lockSec, name, serial]
       properties:
         nonce:
           type: string
@@ -965,10 +969,10 @@ components:
           minimum: 0
         name:
           type: string
-          description: "Nome do aparelho. Sempre presente a partir do firmware v2.16.4-pro (2026-11-22); ausente nos anteriores (até a v2.16.3-pro), por isso fora de `required`"
+          description: "Nome do aparelho."
         serial:
           type: string
-          description: "Serial único da placa (16 dígitos hexadecimais maiúsculos). Sempre presente a partir do firmware v2.16.4-pro (2026-11-22); ausente nos anteriores (até a v2.16.3-pro), por isso fora de `required`"
+          description: "Serial único da placa (16 dígitos hexadecimais maiúsculos), o mesmo de `sys.uid` e do cabeçalho `X-SIMUT-Uid`."
 
     LoginSlotsFullError:
       type: object
