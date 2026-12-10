@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.example.simut</groupId>
+    <artifactId>simut-backend-example</artifactId>
+    <version>0.1.0</version>
+    <packaging>war</packaging>
+
+    <name>SIMUT backend example (Tomcat 11 + PostgreSQL)</name>
+    <description>Minimal backend that integrates SIMUT devices through simut-sdk on Tomcat 11, Java 21 and PostgreSQL.</description>
+
+    <properties>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <maven.compiler.release>21</maven.compiler.release>
+    </properties>
+
+    <dependencies>
+        <!-- Install it first with: mvn -f java/pom.xml install (from the simut-sdk repository root). -->
+        <dependency>
+            <groupId>io.github.angelointj</groupId>
+            <artifactId>simut-sdk</artifactId>
+            <version>0.1.0</version>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.servlet</groupId>
+            <artifactId>jakarta.servlet-api</artifactId>
+            <version>6.1.0</version>
+            <scope>provided</scope>
+        </dependency>
+        <!-- provided: the driver lives in $CATALINA_BASE/lib because the JNDI pool belongs to Tomcat's class loader,
+             not to the web application's. A copy inside WEB-INF/lib would never be seen by the pool. -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>42.7.15</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>2.23.0</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <!-- The file name decides the context path: simut.war is served under /simut. -->
+        <finalName>simut</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+                <configuration>
+                    <release>21</release>
+                    <showWarnings>true</showWarnings>
+                    <!-- No annotation processor is used: switching processing off also silences javac's note about
+                         implicit processing, which -Werror would otherwise have to live with. -->
+                    <proc>none</proc>
+                    <!-- Same flags as the SDK: the example must not be laxer than the library it teaches. -->
+                    <compilerArgs>
+                        <arg>-Xlint:all</arg>
+                        <arg>-Werror</arg>
+                    </compilerArgs>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-war-plugin</artifactId>
+                <version>3.4.0</version>
+                <configuration>
+                    <!-- Servlet 6: servlets and the listener are declared by annotations, there is no web.xml. -->
+                    <failOnMissingWebXml>false</failOnMissingWebXml>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  JNDI pool of the example. Tomcat builds it with its own DBCP2 (org.apache.tomcat.dbcp.dbcp2), so the PostgreSQL driver
+  must be in $CATALINA_BASE/lib, not in WEB-INF/lib.
+
+  URL, user and password are NOT written here. Each ${NAME} below is replaced by Tomcat with the environment variable of
+  the same name, which requires this system property in the Tomcat JVM (the simut.env.example file carries it in
+  CATALINA_OPTS, so one EnvironmentFile= configures everything):
+
+      -Dorg.apache.tomcat.util.digester.PROPERTY_SOURCE=org.apache.tomcat.util.digester.EnvironmentPropertySource
+
+  Tomcat 11.0.30 keeps the system properties as a second source after that one, so ${catalina.base} still works.
+  A variable that is not set is NOT an error for Tomcat: the text ${NAME} stays as it is. SimutBootstrap therefore
+  checks the five variables itself and refuses to start the application, naming the ones that are missing.
+-->
+<Context>
+    <Resource name="jdbc/simut"
+              auth="Container"
+              type="javax.sql.DataSource"
+              driverClassName="org.postgresql.Driver"
+              url="${SIMUT_DB_URL}"
+              username="${SIMUT_DB_USER}"
+              password="${SIMUT_DB_PASSWORD}"
+              maxTotal="8"
+              maxIdle="4"
+              minIdle="0"
+              maxWaitMillis="2000"
+              testOnBorrow="true"
+              testWhileIdle="true"
+              timeBetweenEvictionRunsMillis="30000"
+              connectionProperties="connectTimeout=3;socketTimeout=5;ApplicationName=simut-backend"
+              closeMethod="close"/>
+    <!-- maxWaitMillis, connectTimeout and socketTimeout are short on purpose: the device waits 4 s for the answer of a
+         webhook and sends the batch again after that, so a database that hangs must fail fast instead of piling up
+         requests. connectTimeout and socketTimeout are in seconds (pgjdbc), maxWaitMillis in milliseconds (DBCP2). -->
+</Context>

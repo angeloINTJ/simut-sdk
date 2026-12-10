@@ -1,0 +1,1632 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="claro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Laboratório SIMUT SDK</title>
+<!--
+  Laboratório do simut-sdk: página única, servida por lab/src/lab/SimutLabServer.java
+  em http://127.0.0.1:8090. Segue o padrão Ângulo (ANGULO.md do simut-rx).
+
+  Esta página não tem arquivo estático ao lado: a fonte vai embutida (data:) e
+  o servidor só serve "/". Para a política de segurança de conteúdo (CSP), ela
+  precisa de: um script e um estilo inline no head, um script inline no fim do
+  corpo, fonte via data:font/woff2 e fetch só para a própria origem. Não há
+  atributo de evento no HTML (como o de clique), atributo de estilo inline, eval
+  nem HTML montado por string: todo texto do aparelho entra por textContent.
+-->
+<script>
+/* O tema, antes de qualquer pintura (ANGULO.md §5.2): fica no head para não
+ * haver troca visível do claro para o escuro no primeiro quadro. A escolha
+ * manual, gravada em localStorage ("angulo:tema"), vence a do aparelho. Um
+ * localStorage indisponível (janela anônima, armazenamento bloqueado) não pode
+ * derrubar a página: cai na preferência do sistema. */
+(function () {
+    var escolha = null;
+    try { escolha = localStorage.getItem('angulo:tema'); } catch (e) { /* sem armazenamento */ }
+    if (escolha !== 'claro' && escolha !== 'escuro') escolha = null;
+    var escuroNoAparelho = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.dataset.theme = escolha || (escuroNoAparelho ? 'escuro' : 'claro');
+})();
+</script>
+<style>
+/* ==========================================================================
+   BLOCO GERADO: não edite à mão.
+   Origem: simut-rx/design/tokens.cor.json + tokens.comum.json, pelo gerador
+   simut-rx/design/build-tokens.mjs (saída web/angulo.css). O gerador confere
+   52 pares de contraste nos dois temas e se recusa a gerar se algum falhar.
+   Copiado em 2026-12-09 com um único ajuste: a fonte vai embutida
+   (data:font/woff2) em vez de um arquivo ao lado, porque o SimutLabServer
+   serve só "/" e nenhum arquivo estático. A linha da fonte é uma só, de propósito.
+   Fonte: Bricolage Grotesque SemiBold, SIL Open Font License 1.1, Copyright
+   2022 The Bricolage Grotesque Project Authors
+   (https://github.com/ateliertriay/bricolage), subsetada e renomeada para
+   "Ângulo Display" (texto da licença em simut-rx/design/fonts/OFL-*.txt).
+   Para atualizar: regenere o angulo.css, troque tudo até "FIM DO BLOCO
+   GERADO" e refaça o ajuste da fonte.
+   ========================================================================== */
+/* ==========================================================================
+   Ângulo — tokens para a web
+   GERADO por design/build-tokens.mjs. Não edite: o próximo build sobrescreve.
+   A fonte da verdade é design/tokens.cor.json + design/tokens.comum.json.
+
+   Tema: <html data-theme="claro"> (padrão) ou <html data-theme="escuro">
+   ========================================================================== */
+
+/* ---------- Fonte de display ----------
+   Bricolage Grotesque SemiBold, licença OFL 1.1 (design/fonts/OFL-*.txt),
+   subsetada ao alfabeto do português e à pontuação da interface: 13 kB contra
+   47 kB. Renomeada para "Ângulo Display" porque o arquivo não é mais a fonte
+   completa — chamá-lo pelo nome original faria um navegador com a Bricolage
+   instalada misturar as duas. */
+@font-face {
+    font-family: "Ângulo Display";
+    font-weight: 600;
+    font-style: normal;
+    font-display: swap;
+    src: url("data:font/woff2;base64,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") format("woff2");
+}
+
+
+/* ---------- Cor: tema claro (padrão) ---------- */
+:root,
+[data-theme="claro"] {
+    color-scheme: light;
+
+    --fundo:             #f6f6f4;   /* Fundo da página e das telas. Neutro morno, nunca branco puro. */
+    --superficie:        #ffffff;   /* Cartões, campos, menus e folhas. */
+    --superficie-2:      #ecebe6;   /* Faixas, chips inativos, cabeçalho de tabela, fundo de código. */
+    --tinta:             #201e1a;   /* Texto principal e ícones. */
+    --tinta-2:           #5f5b54;   /* Texto de apoio, metadados, rótulos, ícones secundários. */
+    --linha:             #dcdad3;   /* Divisórias e contorno de cartão. Decorativa: abaixo de 3:1 de propósito. */
+    --linha-forte:       #827e76;   /* Borda de campos, caixas de seleção e botão secundário. Passa de 3:1. */
+    --acento:            #1f6355;   /* A única cor de destaque: botão primário, link, aba ativa, anel de foco. */
+    --acento-forte:      #174d42;   /* Hover e pressionado do que usa acento. */
+    --acento-tinta:      #f1faf6;   /* Texto e ícone sobre acento e acento-forte. */
+    --positivo:          #20784e;   /* Sucesso: texto de selo, check, mensagem de êxito. */
+    --positivo-suave:    #e1f0e7;   /* Fundo de selo e faixa de sucesso, com texto em positivo. */
+    --alerta:            #8a6116;   /* Atenção e pendência: texto de selo e ícone. */
+    --alerta-suave:      #f3ead2;   /* Fundo de selo e faixa de atenção, com texto em alerta. */
+    --perigo:            #b3382e;   /* Erro e exclusão: mensagem, borda de campo inválido, botão destrutivo. */
+    --perigo-suave:      #f7e3e0;   /* Fundo de selo e faixa de erro, com texto em perigo. */
+    --perigo-tinta:      #fff5f3;   /* Texto sobre o botão destrutivo. */
+
+    --sombra-flutuante: 0 12px 32px rgba(23, 22, 20, 0.16);
+}
+
+/* ---------- Cor: tema escuro ---------- */
+[data-theme="escuro"] {
+    color-scheme: dark;
+
+    --fundo:             #161513;
+    --superficie:        #201e1b;
+    --superficie-2:      #2a2723;
+    --tinta:             #ebe7df;
+    --tinta-2:           #a39c90;
+    --linha:             #383430;
+    --linha-forte:       #78716a;
+    --acento:            #5fb39a;
+    --acento-forte:      #7cc7b2;
+    --acento-tinta:      #0e211b;
+    --positivo:          #6fbe8e;
+    --positivo-suave:    #24352b;
+    --alerta:            #d9a84e;
+    --alerta-suave:      #38301c;
+    --perigo:            #e07862;
+    --perigo-suave:      #382220;
+    --perigo-tinta:      #2b100c;
+
+    --sombra-flutuante: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+
+/* ---------- Escalas: iguais nos dois temas ---------- */
+:root {
+    /* Famílias */
+    --font-display: "Ângulo Display", "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
+    --font-texto:   system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono:    ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+
+    /* Espaço: grade de 4px. Valor fora da escala é bug, não escolha. */
+    --espaco-1: 4px;   /* Entre ícone e texto. */
+    --espaco-2: 8px;   /* Entre rótulo e campo; entre selos numa linha. */
+    --espaco-3: 12px;   /* Padding vertical de botões e campos; itens de lista compacta. */
+    --espaco-4: 16px;   /* Padding horizontal de botões; cartão compacto; margem de tela no celular. */
+    --espaco-5: 24px;   /* Padding de cartão; entre blocos de um formulário. */
+    --espaco-6: 32px;   /* Entre seções de uma tela; margem de página na web. */
+    --espaco-7: 48px;   /* Respiro acima de um título de página. */
+
+    /* Raio: dois raios e o círculo. */
+    --raio-controle: 6px;   /* Botões, campos, chips, menus. */
+    --raio-cartao:   12px;   /* Cartões, modais, folhas, imagens. */
+    --raio-total:    999px;   /* Pílulas, avatares, interruptores. É o círculo, não um terceiro raio. */
+
+    /* Alvo de toque mínimo (celular). */
+    --alvo-toque: 44px;
+}
+
+/* ---------- Estilos de texto: a escala inteira em sete classes ---------- */
+.display   { font: 600 34px/38px var(--font-display); letter-spacing: -0.02em; }
+.titulo    { font: 600 24px/30px var(--font-display); letter-spacing: -0.01em; }
+.subtitulo { font: 600 18px/24px var(--font-display); letter-spacing: -0.005em; }
+.corpo     { font: 400 16px/24px var(--font-texto); }
+.rotulo    { font: 600 13px/16px var(--font-texto); color: var(--tinta-2); }
+.apoio     { font: 400 13px/18px var(--font-texto); color: var(--tinta-2); }
+.dado      { font: 500 13px/20px var(--font-mono); }
+
+/* ---------- Base e foco ---------- */
+body {
+    margin: 0;
+    background: var(--fundo);
+    color: var(--tinta);
+    font: 400 16px/24px var(--font-texto);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+/* Anel de foco só por teclado, em todo controle, nos dois temas. Aparece na
+   navegação por Tab e nunca no clique do mouse — um anel que pisca a cada
+   clique é o que ensina a desligá-lo. */
+:focus-visible {
+    outline: 2px solid var(--acento);
+    outline-offset: 2px;
+}
+/* ===== FIM DO BLOCO GERADO ===== */
+
+/* ==========================================================================
+   A PÁGINA: os componentes do laboratório
+   Tudo daqui para baixo se expressa em token. Nenhuma cor literal, nenhuma
+   distância fora de --espaco-*, nenhum raio além de --raio-*, nenhuma sombra
+   (esta página não tem menu, modal nem toast). São as mesmas regras que os
+   testes "ângulo: ..." do simut-rx (web/test/run.mjs) verificam.
+   ========================================================================== */
+
+[hidden] { display: none !important; }
+
+/* As distâncias vêm do gap e das classes, nunca da margem padrão do navegador. */
+h1, h2, h3, p, ul, ol, form, pre { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+button, input, select { font: inherit; color: inherit; }
+
+/* ── esqueleto ─────────────────────────────────────────────────────────── */
+
+.pagina {
+    max-width: 1360px;
+    margin: 0 auto;
+    /* Margem de página na web, com o respiro de um título no topo. */
+    padding: var(--espaco-6) var(--espaco-6) var(--espaco-7);
+}
+
+.topo {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--espaco-4);
+}
+
+.topo-texto { display: grid; gap: var(--espaco-1); max-width: 70ch; }
+.topo-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--espaco-3); }
+
+.bloco { margin-top: var(--espaco-5); }
+
+.layout-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: var(--espaco-5);
+    align-items: start;
+}
+
+/* ── cartão ────────────────────────────────────────────────────────────── */
+
+/* Superfície contornada por LINHA, nunca por sombra. Dentro dele o
+   agrupamento é feito com linha, não com outro cartão. */
+.cartao {
+    display: grid;
+    gap: var(--espaco-4);
+    align-content: start;
+    min-width: 0;
+    padding: var(--espaco-5);
+    background: var(--superficie);
+    border: 1px solid var(--linha);
+    border-radius: var(--raio-cartao);
+}
+
+.cartao-cab { display: grid; gap: var(--espaco-1); }
+.cartao-topo { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--espaco-2); }
+
+/* O caminho de uma chamada: um cartão só, quatro colunas separadas por linha. */
+.arquitetura { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.etapa {
+    display: grid;
+    gap: var(--espaco-1);
+    align-content: start;
+    min-width: 0;
+    padding: 0 var(--espaco-4);
+    border-left: 1px solid var(--linha);
+}
+
+.etapa:first-child { padding-left: 0; border-left: 0; }
+.etapa:last-child { padding-right: 0; }
+
+/* Cartão compacto: espaco-4 dentro, e a linha de metadados embaixo da linha de ações. */
+.barra-aparelho { gap: var(--espaco-3); padding: var(--espaco-4) var(--espaco-5); }
+.barra-linha { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--espaco-4); }
+.barra-esq { display: flex; flex-wrap: wrap; align-items: center; gap: var(--espaco-3); }
+.seletor { display: flex; flex-wrap: wrap; gap: var(--espaco-2); }
+
+/* Texto em mono e em tinta-2: identificadores, caminhos, valores de apoio.
+   Dentro de um parágrafo de apoio o dado herda a linha, para não abrir a entrelinha. */
+.dado { overflow-wrap: anywhere; }
+.meta { color: var(--tinta-2); }
+.apoio .dado { line-height: inherit; }
+
+/* ── botões ────────────────────────────────────────────────────────────── */
+
+/* O peso diz quão importante é a ação; a cor só muda quando ela não volta
+   atrás. Um primário por tela: "Sincronizar aparelho". 15px com linha de 24px
+   dá 50px de altura, a mesma de um campo, e os dois alinham numa linha. */
+.btn {
+    min-height: 40px;
+    padding: var(--espaco-3) var(--espaco-4);
+    font: 500 15px/24px var(--font-texto);
+    color: var(--tinta);
+    background: var(--superficie);
+    border: 1px solid var(--linha-forte);
+    border-radius: var(--raio-controle);
+    cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+.btn:hover:not(:disabled), .btn:active:not(:disabled) { background: var(--superficie-2); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Aparelho selecionado: a borda em acento diz qual é; o fundo não muda de cor. */
+.btn[aria-pressed="true"] { border-color: var(--acento); background: var(--superficie-2); }
+
+.btn-primary { color: var(--acento-tinta); background: var(--acento); border-color: transparent; }
+.btn-primary:hover:not(:disabled), .btn-primary:active:not(:disabled) { background: var(--acento-forte); }
+
+/* Destrutivo: a única outra cor de botão, e existe porque a ação não volta. */
+.btn-danger { color: var(--perigo-tinta); background: var(--perigo); border-color: transparent; }
+.btn-danger:hover:not(:disabled), .btn-danger:active:not(:disabled) { background: var(--perigo); opacity: 0.9; }
+
+.acoes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--espaco-2); }
+
+/* ── campos ────────────────────────────────────────────────────────────── */
+
+/* Rótulo, caixa, ajuda ou erro: nesta ordem, separados por espaco-2. O erro
+   ocupa o lugar da ajuda, nunca os dois juntos. */
+.campo { display: grid; gap: var(--espaco-2); align-content: start; min-width: 0; }
+.campo-grande { flex: 1 1 240px; }
+.campo-num { flex: 0 0 96px; }
+
+.input {
+    width: 100%;
+    min-height: 40px;
+    padding: var(--espaco-3);
+    font: 400 16px/24px var(--font-texto);
+    color: var(--tinta);
+    background: var(--superficie);
+    border: 1px solid var(--linha-forte);
+    border-radius: var(--raio-controle);
+    transition: border-color 0.15s;
+}
+
+.input:focus { border-color: var(--acento); }
+.input[aria-invalid="true"] { border-color: var(--perigo); }
+.input:disabled { color: var(--tinta-2); background: var(--superficie-2); border-color: var(--linha); cursor: not-allowed; }
+
+.campo-erro { font: 400 13px/18px var(--font-texto); color: var(--perigo); }
+
+/* O botão alinha com a caixa, não com a ajuda: a ajuda e o erro ficam numa linha
+   própria, depois do botão. */
+.linha-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--espaco-3); }
+.linha-form > .apoio, .linha-form > .campo-erro { flex: 1 0 100%; }
+
+.form-usuario { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--espaco-4); align-items: start; }
+.form-usuario .acoes { grid-column: 1 / -1; }
+
+/* ── listas: o agrupamento é feito com linha, não com cartão ───────────── */
+
+.lista { display: grid; }
+
+.item {
+    display: grid;
+    gap: var(--espaco-3);
+    padding: var(--espaco-4) 0;
+    border-top: 1px solid var(--linha);
+}
+
+.item:first-child { padding-top: 0; border-top: 0; }
+.item:last-child { padding-bottom: 0; }
+
+.item-topo { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--espaco-3); }
+.item-id { display: grid; gap: var(--espaco-1); min-width: 0; }
+.selos { display: flex; flex-wrap: wrap; gap: var(--espaco-2); }
+.selos:empty { display: none; }
+
+/* O valor lido: mono, na linha de 24. Valor em coluna se lê pelo alinhamento dos dígitos. */
+.leitura { font: 500 18px/24px var(--font-mono); text-align: right; overflow-wrap: anywhere; }
+
+.vazio { padding: var(--espaco-5) var(--espaco-4); text-align: center; font: 400 16px/24px var(--font-texto); }
+
+/* ── selos: estado em uma palavra ──────────────────────────────────────── */
+
+/* Ponto de 6px, fundo suave, texto firme. Informa, não convida ao clique, e
+   por isso não existe selo em acento: a cor de destaque é reservada para ação.
+   O estado fica legível pelo texto sozinho; o ponto ajuda quem não vê a cor. */
+.selo {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--espaco-1);
+    padding: var(--espaco-1) var(--espaco-2);
+    font: 600 13px/16px var(--font-texto);
+    border-radius: var(--raio-total);
+    white-space: nowrap;
+}
+
+.selo::before {
+    content: "";
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: var(--raio-total);
+    background: currentColor;
+}
+
+.selo-positivo { color: var(--positivo); background: var(--positivo-suave); }
+.selo-alerta { color: var(--alerta); background: var(--alerta-suave); }
+.selo-perigo { color: var(--perigo); background: var(--perigo-suave); }
+.selo-neutro { color: var(--tinta-2); background: var(--superficie-2); }
+
+/* ── avisos ────────────────────────────────────────────────────────────── */
+
+.aviso {
+    padding: var(--espaco-3) var(--espaco-4);
+    font: 400 16px/24px var(--font-texto);
+    border: 1px solid transparent;
+    border-radius: var(--raio-cartao);
+}
+
+/* As duas regiões de aviso existem sempre, para o leitor de tela anunciar o
+   que entrar nelas; vazias, não ocupam nada. */
+.avisos > .aviso { margin-top: var(--espaco-5); }
+.avisos > .aviso:empty { margin: 0; padding: 0; border-width: 0; }
+
+.aviso-info { color: var(--tinta); background: var(--superficie-2); border-color: var(--linha); }
+.aviso-positivo { color: var(--positivo); background: var(--positivo-suave); border-color: var(--positivo); }
+.aviso-alerta { color: var(--alerta); background: var(--alerta-suave); border-color: var(--alerta); }
+.aviso-perigo { color: var(--perigo); background: var(--perigo-suave); border-color: var(--perigo); }
+
+/* A senha temporária aparece uma vez: um clique seleciona tudo, para copiar. */
+.aviso .senha { user-select: all; font: 500 18px/24px var(--font-mono); }
+
+/* ── abas ──────────────────────────────────────────────────────────────── */
+
+/* O ativo é dito por três coisas ao mesmo tempo: a cor, o peso do texto e a
+   linha de baixo. Só a cor separaria mal para quem não a distingue. */
+.abas {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--espaco-1);
+    margin-bottom: var(--espaco-4);
+    border-bottom: 1px solid var(--linha);
+}
+
+.aba {
+    min-height: 40px;
+    padding: var(--espaco-3) var(--espaco-4);
+    font: 600 13px/16px var(--font-texto);
+    color: var(--tinta-2);
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+}
+
+.aba:hover { color: var(--tinta); background: var(--superficie-2); }
+.aba[aria-selected="true"] { color: var(--acento); border-bottom-color: var(--acento); }
+
+/* O anel fica por dentro: borda mudaria o tamanho do alvo e a barra não corta o anel. */
+.aba:focus-visible { outline-offset: -2px; }
+
+.painel-aba { display: grid; gap: var(--espaco-5); }
+
+/* ── trace e espelho do banco ──────────────────────────────────────────── */
+
+.trace-rolagem { max-height: 640px; overflow-y: auto; }
+
+.trace-item {
+    display: grid;
+    gap: var(--espaco-1);
+    padding: var(--espaco-3) 0;
+    border-top: 1px solid var(--linha);
+}
+
+.trace-item:first-child { padding-top: 0; border-top: 0; }
+.trace-item:last-child { padding-bottom: 0; }
+.trace-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--espaco-2); }
+.trace-esq { display: flex; flex-wrap: wrap; align-items: center; gap: var(--espaco-2); }
+
+/* Fundo de código é superficie-2; é uma faixa dentro do cartão, não outro cartão. */
+.codigo {
+    max-height: 280px;
+    overflow: auto;
+    padding: var(--espaco-3);
+    font: 500 13px/20px var(--font-mono);
+    color: var(--tinta);
+    background: var(--superficie-2);
+    border-radius: var(--raio-controle);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* ── telas estreitas ───────────────────────────────────────────────────── */
+
+@media (max-width: 1100px) {
+    .arquitetura { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: var(--espaco-4); }
+    .etapa:nth-child(odd) { padding-left: 0; border-left: 0; }
+    .etapa:nth-child(even) { padding-right: 0; }
+}
+
+@media (max-width: 1024px) {
+    .layout-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 720px) {
+    .pagina { padding: var(--espaco-4) var(--espaco-4) var(--espaco-6); }
+    .cartao, .barra-aparelho { padding: var(--espaco-4); }
+    .leitura { text-align: left; }
+
+    /* Alvo de toque: no celular todo controle tem 44px, mesmo que o desenho
+       pareça menor. */
+    .btn, .input, .aba { min-height: var(--alvo-toque); }
+    .campo-grande { flex-basis: 100%; }
+    .item-topo { flex-direction: column; }
+}
+
+@media (max-width: 640px) {
+    .arquitetura { grid-template-columns: minmax(0, 1fr); }
+    .etapa, .etapa:nth-child(even) { padding: var(--espaco-3) 0 0; border-left: 0; border-top: 1px solid var(--linha); }
+    .etapa:first-child { padding-top: 0; border-top: 0; }
+}
+
+/* Quem pede menos movimento não vê transição nenhuma. */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<div class="pagina">
+  <header class="topo">
+    <div class="topo-texto">
+      <h1 class="display">Laboratório SIMUT SDK</h1>
+      <p class="apoio">Veja como o backend Java e o <span class="dado">simut-sdk-0.1.0.jar</span> falam com as placas SIMUT e mantêm o banco local atualizado.</p>
+    </div>
+    <div class="topo-acoes">
+      <span class="selo selo-neutro" id="healthPill" role="status" aria-live="polite">Conectando…</span>
+      <button type="button" class="btn" id="refreshBtn">Atualizar painel</button>
+    </div>
+  </header>
+
+  <noscript>
+    <p class="aviso aviso-perigo bloco">Este painel precisa de JavaScript. Ative-o no navegador e recarregue a página.</p>
+  </noscript>
+
+  <main>
+    <!-- Caminho de uma chamada: um cartão só, as colunas separadas por linha -->
+    <section class="cartao bloco" aria-label="Caminho de uma chamada">
+      <div class="arquitetura">
+        <div class="etapa">
+          <h2 class="subtitulo">1. Navegador (painel web)</h2>
+          <p class="apoio">Fala só com o backend Java. Nunca fala direto com o SIMUT.</p>
+          <p class="dado meta" id="archOriginMeta">Origem: -</p>
+        </div>
+        <div class="etapa">
+          <h2 class="subtitulo">2. Backend Java e simut-sdk</h2>
+          <p class="apoio">Mantém 1 <span class="dado">SimutClientRegistry</span> para todas as placas.</p>
+          <p class="dado meta" id="archBackendMeta">Porta - · Webhook /webhook/simut</p>
+        </div>
+        <div class="etapa">
+          <h2 class="subtitulo">3. Banco local (espelho do PostgreSQL)</h2>
+          <p class="apoio">Salva as tabelas <span class="dado">simut_devices</span>, <span class="dado">simut_sensors</span> e <span class="dado">simut_users</span>.</p>
+          <p class="dado meta" id="archDbMeta">lab/build/db_state.json</p>
+        </div>
+        <div class="etapa">
+          <h2 class="subtitulo">4. Placa SIMUT ativa</h2>
+          <p class="apoio" id="archSimSub">Simulador Python reproduzindo o firmware</p>
+          <p class="dado meta" id="archSimMeta">Sessões: -/3 · CRC: -</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Seletor de aparelho: a única ação primária da tela é sincronizar -->
+    <section class="cartao barra-aparelho bloco" aria-label="Aparelho ativo">
+      <div class="barra-linha">
+        <div class="barra-esq">
+          <p class="rotulo" id="deviceLabel">Aparelho</p>
+          <div class="seletor" id="deviceTabs" role="group" aria-labelledby="deviceLabel"></div>
+        </div>
+        <button type="button" class="btn btn-primary" id="syncBtn" disabled>Sincronizar aparelho</button>
+      </div>
+      <p class="dado meta" id="deviceMeta"></p>
+    </section>
+
+    <!-- Avisos: erro vai para a região assertiva, o resto para a educada -->
+    <div class="avisos">
+      <div class="aviso" id="alertArea" role="alert" aria-live="assertive" aria-atomic="true"></div>
+      <div class="aviso" id="statusArea" role="status" aria-live="polite" aria-atomic="true"></div>
+    </div>
+
+    <div class="layout-grid bloco">
+      <!-- Coluna principal -->
+      <div>
+        <div class="abas" role="tablist" aria-label="Áreas do painel" id="mainTabs">
+          <button type="button" class="aba" role="tab" id="tabBtnSensors" aria-selected="true" aria-controls="tabSensors">Sensores, alarmes e manutenção</button>
+          <button type="button" class="aba" role="tab" id="tabBtnUsers" aria-selected="false" aria-controls="tabUsers" tabindex="-1">Usuários e PIN do painel</button>
+          <button type="button" class="aba" role="tab" id="tabBtnExperiments" aria-selected="false" aria-controls="tabExperiments" tabindex="-1">Experimentos guiados e banco</button>
+        </div>
+
+        <!-- Aba 1: sensores -->
+        <div class="painel-aba" role="tabpanel" id="tabSensors" aria-labelledby="tabBtnSensors">
+          <section class="cartao">
+            <div class="cartao-cab">
+              <h2 class="subtitulo">Sensores do aparelho</h2>
+              <p class="apoio">O backend chama <span class="dado">client.listSensors()</span> e <span class="dado">client.getStatus()</span>. Renomear usa <span class="dado">renameSensorsLive()</span>, sem reiniciar a placa; limites e manutenção usam <span class="dado">updateAlarms()</span> ao vivo.</p>
+            </div>
+            <p class="vazio" id="sensorsState">Carregando sensores…</p>
+            <ul class="lista" role="list" id="sensorsList"></ul>
+          </section>
+        </div>
+
+        <!-- Aba 2: usuários e PIN -->
+        <div class="painel-aba" role="tabpanel" id="tabUsers" aria-labelledby="tabBtnUsers" hidden>
+          <section class="cartao">
+            <div class="cartao-cab">
+              <h2 class="subtitulo">Criar usuário no SIMUT</h2>
+              <p class="apoio">Usa <span class="dado">client.createUser</span>. <span id="pinPolicyBanner">Política de PIN: carregando…</span></p>
+            </div>
+            <form class="form-usuario" id="newUserForm" novalidate>
+              <div class="campo">
+                <label class="rotulo" for="newUserName">Nome do usuário</label>
+                <input class="input" id="newUserName" type="text" autocomplete="off" aria-describedby="newUserNameMsg">
+                <p class="apoio" id="newUserNameMsg" data-ajuda="Nome de login do novo usuário, por exemplo maria.">Nome de login do novo usuário, por exemplo maria.</p>
+              </div>
+              <div class="campo">
+                <label class="rotulo" for="newUserPerms">Permissões</label>
+                <select class="input" id="newUserPerms" aria-describedby="newUserPermsMsg">
+                  <option value="7168">Operador com limites (7168)</option>
+                  <option value="6144">Operador básico (6144)</option>
+                  <option value="7945">Conta de serviço (7945)</option>
+                </select>
+                <p class="apoio" id="newUserPermsMsg">Máscara de permissões que o aparelho grava para o usuário.</p>
+              </div>
+              <div class="campo">
+                <label class="rotulo" for="newUserPin">PIN do painel (opcional)</label>
+                <input class="input" id="newUserPin" type="text" autocomplete="off" aria-describedby="newUserPinMsg">
+                <p class="apoio" id="newUserPinMsg">Deixe vazio para criar o usuário sem PIN.</p>
+              </div>
+              <div class="acoes">
+                <button type="submit" class="btn" id="newUserBtn">Criar usuário</button>
+              </div>
+            </form>
+          </section>
+
+          <div class="aviso aviso-positivo" id="oneTimePassBanner" role="status" aria-live="polite" hidden></div>
+
+          <section class="cartao">
+            <div class="cartao-cab">
+              <h2 class="subtitulo">Usuários do aparelho</h2>
+            </div>
+            <p class="vazio" id="usersState">Carregando usuários…</p>
+            <ul class="lista" role="list" id="usersList"></ul>
+          </section>
+        </div>
+
+        <!-- Aba 3: experimentos guiados e banco -->
+        <div class="painel-aba" role="tabpanel" id="tabExperiments" aria-labelledby="tabBtnExperiments" hidden>
+          <section class="cartao">
+            <div class="cartao-cab">
+              <h2 class="subtitulo">Experimento 1: equalização do display para o servidor</h2>
+              <p class="apoio">Simula um técnico alterando, na tela do SIMUT, os limites do slot 0 para <span class="dado">[3.0, 7.0] °C</span> e a manutenção para <span class="dado">300 s</span>. O simulador envia um webhook para <span class="dado">/webhook/simut</span> com o novo <span class="dado">X-SIMUT-Cfg</span>; se o CRC mudar, o SDK sincroniza o banco.</p>
+            </div>
+            <div class="acoes">
+              <button type="button" class="btn" id="panelEditBtn">Simular edição na tela física</button>
+            </div>
+          </section>
+
+          <section class="cartao">
+            <div class="cartao-cab">
+              <h2 class="subtitulo">Experimento 2: toque na tela, 503 e retry automático</h2>
+              <p class="apoio">Simula um toque de 3 s na tela TFT enquanto o backend grava o alarme do slot 0 (<span class="dado">setAlarmEnabled</span>). Se o aparelho responder HTTP <span class="dado">503 (Retry-After: 5)</span>, o SDK espera, tenta de novo e conclui sozinho; nesse caso a operação leva cerca de 5 s e o Trace Log mostra o tempo.</p>
+            </div>
+            <div class="acoes">
+              <button type="button" class="btn" id="touchTestBtn">Testar retry após 503</button>
+            </div>
+          </section>
+
+          <section class="cartao">
+            <div class="cartao-cab">
+              <h2 class="subtitulo">Experimento 3: restaurar a placa simulada</h2>
+              <p class="apoio">Restaura esta placa simulada ao estado inicial (<span class="dado">POST /_sim/reset</span>) e ressincroniza o banco local. As alterações feitas nela são perdidas.</p>
+            </div>
+            <div class="acoes">
+              <button type="button" class="btn btn-danger" id="resetSimBtn">Restaurar estado inicial da placa</button>
+            </div>
+          </section>
+
+          <section class="cartao">
+            <div class="cartao-cab">
+              <h2 class="subtitulo">Espelho do banco local</h2>
+              <p class="apoio">Exatamente o que seria gravado nas tabelas <span class="dado">simut_devices</span>, <span class="dado">simut_sensors</span>, <span class="dado">simut_users</span> e <span class="dado">webhook_events</span> do PostgreSQL (<span class="dado">lab/build/db_state.json</span>).</p>
+            </div>
+            <pre class="codigo" id="dbStateBox" tabindex="0" role="region" aria-label="Espelho do banco local em JSON">{}</pre>
+          </section>
+        </div>
+      </div>
+
+      <!-- Coluna direita: trace log em tempo real -->
+      <aside class="cartao" aria-labelledby="traceTitulo">
+        <div class="cartao-cab">
+          <div class="cartao-topo">
+            <h2 class="subtitulo" id="traceTitulo">Nos bastidores (trace log)</h2>
+            <p class="apoio">Últimas chamadas do SDK</p>
+          </div>
+          <p class="apoio">Cada ação mostra o método do <span class="dado">simut-sdk</span> chamado, o sentido do tráfego e o tempo em milissegundos.</p>
+        </div>
+        <p class="vazio" id="traceState">Carregando chamadas…</p>
+        <div class="trace-rolagem" tabindex="0" role="region" aria-label="Lista das últimas chamadas do SDK">
+          <ol class="lista" role="list" id="traceList"></ol>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+
+<script>
+"use strict";
+
+/* Painel do laboratório do simut-sdk.
+
+   O navegador fala só com o SimutLabServer (mesma origem); nada aqui toca o
+   aparelho. Todo texto que vem do aparelho (nomes de sensor e de usuário,
+   mensagens de erro) entra na página por nó de texto, pela função h(): nenhum
+   HTML é montado por string, então não há o que escapar.
+
+   A coleta roda a cada 5 s e NÃO refaz a tela: cada linha é criada uma vez e só
+   os nós que mudaram são atualizados, para o que a pessoa digita (e o foco)
+   sobreviver. */
+
+const INTERVALO_COLETA_MS = 5000;   // pausa entre o fim de uma coleta e o começo da próxima
+const LIMITE_COLETA_MS = 20000;     // coleta sem resposta é abandonada, para não travar as seguintes
+const ABAS = ["sensors", "users", "experiments"];
+const NOME_ABA = { sensors: "Sensors", users: "Users", experiments: "Experiments" };
+
+let overviewData = null;     // última resposta de GET /api/lab/overview
+let activeUid = null;        // aparelho selecionado; sem escolha, vale o primeiro da lista
+let activeTab = "sensors";
+let coletaEmCurso = null;    // promessa da coleta em andamento, ou null
+let coletaSeguinte = null;   // promessa da coleta pedida enquanto outra corria
+let timerColeta = null;
+let mutacoes = 0;            // quantas gravações já terminaram: coleta iniciada antes da última pode estar velha
+let assinaturaTrace = null;
+let textoBanco = null;
+let origemAviso = null;      // "conexao:<mensagem>" quando o aviso na tela é a falha da coleta
+
+/* ── DOM ───────────────────────────────────────────────────────────────── */
+
+const $ = (id) => document.getElementById(id);
+
+/* Cria um elemento. Filhos string viram nó de texto: nada é interpretado como HTML. */
+function h(tag, props, ...filhos) {
+    const el = document.createElement(tag);
+    if (props) {
+        for (const [nome, valor] of Object.entries(props)) {
+            if (valor === undefined || valor === null || valor === false) continue;
+            el.setAttribute(nome, valor === true ? "" : String(valor));
+        }
+    }
+    for (const f of filhos.flat(Infinity)) {
+        if (f === undefined || f === null || f === false) continue;
+        el.append(f instanceof Node ? f : String(f));
+    }
+    return el;
+}
+
+function definirTexto(el, texto) {
+    if (el.textContent !== texto) el.textContent = texto;
+}
+
+/* Vazio, carregando e erro de uma lista: uma frase, ou nada. */
+function definirEstado(el, texto) {
+    el.hidden = !texto;
+    definirTexto(el, texto || "");
+}
+
+function botao(rotulo, tipo, classe) {
+    const b = h("button", { type: tipo || "button", class: classe ? "btn " + classe : "btn" }, rotulo);
+    b.dataset.rotulo = rotulo;
+    return b;
+}
+
+/* O rótulo "de repouso" do botão. Se ele está ocupado, o texto em curso fica até a tarefa acabar. */
+function definirRotulo(btn, texto) {
+    btn.dataset.rotulo = texto;
+    if (!btn.dataset.ocupado) definirTexto(btn, texto);
+}
+
+/* Carregando: rótulo em curso e botão desabilitado, nunca um spinner sozinho. */
+async function comOcupado(btn, rotuloEmCurso, tarefa) {
+    if (!btn) return tarefa();
+    if (btn.dataset.ocupado) return undefined;   // clique duplo: a primeira chamada ainda corre
+    if (!btn.dataset.rotulo) btn.dataset.rotulo = btn.textContent;
+    const tinhaFoco = document.activeElement === btn;
+    btn.dataset.ocupado = "1";
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    btn.textContent = rotuloEmCurso;
+    try {
+        return await tarefa();
+    } finally {
+        delete btn.dataset.ocupado;
+        btn.disabled = false;
+        btn.removeAttribute("aria-busy");
+        btn.textContent = btn.dataset.rotulo;
+        // Um botão desabilitado perde o foco; quem navega por teclado volta ao ponto em que estava.
+        if (tinhaFoco && btn.isConnected) btn.focus();
+    }
+}
+
+/* Mantém os filhos de `pai` em dia com `itens`, sem recriar o que já existe:
+   a linha de uma chave que continua na lista é a MESMA, com foco e texto digitado. */
+function reconciliar(pai, itens, chaveDe, criar, atualizar) {
+    const atuais = new Map();
+    for (const filho of Array.from(pai.children)) atuais.set(filho.dataset.chave, filho);
+    itens.forEach((item, i) => {
+        const chave = String(chaveDe(item));
+        let el = atuais.get(chave);
+        if (el) {
+            atuais.delete(chave);
+        } else {
+            el = criar(item);
+            el.dataset.chave = chave;
+        }
+        atualizar(el, item);
+        // Só move quando a ordem mudou: mover um nó com foco o tira dele.
+        if (pai.children[i] !== el) pai.insertBefore(el, pai.children[i] || null);
+    });
+    for (const sobra of atuais.values()) sobra.remove();
+}
+
+/* Um campo mostra o que o servidor tem, a menos que a pessoa esteja mexendo
+   nele: com foco, ou com um texto diferente do último valor vindo do servidor. */
+function sincronizarCampo(input, valorServidor, forcar) {
+    const novo = valorServidor === undefined || valorServidor === null ? "" : String(valorServidor);
+    const intacto = input.value === (input.dataset.servidor || "");
+    input.dataset.servidor = novo;
+    if (forcar || (intacto && document.activeElement !== input)) input.value = novo;
+}
+
+/* O erro ocupa o lugar da ajuda, nunca os dois juntos, e diz o que fazer. */
+function marcarErro(campos, msg, texto) {
+    for (const c of [].concat(campos)) c.setAttribute("aria-invalid", "true");
+    msg.classList.add("campo-erro");
+    msg.hidden = false;
+    msg.textContent = texto;
+}
+
+function limparErro(campos, msg) {
+    for (const c of [].concat(campos)) c.removeAttribute("aria-invalid");
+    msg.classList.remove("campo-erro");
+    const ajuda = msg.dataset.ajuda || "";
+    msg.textContent = ajuda;
+    msg.hidden = !ajuda;
+}
+
+function parseNumero(texto) {
+    const t = String(texto).trim().replace(",", ".");
+    if (t === "") return null;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : null;
+}
+
+/* ── backend ───────────────────────────────────────────────────────────── */
+
+async function api(method, url, body, opcoes) {
+    // X-Requested-With é exigido pelo backend nas rotas mutáveis (proteção CSRF).
+    const opts = { method, headers: { "X-Requested-With": "SimutLab" } };
+    if (body !== undefined) {
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(body);
+    }
+    if (opcoes && opcoes.signal) opts.signal = opcoes.signal;
+    try {
+        let resp, text;
+        try {
+            resp = await fetch(url, opts);
+            text = await resp.text();
+        } catch (err) {
+            const e = new Error(err && err.name === "AbortError"
+                ? "O backend não respondeu em " + LIMITE_COLETA_MS / 1000 + " s."
+                : "A conexão com " + location.host + " falhou.");
+            e.status = 0;
+            throw e;
+        }
+        let data = {};
+        try { data = text ? JSON.parse(text) : {}; } catch (_) { data = { raw: text }; }
+        if (data === null || typeof data !== "object") data = { raw: text };
+        if (!resp.ok) {
+            const e = new Error(data.error || (data.simResponse && data.simResponse.error) || ("Erro HTTP " + resp.status));
+            e.status = resp.status;
+            e.type = data.type;
+            e.rejected = data.rejected;
+            throw e;
+        }
+        return data;
+    } finally {
+        if (method !== "GET") mutacoes++;
+    }
+}
+
+/* Como resolver, por tipo de falha: o erro diz o que aconteceu e o que fazer. */
+function dicaPara(status, type) {
+    // 409 tem três causas: a conta do laboratório protegida e o estado do aparelho que não permite o pedido (o backend
+    // recusou nos dois) e a troca de senha pendente (o aparelho).
+    if (status === 409 && type === "ServiceAccountProtected") {
+        return "Esta é a conta que o laboratório usa: resetar a senha ou excluí-la tiraria o acesso do backend. Use outra conta.";
+    }
+    if (status === 409 && type === "DeviceStateConflict") {
+        return "O pedido está certo, mas o estado do aparelho não permite fazê-lo. Deixe o aparelho como a mensagem pede e tente de novo.";
+    }
+    switch (status) {
+        case 0: return "Confira se o laboratório está rodando (bash lab/start_lab.sh) e tente de novo.";
+        case 400: return "Corrija os dados informados e tente de novo.";
+        case 401: return "O aparelho recusou o login do backend. Confira a senha da conta de serviço (SIMUT_SERVICE_PASSWORD).";
+        case 403: return "Recarregue a página e tente de novo.";
+        case 404: return "O backend não conhece esta rota ou este aparelho. Recarregue a página; se continuar, abra o painel pelo laboratório (bash lab/start_lab.sh).";
+        case 409: return "O aparelho exige a troca da senha da conta de serviço antes de continuar.";
+        case 422: return "Ajuste os valores recusados e tente de novo.";
+        case 423: return "O aparelho bloqueou o login do backend por tentativas falhas. Aguarde o fim do bloqueio e tente de novo.";
+        case 503: return "O aparelho está ocupado. Aguarde alguns segundos e tente de novo.";
+        default: return "Confira o Trace Log e tente de novo.";
+    }
+}
+
+/* Mensagem de falha: o que não deu certo, o motivo que o backend deu e como resolver. */
+function falha(acao, err) {
+    let detalhe = String(err && err.message ? err.message : err);
+    if (!/[.!?]$/.test(detalhe)) detalhe += ".";
+    const campos = err && Array.isArray(err.rejected) && err.rejected.length
+        ? " Campos recusados: " + err.rejected.join(", ") + "." : "";
+    return [h("strong", null, "Não foi possível " + acao + "."), " " + detalhe + campos + " " + dicaPara(err && err.status, err && err.type)];
+}
+
+/* ── avisos ────────────────────────────────────────────────────────────── */
+
+const TOM_AVISO = { ok: "aviso-positivo", err: "aviso-perigo", warn: "aviso-alerta", info: "aviso-info" };
+
+function limparRegiao(el) {
+    el.className = "aviso";
+    el.replaceChildren();
+}
+
+/* Erro vai para a região assertiva (role=alert); êxito, atenção e informação
+   para a educada (role=status). Só um aviso fica na tela por vez. */
+function showAlert(kind, ...partes) {
+    const erro = kind === "err";
+    limparRegiao(erro ? $("statusArea") : $("alertArea"));
+    const alvo = erro ? $("alertArea") : $("statusArea");
+    alvo.className = "aviso " + TOM_AVISO[kind];
+    alvo.replaceChildren(h("p", null, ...partes));
+    origemAviso = null;
+}
+
+function clearAlert() {
+    limparRegiao($("alertArea"));
+    limparRegiao($("statusArea"));
+    origemAviso = null;
+}
+
+/* A falha da coleta repete a cada 5 s: o mesmo aviso não é reanunciado, e some
+   sozinho quando a coleta volta a funcionar. */
+function mostrarFalhaDeConexao(err) {
+    const marca = "conexao:" + err.message;
+    if (origemAviso === marca) return;
+    showAlert("err", falha("carregar os dados do backend", err), " O painel tenta de novo a cada " + INTERVALO_COLETA_MS / 1000 + " s.");
+    origemAviso = marca;
+}
+
+function limparFalhaDeConexao() {
+    if (origemAviso && origemAviso.startsWith("conexao:")) clearAlert();
+}
+
+function marcarSaude(tom, texto) {
+    const selo = $("healthPill");
+    const classe = "selo selo-" + tom;
+    if (selo.className !== classe) selo.className = classe;
+    definirTexto(selo, texto);
+}
+
+function mostrarSenha(...partes) {
+    const banner = $("oneTimePassBanner");
+    banner.replaceChildren(h("p", null, ...partes));
+    banner.hidden = false;
+}
+
+/* ── abas e aparelho ───────────────────────────────────────────────────── */
+
+function switchTab(tab, opcoes) {
+    if (!ABAS.includes(tab)) return;
+    activeTab = tab;
+    for (const nome of ABAS) {
+        const ativa = nome === tab;
+        const aba = $("tabBtn" + NOME_ABA[nome]);
+        aba.setAttribute("aria-selected", String(ativa));
+        aba.tabIndex = ativa ? 0 : -1;
+        $("tab" + NOME_ABA[nome]).hidden = !ativa;
+    }
+    if (opcoes && opcoes.focar) $("tabBtn" + NOME_ABA[tab]).focus();
+}
+
+function teclaNasAbas(ev) {
+    const i = ABAS.indexOf(activeTab);
+    let alvo = null;
+    if (ev.key === "ArrowRight") alvo = (i + 1) % ABAS.length;
+    else if (ev.key === "ArrowLeft") alvo = (i + ABAS.length - 1) % ABAS.length;
+    else if (ev.key === "Home") alvo = 0;
+    else if (ev.key === "End") alvo = ABAS.length - 1;
+    if (alvo === null) return;
+    ev.preventDefault();
+    switchTab(ABAS[alvo], { focar: true });
+}
+
+function selectDevice(uid) {
+    activeUid = uid;
+    clearAlert();
+    renderAll();
+}
+
+function currentDevice() {
+    if (!overviewData || !overviewData.devices.length) return null;
+    return overviewData.devices.find((d) => d.uid === activeUid) || overviewData.devices[0];
+}
+
+function sensorAtual(slot) {
+    const dev = currentDevice();
+    return dev ? (dev.sensors || []).find((s) => s.slot === slot) : undefined;
+}
+
+/* A conta que o próprio backend usa para falar com o aparelho: resetar a senha
+   ou excluir cortaria o laboratório. O nome vem do backend; sem ele, nenhuma
+   conta é tratada como a do laboratório. */
+function ehContaDoLab(u) {
+    const nome = overviewData && overviewData.labServiceUser;
+    return typeof nome === "string" && nome !== "" && String(u.name).toLowerCase() === nome.toLowerCase();
+}
+
+/* ── coleta ────────────────────────────────────────────────────────────── */
+
+/* Nunca há duas coletas ao mesmo tempo. Quem pede uma coleta enquanto outra
+   corre (depois de gravar algo, por exemplo) recebe UMA coleta nova, iniciada
+   depois da que corre: a que corre pode ter começado antes da gravação. */
+function refreshOverview() {
+    if (!coletaEmCurso) return iniciarColeta();
+    if (!coletaSeguinte) {
+        coletaSeguinte = coletaEmCurso.then(() => {
+            coletaSeguinte = null;
+            return iniciarColeta();
+        });
+    }
+    return coletaSeguinte;
+}
+
+function iniciarColeta() {
+    const p = carregarOverview().finally(() => {
+        coletaEmCurso = null;
+        agendarColeta();
+    });
+    coletaEmCurso = p;
+    return p;
+}
+
+/* A próxima coleta começa 5 s depois do FIM desta, nunca por cima dela. */
+function agendarColeta() {
+    clearTimeout(timerColeta);
+    timerColeta = setTimeout(() => {
+        if (!coletaEmCurso) refreshOverview();
+    }, INTERVALO_COLETA_MS);
+}
+
+/* Não rejeita nunca: quem espera por ela segue em frente, com a tela dizendo o que houve. */
+async function carregarOverview() {
+    const geracao = mutacoes;
+    const ctrl = new AbortController();
+    const limite = setTimeout(() => ctrl.abort(), LIMITE_COLETA_MS);
+    let dados;
+    try {
+        dados = await api("GET", "/api/lab/overview", undefined, { signal: ctrl.signal });
+        if (!Array.isArray(dados.devices)) {
+            const e = new Error("A resposta do backend não traz a lista de aparelhos.");
+            e.status = 502;
+            throw e;
+        }
+    } catch (err) {
+        marcarSaude("perigo", "Offline");
+        mostrarFalhaDeConexao(err);
+        if (!overviewData) mostrarFalhaNasListas();
+        return;
+    } finally {
+        clearTimeout(limite);
+    }
+    const n = dados.devices.length;
+    marcarSaude("positivo", "Online · " + n + (n === 1 ? " placa" : " placas"));
+    limparFalhaDeConexao();
+    // Uma gravação terminou depois que esta coleta começou: os dados podem ser
+    // anteriores a ela, e a coleta pedida por quem gravou já vem aí.
+    if (geracao !== mutacoes) return;
+    overviewData = dados;
+    try {
+        renderAll();
+    } catch (err) {
+        console.error("Falha ao desenhar o painel:", err);
+    }
+}
+
+function mostrarFalhaNasListas() {
+    const texto = "Sem dados do backend. Confira se o laboratório está rodando e use Atualizar painel.";
+    definirEstado($("sensorsState"), texto);
+    definirEstado($("usersState"), texto);
+    definirEstado($("traceState"), texto);
+}
+
+/* ── desenho ───────────────────────────────────────────────────────────── */
+
+function renderAll() {
+    if (!overviewData) return;
+    const dev = currentDevice();
+    if (dev) activeUid = dev.uid;
+
+    definirTexto($("archBackendMeta"), "Porta " + (overviewData.backendPort ?? location.port) + " · Webhook /webhook/simut");
+    definirTexto($("archDbMeta"), overviewData.dbFile || "lab/build/db_state.json");
+    renderDeviceTabs();
+    renderTrace();
+    renderExperimentsAndDb();
+
+    if (!dev) {
+        definirTexto($("archSimSub"), "Nenhum aparelho configurado");
+        definirTexto($("archSimMeta"), "Sessões: -/3 · CRC: -");
+        definirTexto($("deviceMeta"), "");
+        const texto = "Nenhum aparelho configurado no backend. Suba o laboratório com bash lab/start_lab.sh.";
+        definirEstado($("sensorsState"), texto);
+        definirEstado($("usersState"), texto);
+        $("sensorsList").replaceChildren();
+        $("usersList").replaceChildren();
+        $("syncBtn").disabled = true;
+        return;
+    }
+    if (!$("syncBtn").dataset.ocupado) $("syncBtn").disabled = false;
+
+    const st = dev.status || {};
+    const sim = dev.simState || {};
+    definirTexto($("archSimSub"), dev.label + " (" + dev.host + ":" + dev.port + ")");
+    definirTexto($("archSimMeta"), sim.offline
+        ? "Simulador sem resposta"
+        : "Sessões: " + (sim.sessions ?? "-") + "/3 · CRC: " + (st.cfgCrc || sim.cfg || "-"));
+    definirTexto($("deviceMeta"), "Firmware " + (st.version || "-") + " · Env: " + (st.env || "-") + " · Último sync: " + (dev.lastSyncAt || "-"));
+
+    renderSensors(dev);
+    renderUsers(dev);
+}
+
+function renderDeviceTabs() {
+    reconciliar($("deviceTabs"), overviewData.devices, (d) => d.uid, criarBotaoAparelho, (el, d) => {
+        definirTexto(el._refs.nome, d.label);
+        definirTexto(el._refs.uid, "(" + d.uid + ")");
+        el.setAttribute("aria-pressed", String(d.uid === activeUid));
+    });
+}
+
+function criarBotaoAparelho(d) {
+    const nome = h("span");
+    const uid = h("span", { class: "dado" });
+    const el = h("button", { type: "button", class: "btn" }, nome, " ", uid);
+    el._refs = { nome, uid };
+    el.addEventListener("click", () => selectDevice(d.uid));
+    return el;
+}
+
+/* Selos de estado de um item: só recria quando o conjunto muda. */
+function definirSelos(container, selos) {
+    const assinatura = selos.map((x) => x.tom + ":" + x.texto).join("|");
+    if (container.dataset.assinatura === assinatura) return;
+    container.dataset.assinatura = assinatura;
+    container.replaceChildren(...selos.map((x) => h("span", { class: "selo selo-" + x.tom }, x.texto)));
+}
+
+/* ── sensores ──────────────────────────────────────────────────────────── */
+
+function renderSensors(dev) {
+    const sensors = dev.sensors || [];
+    definirEstado($("sensorsState"), sensors.length ? "" : dev.status
+        ? "Nenhum sensor ativo neste aparelho."
+        : "Nenhum sensor sincronizado ainda. Clique em “Sincronizar aparelho” para buscar os dados.");
+    reconciliar($("sensorsList"), sensors, (s) => dev.uid + ":" + s.slot, (s) => criarSensor(s), atualizarSensor);
+}
+
+function criarSensor(s) {
+    const slot = s.slot;
+    const idNome = "rename_" + slot;
+    const idLimites = "limites_" + slot;
+
+    const titulo = h("h3", { class: "subtitulo" });
+    const selos = h("div", { class: "selos" });
+    const meta = h("p", { class: "dado meta" });
+    const leitura = h("p", { class: "leitura" });
+
+    const nome = h("input", { class: "input", id: idNome, type: "text", autocomplete: "off", "aria-describedby": idNome + "_msg" });
+    const msgNome = h("p", { class: "apoio", id: idNome + "_msg", hidden: true });
+    const btnNome = botao("Renomear sensor", "submit");
+    const formNome = h("form", { class: "linha-form", novalidate: true },
+        h("div", { class: "campo campo-grande" }, h("label", { class: "rotulo", for: idNome }, "Nome do sensor"), nome),
+        btnNome, msgNome);
+    formNome.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        renameSensor(slot, btnNome);
+    });
+    nome.addEventListener("input", () => limparErro(nome, msgNome));
+
+    const tmin = h("input", { class: "input", id: "tmin_" + slot, type: "number", step: "0.5", autocomplete: "off", "aria-describedby": idLimites + "_msg" });
+    const tmax = h("input", { class: "input", id: "tmax_" + slot, type: "number", step: "0.5", autocomplete: "off", "aria-describedby": idLimites + "_msg" });
+    const msgLimites = h("p", { class: "apoio", id: idLimites + "_msg", hidden: true });
+    const btnLimites = botao("Salvar limites", "submit");
+    const formLimites = h("form", { class: "linha-form", novalidate: true, role: "group", "aria-label": "Limites de temperatura do slot " + slot },
+        h("div", { class: "campo campo-num" }, h("label", { class: "rotulo", for: "tmin_" + slot }, "Mínima (°C)"), tmin),
+        h("div", { class: "campo campo-num" }, h("label", { class: "rotulo", for: "tmax_" + slot }, "Máxima (°C)"), tmax),
+        btnLimites, msgLimites);
+    formLimites.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        saveTempLimits(slot, btnLimites);
+    });
+    for (const campo of [tmin, tmax]) campo.addEventListener("input", () => limparErro([tmin, tmax], msgLimites));
+
+    // O estado atual vem do dado mais recente, não do que valia quando a linha nasceu.
+    const alarme = botao("Bloquear alarme");
+    alarme.addEventListener("click", () => {
+        const atual = sensorAtual(slot);
+        toggleAlarm(slot, !(atual && atual.alarmsActive), alarme);
+    });
+    const manut = botao("Iniciar manutenção de 5 min");
+    manut.addEventListener("click", () => {
+        const atual = sensorAtual(slot);
+        setMaint(slot, atual && atual.maintRemainingSec > 0 ? 0 : 300, manut);
+    });
+
+    const el = h("li", { class: "item" },
+        h("div", { class: "item-topo" }, h("div", { class: "item-id" }, titulo, selos, meta), leitura),
+        formNome, formLimites,
+        h("div", { class: "acoes" }, alarme, manut));
+    el._refs = { titulo, selos, meta, leitura, nome, msgNome, tmin, tmax, msgLimites, alarme, manut };
+    return el;
+}
+
+function atualizarSensor(el, s) {
+    const r = el._refs;
+    const live = s.live || {};
+    definirTexto(r.titulo, "Slot " + s.slot + " — " + s.name);
+
+    const selos = [s.alarmsActive ? { tom: "positivo", texto: "Alarme ativo" } : { tom: "alerta", texto: "Alarme bloqueado" }];
+    if (s.maintRemainingSec > 0) selos.push({ tom: "alerta", texto: "Manutenção: " + s.maintRemainingSec + " s" });
+    definirSelos(r.selos, selos);
+
+    definirTexto(r.meta, (s.typeName || "-") + " · hwId: " + (s.hwId || "-") + " · ROM: " + (s.rom || "-"));
+    const temp = live.tempVal !== undefined && live.tempVal !== null ? live.tempVal + " °C" : "--";
+    const umidade = live.hum !== undefined && live.hum !== null ? " · Umidade: " + live.hum + "%" : "";
+    definirTexto(r.leitura, temp + umidade);
+
+    const lim = s.limits && s.limits.temp ? s.limits.temp : { min: "", max: "" };
+    sincronizarCampo(r.nome, s.name);
+    sincronizarCampo(r.tmin, lim.min);
+    sincronizarCampo(r.tmax, lim.max);
+
+    definirRotulo(r.alarme, s.alarmsActive ? "Bloquear alarme" : "Ativar alarme");
+    definirRotulo(r.manut, s.maintRemainingSec > 0 ? "Encerrar manutenção" : "Iniciar manutenção de 5 min");
+}
+
+/* ── usuários ──────────────────────────────────────────────────────────── */
+
+function renderUsers(dev) {
+    const p = dev.pinPolicy;
+    definirTexto($("pinPolicyBanner"), p
+        ? "Política de PIN ativa (getPinPolicy): de " + p.minLen + " a " + p.maxLen + " caracteres, "
+            + (p.alphabet === 1 ? "alfanuméricos (A-Z, 0-9)." : "somente números (0-9).")
+        : "Política de PIN indisponível: sincronize o aparelho para carregá-la.");
+
+    const users = dev.users || [];
+    definirEstado($("usersState"), users.length ? "" : dev.status
+        ? "Nenhum usuário neste aparelho. Crie o primeiro em “Criar usuário no SIMUT”."
+        : "Nenhum usuário sincronizado ainda. Clique em “Sincronizar aparelho” para buscar os dados.");
+    reconciliar($("usersList"), users, (u) => dev.uid + ":" + u.id, (u) => criarUsuario(u), atualizarUsuario);
+}
+
+function criarUsuario(u) {
+    const id = u.id;
+    const idPin = "pin_" + id;
+
+    const titulo = h("h3", { class: "subtitulo" });
+    const selos = h("div", { class: "selos" });
+    const meta = h("p", { class: "dado meta" });
+    const perms = h("p", { class: "apoio" });
+
+    const pin = h("input", { class: "input", id: idPin, type: "text", autocomplete: "off", "aria-describedby": idPin + "_msg" });
+    const msgPin = h("p", { class: "apoio", id: idPin + "_msg", "data-ajuda": "Deixe vazio para remover o PIN." }, "Deixe vazio para remover o PIN.");
+    const btnPin = botao("Remover PIN", "submit");
+    const formPin = h("form", { class: "linha-form", novalidate: true },
+        h("div", { class: "campo campo-grande" }, h("label", { class: "rotulo", for: idPin }, "Novo PIN"), pin),
+        btnPin, msgPin);
+    formPin.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        updatePin(id, btnPin);
+    });
+    // O botão diz o que vai acontecer: campo vazio remove o PIN, campo preenchido o define.
+    pin.addEventListener("input", () => definirRotulo(btnPin, pin.value.trim() ? "Salvar PIN" : "Remover PIN"));
+
+    const reset = botao("Resetar senha");
+    reset.addEventListener("click", () => resetPassword(id, reset));
+    const excluir = botao("Excluir usuário", "button", "btn-danger");
+    excluir.addEventListener("click", () => deleteUser(id, excluir));
+    const nota = h("p", { class: "apoio" }, "Conta usada pelo backend: o laboratório não permite resetar a senha nem excluir.");
+
+    const el = h("li", { class: "item" },
+        h("div", { class: "item-id" }, titulo, selos, meta, perms),
+        formPin,
+        h("div", { class: "acoes" }, reset, excluir, nota));
+    el._refs = { titulo, selos, meta, perms, pin, btnPin, reset, excluir, nota };
+    return el;
+}
+
+function atualizarUsuario(el, u) {
+    const r = el._refs;
+    const doLab = ehContaDoLab(u);
+    definirTexto(r.titulo, "#" + u.id + " — " + u.name);
+
+    const selos = [];
+    if (u.hasPin === true) selos.push({ tom: "positivo", texto: "Com PIN" });
+    else if (u.hasPin === false) selos.push({ tom: "alerta", texto: "Sem PIN" });
+    if (doLab) selos.push({ tom: "neutro", texto: "Conta do laboratório" });
+    definirSelos(r.selos, selos);
+
+    definirTexto(r.meta, "perms=" + u.perms);
+    definirTexto(r.perms, (u.permNames || []).length ? "Permissões: " + u.permNames.join(", ") + "." : "");
+    r.perms.hidden = !(u.permNames || []).length;
+
+    // O id 0 nunca é excluído aqui; a conta do laboratório não é nem resetada nem excluída.
+    r.reset.hidden = doLab;
+    r.excluir.hidden = doLab || u.id === 0;
+    r.nota.hidden = !doLab;
+}
+
+/* ── experimentos, banco e trace ───────────────────────────────────────── */
+
+function renderExperimentsAndDb() {
+    const texto = JSON.stringify(overviewData.dbState || {}, null, 2);
+    if (texto === textoBanco) return;   // o mesmo texto não é reescrito: a seleção de quem lê sobrevive
+    textoBanco = texto;
+    $("dbStateBox").textContent = texto;
+}
+
+function renderTrace() {
+    const lista = overviewData.traceLog || [];
+    definirEstado($("traceState"), lista.length ? "" : "Nenhuma chamada registrada ainda. Use qualquer ação do painel para ver o SDK em ação.");
+    const assinatura = JSON.stringify(lista);
+    if (assinatura === assinaturaTrace) return;
+    assinaturaTrace = assinatura;
+    const rolagem = $("traceList").parentElement;
+    const topo = rolagem.scrollTop;
+    $("traceList").replaceChildren(...lista.map(criarTrace));
+    rolagem.scrollTop = topo;
+}
+
+function criarTrace(t) {
+    return h("li", { class: "trace-item" },
+        h("div", { class: "trace-topo" },
+            h("div", { class: "trace-esq" },
+                h("span", { class: "rotulo" }, t.direction ?? ""),
+                t.ok ? null : h("span", { class: "selo selo-perigo" }, "Falhou")),
+            h("span", { class: "dado meta" }, (t.time ?? "") + " · " + (t.durationMs ?? "-") + " ms")),
+        h("p", { class: "dado" }, t.sdkMethod ?? ""),
+        h("p", { class: "apoio" }, t.summary ?? ""));
+}
+
+/* ── ações ─────────────────────────────────────────────────────────────── */
+
+async function syncActiveDevice(btn) {
+    const uid = activeUid;
+    if (!uid) {
+        showAlert("info", "Nenhum aparelho disponível para sincronizar.");
+        return;
+    }
+    await comOcupado(btn, "Sincronizando…", async () => {
+        try {
+            clearAlert();
+            const res = await api("POST", "/api/lab/devices/" + uid + "/sync");
+            await refreshOverview();
+            showAlert("ok", "Aparelho sincronizado.", res.cfgCrc ? [" CRC da configuração: ", h("span", { class: "dado" }, res.cfgCrc), "."] : "");
+        } catch (err) {
+            showAlert("err", falha("sincronizar o aparelho", err));
+        }
+    });
+}
+
+async function renameSensor(slot, btn) {
+    const uid = activeUid;
+    const campo = $("rename_" + slot);
+    const msg = $("rename_" + slot + "_msg");
+    const name = campo.value.trim();
+    if (!name) {
+        marcarErro(campo, msg, "Informe o novo nome do sensor.");
+        campo.focus();
+        return;
+    }
+    limparErro(campo, msg);
+    await comOcupado(btn, "Renomeando…", async () => {
+        try {
+            clearAlert();
+            await api("POST", "/api/lab/devices/" + uid + "/sensors/" + slot + "/rename", { name });
+            await refreshOverview();
+            const atual = sensorAtual(slot);
+            sincronizarCampo(campo, atual ? atual.name : name, true);
+            if (atual && atual.name !== name) {
+                showAlert("warn", "O aparelho gravou o slot " + slot + " como ", h("strong", null, atual.name), ", diferente do nome enviado.");
+            } else {
+                showAlert("ok", "Slot " + slot + " renomeado para ", h("strong", null, name), ", sem reiniciar a placa.");
+            }
+        } catch (err) {
+            showAlert("err", falha("renomear o sensor", err));
+            await refreshOverview();
+        }
+    });
+}
+
+async function saveTempLimits(slot, btn) {
+    const uid = activeUid;
+    const campoMin = $("tmin_" + slot);
+    const campoMax = $("tmax_" + slot);
+    const msg = $("limites_" + slot + "_msg");
+    const tempMin = parseNumero(campoMin.value);
+    const tempMax = parseNumero(campoMax.value);
+    if (tempMin === null || tempMax === null) {
+        marcarErro([campoMin, campoMax], msg, "Informe a mínima e a máxima em °C, só com números.");
+        (tempMin === null ? campoMin : campoMax).focus();
+        return;
+    }
+    if (tempMin >= tempMax) {
+        marcarErro([campoMin, campoMax], msg, "A mínima precisa ser menor que a máxima. Com limites iguais ou trocados, o aparelho reescreve a máxima como mínima + 0,1 °C, sem avisar.");
+        campoMin.focus();
+        return;
+    }
+    limparErro([campoMin, campoMax], msg);
+    await comOcupado(btn, "Salvando…", async () => {
+        try {
+            clearAlert();
+            await api("POST", "/api/lab/devices/" + uid + "/sensors/" + slot + "/alarms", { tempMin, tempMax });
+            await refreshOverview();
+            const atual = sensorAtual(slot);
+            const lim = atual && atual.limits && atual.limits.temp;
+            if (lim) {
+                sincronizarCampo(campoMin, lim.min, true);
+                sincronizarCampo(campoMax, lim.max, true);
+            }
+            if (lim && (lim.min !== tempMin || lim.max !== tempMax)) {
+                showAlert("warn", "Limites enviados: [" + tempMin + ", " + tempMax + "] °C, mas o aparelho informa [" + lim.min + ", " + lim.max + "] °C no slot " + slot + ".");
+            } else {
+                showAlert("ok", "Limites de temperatura do slot " + slot + " atualizados para [" + tempMin + ", " + tempMax + "] °C.");
+            }
+        } catch (err) {
+            showAlert("err", falha("salvar os limites", err));
+            await refreshOverview();
+        }
+    });
+}
+
+async function toggleAlarm(slot, active, btn) {
+    const uid = activeUid;
+    await comOcupado(btn, active ? "Ativando…" : "Bloqueando…", async () => {
+        try {
+            clearAlert();
+            await api("POST", "/api/lab/devices/" + uid + "/sensors/" + slot + "/alarms", { active });
+            await refreshOverview();
+        } catch (err) {
+            showAlert("err", falha(active ? "ativar o alarme" : "bloquear o alarme", err));
+        }
+    });
+}
+
+async function setMaint(slot, maintSeconds, btn) {
+    const uid = activeUid;
+    await comOcupado(btn, maintSeconds > 0 ? "Iniciando…" : "Encerrando…", async () => {
+        try {
+            clearAlert();
+            await api("POST", "/api/lab/devices/" + uid + "/sensors/" + slot + "/alarms", { maintSeconds });
+            await refreshOverview();
+        } catch (err) {
+            showAlert("err", falha(maintSeconds > 0 ? "iniciar a manutenção" : "encerrar a manutenção", err));
+        }
+    });
+}
+
+async function createUser(btn) {
+    const uid = activeUid;
+    const campoNome = $("newUserName");
+    const msgNome = $("newUserNameMsg");
+    const name = campoNome.value.trim();
+    const perms = Number($("newUserPerms").value);
+    const pin = $("newUserPin").value.trim();
+    if (!name) {
+        marcarErro(campoNome, msgNome, "Informe o nome do usuário.");
+        campoNome.focus();
+        return;
+    }
+    limparErro(campoNome, msgNome);
+    await comOcupado(btn, "Criando…", async () => {
+        try {
+            clearAlert();
+            const res = await api("POST", "/api/lab/devices/" + uid + "/users", { name, perms, pin });
+            mostrarSenha(
+                "Usuário ", h("strong", null, res.username || name), " criado. Senha temporária, exibida uma única vez: ",
+                h("span", { class: "senha" }, res.temporaryPassword),
+                res.pinRejected ? " O aparelho rejeitou o PIN pela política de PIN: defina outro na lista de usuários." : "");
+            campoNome.value = "";
+            $("newUserPin").value = "";
+            await refreshOverview();
+        } catch (err) {
+            showAlert("err", falha("criar o usuário", err));
+            await refreshOverview();
+        }
+    });
+}
+
+async function updatePin(userId, btn) {
+    const uid = activeUid;
+    const campo = $("pin_" + userId);
+    const pin = campo.value.trim();
+    await comOcupado(btn, pin ? "Salvando…" : "Removendo…", async () => {
+        try {
+            clearAlert();
+            await api("POST", "/api/lab/devices/" + uid + "/users/" + userId + "/pin", { pin });
+            campo.value = "";
+            if (btn) definirRotulo(btn, "Remover PIN");
+            await refreshOverview();
+            showAlert("ok", pin ? "PIN do usuário #" + userId + " atualizado." : "PIN do usuário #" + userId + " removido.");
+        } catch (err) {
+            showAlert("err", falha(pin ? "definir o PIN" : "remover o PIN", err));
+            await refreshOverview();
+        }
+    });
+}
+
+async function resetPassword(userId, btn) {
+    const uid = activeUid;
+    await comOcupado(btn, "Resetando…", async () => {
+        try {
+            clearAlert();
+            const res = await api("POST", "/api/lab/devices/" + uid + "/users/" + userId + "/reset");
+            mostrarSenha(
+                "Senha de ", h("strong", null, res.username), " resetada. Nova senha temporária, exibida uma única vez: ",
+                h("span", { class: "senha" }, res.temporaryPassword));
+            await refreshOverview();
+        } catch (err) {
+            showAlert("err", falha("resetar a senha", err));
+        }
+    });
+}
+
+async function deleteUser(userId, btn) {
+    const uid = activeUid;
+    await comOcupado(btn, "Excluindo…", async () => {
+        try {
+            clearAlert();
+            await api("DELETE", "/api/lab/devices/" + uid + "/users/" + userId);
+            await refreshOverview();
+            showAlert("ok", "Usuário #" + userId + " removido.");
+        } catch (err) {
+            showAlert("err", falha("excluir o usuário", err));
+        }
+    });
+}
+
+/* Experimento 1. O servidor diz se o CRC mudou (`crcChanged`); a mensagem só
+   afirma o que ele confirmou, e trata a ausência do campo como "não sei". */
+async function runPanelEditExperiment(btn) {
+    const uid = activeUid;
+    await comOcupado(btn, "Simulando…", async () => {
+        try {
+            clearAlert();
+            const res = await api("POST", "/api/lab/devices/" + uid + "/sim/panel-edit", {
+                slot: 0,
+                temp: [3.0, 7.0],
+                maint: 300,
+                user: "display"
+            });
+            await refreshOverview();
+            const cfg = res.equalizedCfg ? h("span", { class: "dado" }, "X-SIMUT-Cfg=" + res.equalizedCfg) : "o novo X-SIMUT-Cfg";
+            if (res.crcChanged === true) {
+                showAlert("ok", "Edição simulada na tela. O webhook trouxe ", cfg, " e o banco local foi atualizado.");
+            } else if (res.crcChanged === false) {
+                showAlert("warn", "O simulador aceitou a edição, mas o CRC da configuração não mudou durante a espera",
+                    res.equalizedCfg ? [" (", cfg, ")"] : "",
+                    ". Não há confirmação de que o banco foi atualizado: confira o Trace Log ou use Sincronizar aparelho.");
+            } else {
+                showAlert("info", "O simulador aceitou a edição. O servidor não informou se o CRC mudou, então não dá para confirmar a atualização do banco: confira o Trace Log.");
+            }
+        } catch (err) {
+            showAlert("err", falha("simular a edição na tela", err));
+        }
+    });
+}
+
+/* Experimento 2. `busyObserved` diz se o SDK viu o 503 de fato. */
+async function runTouchExperiment(btn) {
+    const uid = activeUid;
+    await comOcupado(btn, "Aguardando o Retry-After…", async () => {
+        showAlert("info", "Tocando a tela por 3 s e gravando o alarme do slot 0. Se o aparelho responder 503 Display in use, o SDK espera o Retry-After (cerca de 5 s) e tenta de novo.");
+        try {
+            const res = await api("POST", "/api/lab/devices/" + uid + "/sim/touch-test");
+            await refreshOverview();
+            const tempo = res.elapsedMs !== undefined && res.elapsedMs !== null ? " em " + res.elapsedMs + " ms" : "";
+            if (res.busyObserved === true) {
+                showAlert("ok", "O aparelho respondeu 503 Display in use e o SDK concluiu a gravação sozinho", tempo, ".");
+            } else if (res.busyObserved === false) {
+                showAlert("warn", "A gravação concluiu", tempo, ", mas o SDK não observou 503: o retry automático não foi exercitado desta vez. Repita o teste ou confira o Trace Log.");
+            } else {
+                showAlert("info", "A gravação concluiu", tempo, ". O servidor não informou se houve 503: confira o Trace Log.");
+            }
+        } catch (err) {
+            showAlert("err", falha("concluir o teste de toque", err));
+            await refreshOverview();
+        }
+    });
+}
+
+async function resetActiveSimulator(btn) {
+    const uid = activeUid;
+    await comOcupado(btn, "Restaurando…", async () => {
+        try {
+            clearAlert();
+            await api("POST", "/api/lab/devices/" + uid + "/sim/reset");
+            $("oneTimePassBanner").hidden = true;
+            await refreshOverview();
+            showAlert("ok", "Placa simulada restaurada ao estado inicial e banco ressincronizado.");
+        } catch (err) {
+            showAlert("err", falha("restaurar a placa simulada", err));
+        }
+    });
+}
+
+/* ── partida ───────────────────────────────────────────────────────────── */
+
+function iniciar() {
+    definirTexto($("archOriginMeta"), "Origem: " + location.origin);
+    $("refreshBtn").addEventListener("click", () => comOcupado($("refreshBtn"), "Atualizando…", refreshOverview));
+    $("syncBtn").addEventListener("click", () => syncActiveDevice($("syncBtn")));
+    for (const aba of ABAS) $("tabBtn" + NOME_ABA[aba]).addEventListener("click", () => switchTab(aba));
+    $("mainTabs").addEventListener("keydown", teclaNasAbas);
+    $("newUserForm").addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        createUser($("newUserBtn"));
+    });
+    $("newUserName").addEventListener("input", () => limparErro($("newUserName"), $("newUserNameMsg")));
+    $("panelEditBtn").addEventListener("click", () => runPanelEditExperiment($("panelEditBtn")));
+    $("touchTestBtn").addEventListener("click", () => runTouchExperiment($("touchTestBtn")));
+    $("resetSimBtn").addEventListener("click", () => resetActiveSimulator($("resetSimBtn")));
+    refreshOverview();
+}
+
+iniciar();
+</script>
+</body>
+</html>

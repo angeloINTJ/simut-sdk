@@ -1,0 +1,1498 @@
+package io.github.angelointj.simut;
+
+import io.github.angelointj.simut.SimutException.SimutApiException;
+import io.github.angelointj.simut.SimutException.SimutAuthException;
+import io.github.angelointj.simut.SimutException.SimutBusyException;
+import io.github.angelointj.simut.SimutException.SimutPasswordChangeRequiredException;
+import io.github.angelointj.simut.SimutException.SimutRejectedException;
+import io.github.angelointj.simut.model.AlarmLimitsUpdate;
+import io.github.angelointj.simut.model.ChannelLimit;
+import io.github.angelointj.simut.model.CommitResult;
+import io.github.angelointj.simut.model.CommitResult.IssuedCredential;
+import io.github.angelointj.simut.model.CreatedUser;
+import io.github.angelointj.simut.model.DeviceSnapshot;
+import io.github.angelointj.simut.model.DeviceStatus;
+import io.github.angelointj.simut.model.DeviceStatus.LiveReading;
+import io.github.angelointj.simut.model.PinPolicy;
+import io.github.angelointj.simut.model.ScanFoundSensor;
+import io.github.angelointj.simut.model.SimutConfig;
+import io.github.angelointj.simut.model.SimutSensor;
+import io.github.angelointj.simut.model.SimutUser;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * Thread-safe client for a single SIMUT device.
+ * Serializes all HTTP requests with a {@link ReentrantLock} (one request at a time per device),
+ * manages {@code SIMUTSESS} Bearer tokens, handles {@code 503 Display in use} retries,
+ * and translates firmware quirks into typed Java models and exceptions.
+ *
+ * <p><b>Note on blocking:</b> {@code 503 Display in use} / {@code 429} retries sleep for
+ * {@code Retry-After} seconds <i>while holding the device lock</i>. This is intentional (the
+ * firmware serves one request at a time and a concurrent request would also receive 503), but it
+ * means other threads calling the same device block for up to
+ * {@code maxBusyRetries * Retry-After} seconds. {@link #close()} does not wait that out: it wakes the sleeping call,
+ * which ends with {@link SimutException} ("SimutClient is closed"), and so ends every call asleep in
+ * {@link #waitForOnline(Duration)} or {@link #scanSensors(Duration)}.
+ */
+public final class SimutClient implements AutoCloseable {
+    /** Longest maintenance window the firmware accepts: 30 days ({@code MAINT_MAX_SEC}, SystemDefs_Records.h). */
+    public static final int MAINT_MAX_SEC = 30 * 24 * 3600;
+
+    /**
+     * Upper bound for a {@code Retry-After} the client sleeps on. Firmware values are 1, 3 or 5 s; a larger one
+     * (a proxy, a hostile device) would park the calling thread, with the device lock held, for as long as it says.
+     */
+    static final int MAX_RETRY_AFTER_SEC = 60;
+
+    private final SimutConfig config;
+    private final HttpClient http;
+    /** Whether {@link #http} was created by this client, which then closes it; a caller-supplied one is the caller's. */
+    private final boolean ownsHttp;
+    private final ReentrantLock lock = new ReentrantLock();
+    /**
+     * One sensor scan at a time. The firmware hands a finished scan to the first reader and forgets it
+     * (SensorManager::getScanResults, COMPLETE then IDLE) and answers "scanning" for a scanner that is IDLE, so two
+     * interleaved scans leave one of them polling until its timeout. It is not the device lock: between two polls
+     * the other calls of the client go on.
+     */
+    private final ReentrantLock scanLock = new ReentrantLock();
+    /** Counted down by {@link #close()}: wakes the calls asleep between two attempts or two polls. */
+    private final CountDownLatch closeSignal = new CountDownLatch(1);
+    private volatile String token;
+    private volatile String currentPassword;
+    /**
+     * Set by {@link #close()}. A closed client never logs in again, so a task still queued for it (for example a
+     * registry sync that starts after {@code remove()}/{@code close()}) cannot open a session nobody logs out,
+     * which would also invalidate the token of a newer client of the same account (one session per account).
+     */
+    private volatile boolean closed;
+
+    public SimutClient(SimutConfig config) {
+        this(config, HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(config.requestTimeout())
+            .build(), true);
+    }
+
+    /**
+     * Creates a client backed by a caller-supplied {@link HttpClient}.
+     * Useful for sharing a single {@code HttpClient} across many devices or providing
+     * a custom {@code SSLContext} for internal/self-signed device certificates.
+     */
+    public SimutClient(SimutConfig config, HttpClient http) {
+        this(config, http, false);
+    }
+
+    private SimutClient(SimutConfig config, HttpClient http, boolean ownsHttp) {
+        this.config = Objects.requireNonNull(config, "config is required");
+        this.http = Objects.requireNonNull(http, "http is required");
+        this.ownsHttp = ownsHttp;
+        this.currentPassword = config.password();
+    }
+
+    /**
+     * Closes an {@link HttpClient} this SDK created. Java 21 made {@code HttpClient} {@link AutoCloseable}: its
+     * {@code close()} lets the requests in flight finish and then stops the client's selector thread, which otherwise
+     * runs until the client is garbage collected: in Tomcat it outlived the undeploy of the web application that
+     * started it. Before Java 21 there is nothing to call, and the thread ends with the client.
+     */
+    static void closeOwnedHttpClient(HttpClient http) {
+        if (http instanceof AutoCloseable closeable) {
+            try {
+                closeable.close();
+            } catch (Exception e) {
+                // Best effort, like the logout before it: closing never throws at the caller.
+            }
+        }
+    }
+
+    HttpClient httpClient() {
+        return http;
+    }
+
+    public SimutConfig getConfig() {
+        return config;
+    }
+
+    /**
+     * Authenticates with the device using the 2-step nonce + SHA-256 (Latin-1) flow.
+     *
+     * @return {@code true} if login succeeded and redirect is {@code "/"},
+     *         {@code false} if a forced password change is pending ({@code "/force_chpass"}).
+     */
+    public boolean login() {
+        lock.lock();
+        try {
+            return loginLocked();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Ends the current session via {@code GET /logout}. */
+    public void logout() {
+        lock.lock();
+        try {
+            if (token == null) return;
+            HttpRequest req = HttpRequest.newBuilder(uri("/logout"))
+                .timeout(config.requestTimeout())
+                .header("Authorization", "Bearer " + token)
+                .GET()
+                .build();
+            try {
+                http.send(req, HttpResponse.BodyHandlers.discarding());
+            } catch (IOException | InterruptedException e) {
+                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            } finally {
+                token = null;
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Logs out and marks the client closed: every later call that needs a session throws {@link SimutException}.
+     * A call asleep in a busy retry or a polling loop is woken first and fails with "SimutClient is closed": that
+     * sleep holds the device lock, which the logout needs, and used to keep {@code close()} (and
+     * {@code SimutClientRegistry.remove()}) waiting for {@code maxBusyRetries} times {@code Retry-After}.
+     *
+     * <p>On Java 21 and newer it also closes the {@link HttpClient} that {@link #SimutClient(SimutConfig)} created. An
+     * {@code HttpClient} passed to {@link #SimutClient(SimutConfig, HttpClient)} stays open: it belongs to the caller.
+     */
+    @Override
+    public void close() {
+        closed = true;
+        closeSignal.countDown();
+        try {
+            logout();
+        } finally {
+            if (ownsHttp) {
+                closeOwnedHttpClient(http);
+            }
+        }
+    }
+
+    /**
+     * Completes a pending mandatory password change ({@code POST /api/force_chpass}).
+     *
+     * <p>The firmware answers {@code 403 Forbidden} to this route both to a request with no valid session and to an account
+     * with no change pending (handleApiForceChpass, WebManager_Auth.cpp), and nothing in the answer tells which. A session
+     * ends after 15 minutes idle, or when the same account logs in elsewhere (allocSessionSlot gives the account's slot to the
+     * newest login, WebManager_Auth.cpp), and this client logs in again only on a 401: every later call got the same
+     * 403 and the dead token was never dropped. Now a 403 on a token this client already held drops the token, logs in once
+     * more (the account still has the change pending, so that login also returns {@code false}, with a new session) and
+     * sends the change again. A second 403 means nothing is pending and is thrown as {@link SimutApiException} with status
+     * 403, as before; the price of that case is one more login, because then the two answers cannot be told apart. A 403 on
+     * a session this very call opened is thrown at once: that session is live, so nothing is pending.
+     */
+    public void changeForcedPassword(String newPassword) {
+        Objects.requireNonNull(newPassword, "newPassword is required");
+        validateNewPassword(newPassword);
+        String encoded = config.isHttps() ? newPassword : sha256Latin1Hex(newPassword);
+        Map<String, String> form = new LinkedHashMap<>();
+        form.put("p1", encoded);
+        form.put("p2", encoded);
+        // Held across the request AND the update of currentPassword: a relogin by another thread in between would
+        // still send the old password, which the device then refuses with 401 and an exponential lockout penalty.
+        lock.lock();
+        try {
+            // Only a token held from before can have died: a session that executeAuthenticated opens for this call is live.
+            boolean heldToken = token != null;
+            HttpResponse<String> resp = executeAuthenticated("POST", "/api/force_chpass", form, false);
+            if (resp.statusCode() == 403 && heldToken) {
+                // Perhaps a lost session (see above). With the token dropped, executeAuthenticated logs in again; the lock is
+                // held, so no other request of this client runs between that login and the resend.
+                token = null;
+                resp = executeAuthenticated("POST", "/api/force_chpass", form, false);
+            }
+            if (resp.statusCode() == 403) {
+                throw new SimutApiException(403, "Forbidden: no pending password change or unauthenticated", resp.body());
+            }
+            if (resp.statusCode() != 200) {
+                throw toApiException(resp);
+            }
+            this.currentPassword = newPassword;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** Pre-auth voluntary password change ({@code POST /api/login_chpass}). */
+    public void changePassword(String username, String oldPassword, String newPassword) {
+        Objects.requireNonNull(username, "username is required");
+        Objects.requireNonNull(oldPassword, "oldPassword is required");
+        Objects.requireNonNull(newPassword, "newPassword is required");
+        validateNewPassword(newPassword);
+        lock.lock();
+        try {
+            String nonce = fetchNonceLocked();
+            Map<String, String> form = new LinkedHashMap<>();
+            form.put("user", username);
+            form.put("oldpass", config.isHttps() ? oldPassword : sha256Latin1Hex(oldPassword));
+            form.put("newpass", config.isHttps() ? newPassword : sha256Latin1Hex(newPassword));
+            form.put("nonce", nonce);
+            HttpResponse<String> resp = sendForm("/api/login_chpass", form, null);
+            if (resp.statusCode() != 200) {
+                throw parseAuthError(resp);
+            }
+            // Exact comparison on purpose: the firmware finds the account with `!=` on the stored name for login and for
+            // this call alike (PasswordCheck.h), so a name that differs only in case is not this client's account.
+            if (username.equals(config.username())) {
+                this.currentPassword = newPassword;
+                this.token = null;
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public List<SimutUser> listUsers() {
+        HttpResponse<String> resp = executeAuthenticated("GET", "/api/users", null, false);
+        if (resp.statusCode() != 200) throw toApiException(resp);
+        List<Object> arr = SimutJson.parseArray(resp.body());
+        List<SimutUser> users = new ArrayList<>(arr.size());
+        for (Object item : arr) {
+            Map<String, Object> m = asMap(item);
+            Boolean hasPin = m.containsKey("pin") ? asBool(m.get("pin")) : null;
+            users.add(new SimutUser(requireInt(m, "id"), requireText(m, "name"), requireInt(m, "perms"), hasPin));
+        }
+        return Collections.unmodifiableList(users);
+    }
+
+    public PinPolicy getPinPolicy() {
+        HttpResponse<String> resp = executeAuthenticated("GET", "/api/config", null, false);
+        if (resp.statusCode() != 200) throw toApiException(resp);
+        Map<String, Object> m = SimutJson.parseObject(resp.body());
+        int min = m.containsKey("pin_min") ? asInt(m.get("pin_min")) : 4;
+        int max = m.containsKey("pin_max") ? asInt(m.get("pin_max")) : 8;
+        int kb = m.containsKey("pin_kb") ? asInt(m.get("pin_kb")) : 3;
+        int alpha = m.containsKey("pin_alpha") ? asInt(m.get("pin_alpha")) : 0;
+        return new PinPolicy(min, max, kb, alpha);
+    }
+
+    /**
+     * Creates a new user account and returns its one-time temporary password.
+     * If {@code pin} is provided and the device rejects {@code users.pin}, the account
+     * is still created without a PIN and {@link CreatedUser#pinRejected()} is {@code true}.
+     */
+    public CreatedUser createUser(String name, int perms, String pin) {
+        Objects.requireNonNull(name, "name is required");
+        validateUserName(name);
+        Map<String, Object> action = new LinkedHashMap<>();
+        action.put("type", "add");
+        action.put("name", name);
+        action.put("perms", perms);
+        if (pin != null && !pin.isEmpty()) {
+            action.put("pin", preparePinForWrite(pin));
+        }
+        CommitResult res = commitAll(SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action)))), false, false, false);
+        if (res.creds().isEmpty()) {
+            throw new SimutRejectedException("User creation rejected: " + res.rejected(), res.rejected(), res);
+        }
+        IssuedCredential cred = res.creds().get(0);
+        boolean pinRejected = res.rejected().contains("users.pin");
+        return new CreatedUser(cred.username(), cred.password(), pinRejected);
+    }
+
+    public CommitResult setUserPin(int userId, String pin) {
+        return setUserPin(userId, pin, true);
+    }
+
+    /**
+     * Sets a user's panel PIN. Setting the admin's ({@code id=0}) first non-factory PIN
+     * triggers a device reboot ({@code reboot_for: ["web"]}); when {@code waitForReboot}
+     * is {@code true}, this method waits until the device is back online.
+     */
+    public CommitResult setUserPin(int userId, String pin, boolean waitForReboot) {
+        Objects.requireNonNull(pin, "pin is required (use clearUserPin to remove)");
+        String prepared = preparePinForWrite(pin);
+        Map<String, Object> action = new LinkedHashMap<>();
+        action.put("type", "pin");
+        action.put("id", userId);
+        action.put("pin", prepared);
+        CommitResult res = commitAll(SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action)))), false, false, false);
+        if (!res.rejected().isEmpty()) {
+            throw new SimutRejectedException("PIN update rejected: " + res.rejected(), res.rejected(), res);
+        }
+        if (res.reboot() && waitForReboot) {
+            waitForOnline(config.rebootTimeout());
+        }
+        return res;
+    }
+
+    public void clearUserPin(int userId) {
+        Map<String, Object> action = new LinkedHashMap<>();
+        action.put("type", "pin");
+        action.put("id", userId);
+        action.put("pin", "");
+        CommitResult res = commitAll(SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action)))), false, false, false);
+        if (!res.rejected().isEmpty()) {
+            throw new SimutRejectedException("PIN clear rejected: " + res.rejected(), res.rejected(), res);
+        }
+    }
+
+    public IssuedCredential resetUserPassword(int userId) {
+        Map<String, Object> action = Map.of("type", "reset", "id", userId);
+        CommitResult res = commitAll(SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action)))), false, false, false);
+        if (res.creds().isEmpty() || !res.rejected().isEmpty()) {
+            throw new SimutRejectedException("Password reset rejected: " + res.rejected(), res.rejected(), res);
+        }
+        return res.creds().get(0);
+    }
+
+    public void deleteUser(int userId) {
+        Map<String, Object> action = Map.of("type", "del", "id", userId);
+        CommitResult res = commitAll(SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action)))), false, false, false);
+        if (!res.rejected().isEmpty()) {
+            throw new SimutRejectedException("User deletion rejected: " + res.rejected(), res.rejected(), res);
+        }
+    }
+
+    /**
+     * Changes an existing user's permissions by deleting and re-creating the account
+     * (SIMUT has no in-place perm-edit action). The new account receives a fresh temporary password.
+     *
+     * <p>The firmware applies {@code users.actions} one by one, so a single live {@code del}+{@code add}
+     * commit is NOT atomic: if {@code add} is rejected (e.g. {@code users.perms} outside the caller's mask,
+     * {@code users.full}), the {@code del} has already happened and the account is lost. To avoid that,
+     * the payload is first validated with {@code _dry=1}; the live commit is only sent if the dry run has
+     * no rejection other than {@code users.pin} (a rejected PIN still creates the account, see
+     * {@link CreatedUser#pinRejected()}).
+     */
+    public CreatedUser updateUserPermissions(int userId, String name, int newPerms, String pin) {
+        Objects.requireNonNull(name, "name is required");
+        validateUserName(name);
+        List<Map<String, Object>> actions = new ArrayList<>();
+        actions.add(Map.of("type", "del", "id", userId));
+        Map<String, Object> add = new LinkedHashMap<>();
+        add.put("type", "add");
+        add.put("name", name);
+        add.put("perms", newPerms);
+        if (pin != null && !pin.isEmpty()) {
+            add.put("pin", preparePinForWrite(pin));
+        }
+        actions.add(add);
+        String payload = SimutJson.stringify(Map.of("users", Map.of("actions", actions)));
+        lock.lock();
+        try {
+            CommitResult dry = commitAll(payload, true, false, false);
+            List<String> fatal = new ArrayList<>(dry.rejected());
+            fatal.remove("users.pin");
+            if (!fatal.isEmpty()) {
+                throw new SimutRejectedException(
+                    "Permission update rejected in dry run (account left untouched): " + dry.rejected(),
+                    dry.rejected(), dry);
+            }
+            CommitResult res = commitAll(payload, false, false, false);
+            if (res.creds().isEmpty()) {
+                throw new SimutRejectedException("Permission update rejected: " + res.rejected(), res.rejected(), res);
+            }
+            IssuedCredential cred = res.creds().get(0);
+            return new CreatedUser(cred.username(), cred.password(), res.rejected().contains("users.pin"));
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public DeviceStatus getStatus() {
+        HttpResponse<String> resp = executeAuthenticated("GET", "/api/status", null, false);
+        if (resp.statusCode() != 200) throw toApiException(resp);
+        Map<String, Object> root = SimutJson.parseObject(resp.body());
+        Map<String, Object> sys = requireObject(root, "sys");
+        List<Object> rawSensors = asList(root.get("sensors"));
+        List<LiveReading> readings = new ArrayList<>(rawSensors.size());
+        for (Object o : rawSensors) {
+            Map<String, Object> m = asMap(o);
+            readings.add(new LiveReading(
+                asInt(m.get("slot")),
+                asInt(m.get("gpio")),
+                asStr(m.get("id")),
+                asStr(m.get("name")),
+                asStr(m.get("type")),
+                m.get("val"),
+                m.containsKey("hum") ? asDouble(m.get("hum")) : null,
+                m.containsKey("press") ? asDouble(m.get("press")) : null
+            ));
+        }
+        return new DeviceStatus(
+            requireText(sys, "uid"),
+            asStr(sys.get("name")),
+            asStr(sys.get("ver")),
+            asStr(sys.get("env")),
+            requireText(sys, "cfg"),
+            asStr(sys.get("ip")),
+            asLong(sys.get("uptime")),
+            asInt(sys.get("pending")),
+            asInt(sys.get("ntp")) == 1,
+            Collections.unmodifiableList(readings)
+        );
+    }
+
+    /**
+     * Returns all 16 sensor slots merged with live alarm/maintenance state from {@code /api/alarms}.
+     * Holds the device lock across both calls so concurrent threads cannot interleave requests.
+     */
+    public List<SimutSensor> listSensors() {
+        lock.lock();
+        try {
+            HttpResponse<String> sensorsResp = executeAuthenticated("GET", "/api/sensors", null, true);
+            if (sensorsResp.statusCode() != 200) throw toApiException(sensorsResp);
+            HttpResponse<String> alarmsResp = executeAuthenticated("GET", "/api/alarms", null, false);
+            if (alarmsResp.statusCode() != 200) throw toApiException(alarmsResp);
+
+            Map<String, Object> sRoot = SimutJson.parseObject(sensorsResp.body());
+            Map<Integer, String> typeNames = new LinkedHashMap<>();
+            for (Object tObj : asList(sRoot.get("types"))) {
+                Map<String, Object> tm = asMap(tObj);
+                typeNames.put(asInt(tm.get("t")), asStr(tm.get("n")));
+            }
+
+            Map<Integer, Integer> maintBySlot = new LinkedHashMap<>();
+            Map<String, Object> aRoot = SimutJson.parseObject(alarmsResp.body());
+            for (Object aObj : asList(aRoot.get("sensors"))) {
+                Map<String, Object> am = asMap(aObj);
+                maintBySlot.put(asInt(am.get("idx")), asInt(am.get("maint")));
+            }
+
+            List<SimutSensor> out = new ArrayList<>();
+            for (Object slotObj : requireArray(sRoot, "slots")) {
+                Map<String, Object> sm = asMap(slotObj);
+                int idx = requireInt(sm, "i");
+                int typeCode = asInt(sm.get("t"));
+                List<Integer> pins = new ArrayList<>();
+                for (Object p : asList(sm.get("p"))) {
+                    pins.add(asInt(p));
+                }
+                Map<String, ChannelLimit> limits = new LinkedHashMap<>();
+                Map<String, Object> limMap = asMap(sm.get("lim"));
+                for (Map.Entry<String, Object> e : limMap.entrySet()) {
+                    List<Object> pair = asList(e.getValue());
+                    if (pair.size() == 2) {
+                        limits.put(e.getKey(), new ChannelLimit(asDouble(pair.get(0)), asDouble(pair.get(1))));
+                    }
+                }
+                out.add(new SimutSensor(
+                    idx,
+                    asBool(sm.get("a")),
+                    typeCode,
+                    typeNames.getOrDefault(typeCode, typeCode == 0 ? "NONE" : "UNKNOWN"),
+                    Collections.unmodifiableList(pins),
+                    asStr(sm.get("rom")),
+                    asStr(sm.get("hwId")),
+                    asStr(sm.get("name")),
+                    asBool(sm.get("al")),
+                    Collections.unmodifiableMap(limits),
+                    maintBySlot.getOrDefault(idx, 0)
+                ));
+            }
+            return Collections.unmodifiableList(out);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Triggers a GPIO/I2C hardware sensor scan and polls until completion. The scans of one client run one at a
+     * time: a second caller waits for the first scan to end and then runs its own. The firmware hands a finished scan
+     * to whoever reads it first, so two scans in flight left one thread polling until its timeout. The other calls of
+     * the client are not held by the wait.
+     *
+     * <p>{@code timeout} ({@code null} means 15 s) runs from the moment of the call and covers both the wait for
+     * another scan and the polling for the result; the request that starts the scan is not part of it. A caller still
+     * waiting when it ends gives up with {@link SimutException} without starting a scan, and one that got its turn
+     * polls for what is left. An interrupt ends the wait too: {@link SimutException}, with the interrupt flag kept.
+     *
+     * <p>A {@code timeout} of zero or below is refused with {@link IllegalArgumentException} before any request:
+     * {@code POST /api/action?op=sensor_scan} starts the scan on the board, and a call with no time to read its result would
+     * leave that scan running and unread. Once the scan is started, its result is asked for at least once before the
+     * timeout is looked at, so a very short positive {@code timeout} (or one that the wait for another scan has used up)
+     * still gets the result of a scan that is already done, and a timeout only otherwise.
+     *
+     * @throws IllegalArgumentException if {@code timeout} is zero or negative
+     */
+    public List<ScanFoundSensor> scanSensors(Duration timeout) {
+        Duration effective = timeout != null ? timeout : Duration.ofSeconds(15);
+        if (effective.isZero() || effective.isNegative()) {
+            throw new IllegalArgumentException("Sensor scan timeout must be positive: " + effective);
+        }
+        long budget = saturatedNanos(effective);
+        long entered = System.nanoTime();
+        // tryLock, not lock(): lock() waits for as long as the other scan lasts and cannot be interrupted, and the timeout
+        // used to begin only once the lock was held, so a call could stay for the other scan AND for its own timeout.
+        try {
+            if (!scanLock.tryLock(budget, TimeUnit.NANOSECONDS)) {
+                throw new SimutException("Sensor scan timed out after " + effective + " waiting for another scan of this client to end");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SimutException("Interrupted while waiting for another sensor scan", e);
+        }
+        try {
+            return scanSensorsLocked(budget - (System.nanoTime() - entered), effective);
+        } finally {
+            scanLock.unlock();
+        }
+    }
+
+    /** {@code budget} is what is left of the caller's timeout after the wait for the scan lock, in nanoseconds. */
+    private List<ScanFoundSensor> scanSensorsLocked(long budget, Duration effective) {
+        HttpResponse<String> start = executeAuthenticated("POST", "/api/action?op=sensor_scan", Collections.emptyMap(), false);
+        if (start.statusCode() != 202 && start.statusCode() != 200) {
+            throw toApiException(start);
+        }
+        long start0 = System.nanoTime();
+        // The deadline is tested after a poll, not before, as in waitForOnline: the scan is already running on the board, and a
+        // budget spent before this point (a tiny timeout, or a wait for the scan lock that used it up) made a test at the top
+        // of the loop give up without asking once for the result of the scan it had just started.
+        while (true) {
+            checkOpen();
+            HttpResponse<String> res = executeAuthenticated("POST", "/api/action?op=scan_results", Collections.emptyMap(), false);
+            if (res.statusCode() != 200) throw toApiException(res);
+            Map<String, Object> m = SimutJson.parseObject(res.body());
+            if (!asBool(m.get("scanning"))) {
+                List<ScanFoundSensor> found = new ArrayList<>();
+                for (Object item : asList(m.get("found"))) {
+                    Map<String, Object> fm = asMap(item);
+                    found.add(new ScanFoundSensor(
+                        asInt(fm.get("pin")),
+                        asInt(fm.get("type")),
+                        asStr(fm.get("rom")),
+                        asStr(fm.get("name")),
+                        fm.containsKey("sda") ? asInt(fm.get("sda")) : null,
+                        fm.containsKey("scl") ? asInt(fm.get("scl")) : null
+                    ));
+                }
+                return Collections.unmodifiableList(found);
+            }
+            long left = budget - (System.nanoTime() - start0);
+            if (left <= 0) break;
+            sleepUnlessClosed(Math.min(TimeUnit.MILLISECONDS.toNanos(100), left));
+        }
+        throw new SimutException("Sensor scan timed out after " + effective);
+    }
+
+    /**
+     * Renames one or more sensor slots via {@code POST /api/commit_all} ({@code slots}) without touching {@code hwId}.
+     * Note: changing sensor names via {@code slots} reboots the device. Furthermore, paired DS18B20 sensors
+     * reload their {@code friendlyName} from {@code /calib.csv} on boot — use {@link #renameSensorsLive(Map)}
+     * ({@code POST /api/calib}, {@code PERM_CALIB}) to rename paired DS18B20s live and persist across reboots.
+     */
+    public CommitResult renameSensors(Map<Integer, String> namesBySlot, boolean waitForReboot) {
+        if (namesBySlot == null || namesBySlot.isEmpty()) {
+            throw new IllegalArgumentException("namesBySlot cannot be empty");
+        }
+        List<Map<String, Object>> edits = new ArrayList<>();
+        for (Map.Entry<Integer, String> e : namesBySlot.entrySet()) {
+            int slot = e.getKey();
+            String name = e.getValue();
+            requireSlot(slot);
+            validateSensorName(name);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("i", slot);
+            item.put("name", name);
+            edits.add(item);
+        }
+        CommitResult res = commitAll(SimutJson.stringify(Map.of("slots", Map.of("s", edits))), false, false, false);
+        if (res.reboot() && waitForReboot) {
+            waitForOnline(config.rebootTimeout());
+        }
+        return res;
+    }
+
+    /**
+     * Renames one or more active sensor slots live without rebooting via {@code POST /api/calib}
+     * (requires {@link SimutPermissions#CALIB} and a synced device clock).
+     * Updates both {@code /calib.csv} and {@code SystemConfig} while preserving existing calibration curves,
+     * so renames on paired DS18B20 probes survive reboots. Handles the 5 s rate limit ({@code 429}) automatically.
+     *
+     * <p>A slot with no active sensor is skipped by the firmware (WebManager_Calib.cpp, v3.0.4-pro) and the call still
+     * answers 200: nothing is renamed and nothing says so. The SDK does not ask the device first, which would be one more
+     * request; check with {@link #listSensors()} ({@link SimutSensor#active()}) which slots hold an active sensor.
+     */
+    public void renameSensorsLive(Map<Integer, String> namesBySlot) {
+        if (namesBySlot == null || namesBySlot.isEmpty()) {
+            throw new IllegalArgumentException("namesBySlot cannot be empty");
+        }
+        List<Map<String, Object>> list = new ArrayList<>(namesBySlot.size());
+        for (Map.Entry<Integer, String> e : namesBySlot.entrySet()) {
+            int slot = e.getKey();
+            String name = e.getValue();
+            requireSlot(slot);
+            validateSensorName(name);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("slot", slot);
+            item.put("name", name);
+            list.add(item);
+        }
+        String jsonBody = SimutJson.stringify(Map.of("sensors", list));
+        HttpResponse<String> resp = executeAuthenticatedJson("/api/calib", jsonBody);
+        if (resp.statusCode() != 200) {
+            throw toApiException(resp);
+        }
+    }
+
+    /**
+     * Applies live alarm limits, alarm enable flags and maintenance windows (the {@code alarms} section of
+     * {@code commit_all}; no reboot).
+     *
+     * <p>The firmware applies and saves every item it accepts even when it lists others in {@code rejected}
+     * (HTTP 200, {@code status "ok"}). A {@link SimutRejectedException} thrown here therefore does NOT mean
+     * "nothing changed": {@link SimutRejectedException#getCommitResult()} tells what was applied.
+     * A {@code maintSeconds} outside {@code 0..}{@link #MAINT_MAX_SEC} is refused before any request: the
+     * firmware would clamp it to the cap, apply it AND report it as rejected. A {@code slot} outside 0..15 is
+     * refused the same way: the firmware ignores such an entry with a 200 and nothing in {@code rejected}.
+     *
+     * <p>So does a slot inside 0..15 with no active sensor: the {@code alarms} section only takes a slot whose sensor is
+     * active (WebManager_Commit.cpp, v3.0.4-pro), so its entry answers 200 with nothing applied and nothing in
+     * {@code rejected}. The SDK cannot refuse it without asking the device first (one more request); check with
+     * {@link #listSensors()} ({@link SimutSensor#active()}) which slots hold an active sensor. The same goes for
+     * {@link #setMaintenance(int, int)} and {@link #setAlarmEnabled(int, boolean)}, which call this method.
+     */
+    public CommitResult updateAlarms(List<AlarmLimitsUpdate> updates) {
+        if (updates == null || updates.isEmpty()) {
+            throw new IllegalArgumentException("updates cannot be empty");
+        }
+        for (AlarmLimitsUpdate u : updates) {
+            requireSlot(u.slot());
+            Integer maint = u.maintSeconds();
+            if (maint != null && (maint < 0 || maint > MAINT_MAX_SEC)) {
+                throw new IllegalArgumentException(
+                    "maintSeconds must be 0.." + MAINT_MAX_SEC + " (0 ends the window): " + maint);
+            }
+        }
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (AlarmLimitsUpdate u : updates) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("idx", u.slot());
+            if (u.active() != null) m.put("active", u.active());
+            if (u.temp() != null) m.put("temp", limitPair(u.temp()));
+            if (u.hum() != null) m.put("hum", limitPair(u.hum()));
+            if (u.press() != null) m.put("press", limitPair(u.press()));
+            if (u.lux() != null) m.put("lux", limitPair(u.lux()));
+            if (u.maintSeconds() != null) m.put("maint", u.maintSeconds());
+            list.add(m);
+        }
+        CommitResult res = commitAll(SimutJson.stringify(Map.of("alarms", Map.of("sensors", list))), false, false, false);
+        if (!res.rejected().isEmpty()) {
+            throw new SimutRejectedException("Alarm update rejected: " + res.rejected(), res.rejected(), res);
+        }
+        return res;
+    }
+
+    /** A sensor slot index, as the firmware's {@code MAX_SENSORS} (16) bounds it. */
+    private static void requireSlot(int slot) {
+        if (slot < 0 || slot > 15) {
+            throw new IllegalArgumentException("Slot out of range (0..15): " + slot);
+        }
+    }
+
+    /**
+     * Opens (above 0, up to {@link #MAINT_MAX_SEC}) or ends (0) the maintenance window of one slot; see
+     * {@link #updateAlarms(List)}. A slot with no active sensor is ignored by the firmware with a 200, nothing applied and
+     * nothing in {@code rejected}: check with {@link #listSensors()} ({@link SimutSensor#active()}).
+     */
+    public CommitResult setMaintenance(int slot, int durationSeconds) {
+        return updateAlarms(List.of(AlarmLimitsUpdate.forSlot(slot).maintSeconds(durationSeconds).build()));
+    }
+
+    /**
+     * Turns the alarms of one slot on or off; see {@link #updateAlarms(List)}. A slot with no active sensor is ignored by the
+     * firmware with a 200, nothing applied and nothing in {@code rejected}: check with {@link #listSensors()}
+     * ({@link SimutSensor#active()}).
+     */
+    public CommitResult setAlarmEnabled(int slot, boolean enabled) {
+        return updateAlarms(List.of(AlarmLimitsUpdate.forSlot(slot).active(enabled).build()));
+    }
+
+    /** Fetches status, PIN policy, sensors, and users atomically under the device lock. */
+    public DeviceSnapshot fetchSnapshot() {
+        lock.lock();
+        try {
+            DeviceStatus status = getStatus();
+            PinPolicy policy = getPinPolicy();
+            List<SimutSensor> sensors = listSensors();
+            List<SimutUser> users = listUsers();
+            return new DeviceSnapshot(status, policy, sensors, users);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private String preparePinForWrite(String pin) {
+        try {
+            PinPolicy policy = getPinPolicy();
+            String normalized = policy.normalizePin(pin);
+            if (!policy.isValidPin(normalized)) {
+                throw new SimutException("PIN does not match active device PinPolicy: " + policy);
+            }
+            return normalized;
+        } catch (SimutApiException ex) {
+            if (ex.getStatusCode() != 403) {
+                throw ex;
+            }
+            // Account holds PERM_USER_MGR without PERM_SYS_CONFIG: the policy cannot be read, so the device enforces
+            // it. What the SDK still guarantees is that the PIN cannot be misread on the way (see pinWithoutPolicy).
+            return pinWithoutPolicy(pin);
+        }
+    }
+
+    /**
+     * PIN for an account that cannot read {@code /api/config} (403): trimmed and upper-cased, after refusing what no
+     * PIN policy accepts and what the firmware would misread. Every PIN of every policy is made of
+     * {@code [0-9A-Za-z]} (digits, plus letters in alphanumeric mode), but the firmware reads {@code users.actions}
+     * with a cut at the first {@code ]} and each action at the first <code>&#125;</code>, even inside a string
+     * (WebManager_Commit.cpp, v3.0.4-pro): in {@link #updateUserPermissions} such a character in the PIN silently drops
+     * the {@code add} that follows the {@code del}, with no {@code rejected} entry, and the account is lost. An empty
+     * PIN is no better: for the firmware it means "remove the PIN".
+     */
+    private static String pinWithoutPolicy(String pin) {
+        String trimmed = pin.trim();
+        if (trimmed.isEmpty()) {
+            throw new IllegalArgumentException("PIN is empty: use clearUserPin to remove a PIN");
+        }
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            boolean plain = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+            if (!plain) {
+                throw new IllegalArgumentException("PIN contains a character outside [0-9A-Za-z] at index " + i
+                    + " (the PIN policy is not readable by an account without SYS_CONFIG)");
+            }
+        }
+        return trimmed.toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** Raw {@code POST /api/commit_all} wrapper. */
+    public CommitResult commitAll(String payloadJson, boolean dry, boolean noSave, boolean forceReboot) {
+        Objects.requireNonNull(payloadJson, "payloadJson is required");
+        if (payloadJson.getBytes(StandardCharsets.UTF_8).length > 6144) {
+            throw new IllegalArgumentException("_payload exceeds 6144 bytes limit");
+        }
+        Map<String, String> form = new LinkedHashMap<>();
+        form.put("_payload", payloadJson);
+        if (dry) form.put("_dry", "1");
+        if (noSave) form.put("_nosave", "1");
+        if (forceReboot) form.put("_reboot", "1");
+
+        HttpResponse<String> resp = executeAuthenticated("POST", "/api/commit_all", form, false);
+        if (resp.statusCode() != 200) {
+            throw toApiException(resp);
+        }
+        Map<String, Object> m = SimutJson.parseObject(resp.body());
+        boolean reboot = asBool(m.get("reboot"));
+        // In a dry run "reboot" means "a real commit would reboot": the device does not restart and the session
+        // stays valid, so dropping the token would only cost a needless relogin (~645 ms of password hashing on an RP2040, firmware PasswordCheck.h).
+        if (reboot && !dry) {
+            this.token = null;
+        }
+        List<IssuedCredential> creds = new ArrayList<>();
+        if (m.containsKey("creds")) {
+            for (Object c : asList(m.get("creds"))) {
+                Map<String, Object> cm = asMap(c);
+                creds.add(new IssuedCredential(asStr(cm.get("u")), asStr(cm.get("p"))));
+            }
+        }
+        return new CommitResult(
+            asStr(m.get("status")),
+            reboot,
+            toStrList(m.get("applied")),
+            toStrList(m.get("reboot_for")),
+            toStrList(m.get("rejected")),
+            Collections.unmodifiableList(creds)
+        );
+    }
+
+    /**
+     * Polls {@code GET /api/login_init} until the device responds HTTP 200 after a reboot. Gives up with
+     * {@link SimutException} at the deadline, or at once when the client is closed meanwhile.
+     *
+     * <p>The device is always probed once, even when {@code timeout} is zero, negative or one nanosecond: the deadline
+     * bounds the waiting between probes, not the first one, so a device that is up is never reported as not coming back.
+     */
+    public void waitForOnline(Duration timeout) {
+        Duration effective = timeout != null ? timeout : config.rebootTimeout();
+        long budget = saturatedNanos(effective);
+        long start = System.nanoTime();
+        // The deadline is tested after a probe, not before: a test at the top of the loop is already false for a zero or
+        // one-nanosecond budget, and the call gave up on a device that was up without sending a single request.
+        while (true) {
+            checkOpen();
+            try {
+                HttpRequest req = HttpRequest.newBuilder(uri("/api/login_init"))
+                    .timeout(Duration.ofSeconds(3))
+                    .GET()
+                    .build();
+                HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                if (resp.statusCode() == 200) {
+                    return;
+                }
+            } catch (IOException e) {
+                // Device is still rebooting
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new SimutException("Interrupted while waiting for device reboot", e);
+            }
+            // Never past the deadline, and never through Duration.toMillis(), which throws for an enormous interval.
+            long left = budget - (System.nanoTime() - start);
+            if (left <= 0) break;
+            sleepUnlessClosed(Math.min(saturatedNanos(config.rebootPollInterval()), left));
+        }
+        throw new SimutException("Device did not come back online within " + effective);
+    }
+
+    // ── Internal HTTP & Auth plumbing ─────────────────────────────────────────
+
+    private HttpResponse<String> executeAuthenticated(
+        String method,
+        String path,
+        Map<String, String> form,
+        boolean sensors403Quirk
+    ) {
+        lock.lock();
+        try {
+            if (token == null) {
+                loginLocked();
+            }
+            for (int busyAttempt = 0; ; busyAttempt++) {
+                checkOpen();
+                HttpResponse<String> resp = sendAuthOnce(method, path, form);
+                boolean needsRelogin = resp.statusCode() == 401
+                    || (sensors403Quirk && resp.statusCode() == 403 && isSessionExpiredOnPermsLocked());
+                if (needsRelogin) {
+                    token = null;
+                    loginLocked();
+                    resp = sendAuthOnce(method, path, form);
+                }
+                if (resp.statusCode() == 503 && isTransientBusy(resp) && busyAttempt < config.maxBusyRetries()) {
+                    sleepUnlessClosed(TimeUnit.SECONDS.toNanos(retrySleepSeconds(resp.headers(), 3)));
+                    continue;
+                }
+                return resp;
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private HttpResponse<String> executeAuthenticatedJson(String path, String jsonBody) {
+        lock.lock();
+        try {
+            if (token == null) {
+                loginLocked();
+            }
+            for (int retry = 0; ; retry++) {
+                checkOpen();
+                HttpResponse<String> resp = sendJsonOnce(path, jsonBody, token);
+                boolean needsRelogin = resp.statusCode() == 401
+                    || (resp.statusCode() == 403 && isSessionExpiredOnPermsLocked());
+                if (needsRelogin) {
+                    token = null;
+                    loginLocked();
+                    resp = sendJsonOnce(path, jsonBody, token);
+                }
+                boolean retryable = resp.statusCode() == 429 || (resp.statusCode() == 503 && isTransientBusy(resp));
+                if (retryable && retry < config.maxBusyRetries()) {
+                    sleepUnlessClosed(TimeUnit.SECONDS.toNanos(retrySleepSeconds(resp.headers(), 5)));
+                    continue;
+                }
+                return resp;
+            }
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private HttpResponse<String> sendJsonOnce(String path, String jsonBody, String bearerToken) {
+        HttpRequest.Builder b = HttpRequest.newBuilder(uri(path))
+            .timeout(config.requestTimeout())
+            .header("Content-Type", "application/json; charset=UTF-8")
+            .POST(HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8));
+        if (bearerToken != null) {
+            b.header("Authorization", "Bearer " + bearerToken);
+        }
+        try {
+            return sendOnceMoreIfClosedUnanswered(http, b.build());
+        } catch (IOException e) {
+            throw new SimutException("HTTP JSON POST failed for " + path, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SimutException("HTTP JSON POST interrupted for " + path, e);
+        }
+    }
+
+    private boolean isSessionExpiredOnPermsLocked() {
+        HttpResponse<String> perms = sendAuthOnce("GET", "/api/perms", null);
+        return perms.statusCode() == 401;
+    }
+
+    private HttpResponse<String> sendAuthOnce(String method, String path, Map<String, String> form) {
+        if ("POST".equals(method)) {
+            return sendForm(path, form != null ? form : Collections.emptyMap(), token);
+        }
+        HttpRequest.Builder b = HttpRequest.newBuilder(uri(path))
+            .timeout(config.requestTimeout())
+            .GET();
+        if (token != null) {
+            b.header("Authorization", "Bearer " + token);
+        }
+        try {
+            return sendOnceMoreIfClosedUnanswered(http, b.build());
+        } catch (IOException e) {
+            throw new SimutException("HTTP request failed for " + path, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SimutException("HTTP request interrupted for " + path, e);
+        }
+    }
+
+    private HttpResponse<String> sendForm(String path, Map<String, String> form, String bearerToken) {
+        StringBuilder encoded = new StringBuilder();
+        boolean first = true;
+        for (Map.Entry<String, String> e : form.entrySet()) {
+            if (!first) encoded.append('&');
+            first = false;
+            encoded.append(URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8));
+            encoded.append('=');
+            encoded.append(URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8));
+        }
+        HttpRequest.Builder b = HttpRequest.newBuilder(uri(path))
+            .timeout(config.requestTimeout())
+            .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+            .POST(HttpRequest.BodyPublishers.ofString(encoded.toString(), StandardCharsets.UTF_8));
+        if (bearerToken != null) {
+            b.header("Authorization", "Bearer " + bearerToken);
+        }
+        try {
+            return sendOnceMoreIfClosedUnanswered(http, b.build());
+        } catch (IOException e) {
+            throw new SimutException("HTTP POST failed for " + path, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SimutException("HTTP POST interrupted for " + path, e);
+        }
+    }
+
+    private String fetchNonceLocked() {
+        HttpRequest req = HttpRequest.newBuilder(uri("/api/login_init"))
+            .timeout(config.requestTimeout())
+            .GET()
+            .build();
+        try {
+            HttpResponse<String> resp = sendOnceMoreIfClosedUnanswered(http, req);
+            if (resp.statusCode() != 200) {
+                throw new SimutAuthException(resp.statusCode(), 3, parseRetryAfter(resp, 5), "login_init failed: " + resp.body());
+            }
+            Map<String, Object> m = SimutJson.parseObject(resp.body());
+            if (asBool(m.get("locked"))) {
+                throw new SimutAuthException(403, 2, asInt(m.get("lockSec")), "Client IP is locked out");
+            }
+            return asStr(m.get("nonce"));
+        } catch (IOException e) {
+            throw new SimutException("Failed to call /api/login_init", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SimutException("Interrupted on /api/login_init", e);
+        }
+    }
+
+    private boolean loginLocked() {
+        checkOpen();
+        String nonce = fetchNonceLocked();
+        Map<String, String> form = new LinkedHashMap<>();
+        form.put("user", config.username());
+        form.put("pass", sha256Latin1Hex(currentPassword));
+        form.put("nonce", nonce);
+        HttpResponse<String> resp = sendForm("/api/login", form, null);
+        if (resp.statusCode() != 200) {
+            throw parseAuthError(resp);
+        }
+        String sessToken = extractSessionToken(resp);
+        if (sessToken == null || sessToken.isEmpty()) {
+            throw new SimutAuthException(200, 0, 0, "Login response missing SIMUTSESS token");
+        }
+        this.token = sessToken;
+        Map<String, Object> body = SimutJson.parseObject(resp.body());
+        return !"/force_chpass".equals(asStr(body.get("redirect")));
+    }
+
+    private static String extractSessionToken(HttpResponse<String> resp) {
+        for (String setCookie : resp.headers().allValues("Set-Cookie")) {
+            for (String part : setCookie.split(";")) {
+                String trimmed = part.trim();
+                if (trimmed.startsWith("SIMUTSESS=")) {
+                    return trimmed.substring("SIMUTSESS=".length());
+                }
+            }
+        }
+        return null;
+    }
+
+    private URI uri(String path) {
+        return config.baseUri().resolve(path);
+    }
+
+    private static RuntimeException toApiException(HttpResponse<String> resp) {
+        int code = resp.statusCode();
+        String body = resp.body();
+        if (code == 409 && body.contains("/api/force_chpass")) {
+            return new SimutPasswordChangeRequiredException("Password change required via /api/force_chpass");
+        }
+        if (code == 503 && isTransientBusy(resp)) {
+            return new SimutBusyException(parseRetryAfter(resp, 5), "Device busy (503): " + body);
+        }
+        return new SimutApiException(code, "SIMUT API error HTTP " + code + ": " + body, body);
+    }
+
+    private static SimutAuthException parseAuthError(HttpResponse<String> resp) {
+        int errCode = 0;
+        int lockSec = 0;
+        try {
+            Map<String, Object> m = SimutJson.parseObject(resp.body());
+            if (m.containsKey("err")) errCode = asInt(m.get("err"));
+            if (m.containsKey("lockSec")) lockSec = asInt(m.get("lockSec"));
+        } catch (RuntimeException ignored) {
+        }
+        return new SimutAuthException(resp.statusCode(), errCode, lockSec, "Auth failed HTTP " + resp.statusCode() + ": " + resp.body());
+    }
+
+    /**
+     * The firmware marks every transient 503 ("Display in use") with {@code Retry-After}. A 503 without it reports a
+     * lasting condition (for example "NTP not synced" on {@code /api/calib}): retrying it only holds the device lock
+     * for {@code maxBusyRetries * 5 s} and then misreports it as busy.
+     */
+    private static boolean isTransientBusy(HttpResponse<String> resp) {
+        return resp.headers().firstValue("Retry-After").isPresent();
+    }
+
+    private static int parseRetryAfter(HttpResponse<String> resp, int fallback) {
+        return parseRetryAfter(resp.headers(), fallback);
+    }
+
+    static int parseRetryAfter(HttpHeaders headers, int fallback) {
+        return headers.firstValue("Retry-After").map(v -> {
+            try {
+                return Math.max(1, Integer.parseInt(v.trim()));
+            } catch (NumberFormatException e) {
+                return fallback;
+            }
+        }).orElse(fallback);
+    }
+
+    /** How long a busy retry sleeps: the device's {@code Retry-After}, capped at {@link #MAX_RETRY_AFTER_SEC}. */
+    static int retrySleepSeconds(HttpHeaders headers, int fallback) {
+        return Math.min(MAX_RETRY_AFTER_SEC, parseRetryAfter(headers, fallback));
+    }
+
+    /**
+     * Sensor names as they survive the firmware: 1..31 UTF-8 bytes, none of the characters its {@code sanitizeName}
+     * (WebManager_Calib.cpp) rewrites to a space when a name is stored through {@code /api/calib} and when
+     * {@code /api/sensors} and {@code /api/status} serve it (a control character, {@code ,}, {@code "} and
+     * {@code \}), and no lone surrogate (the UTF-8 form encoding turns it into {@code ?}). The sensor would come
+     * back under another name than the one asked, so both paths ({@code slots} of {@code commit_all} and
+     * {@code /api/calib}) refuse it.
+     */
+    private static void validateSensorName(String name) {
+        if (name == null || name.isEmpty() || name.getBytes(StandardCharsets.UTF_8).length > 31) {
+            throw new IllegalArgumentException("Sensor name must be 1..31 UTF-8 bytes");
+        }
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c < 0x20 || c == ',' || c == '"' || c == '\\') {
+                throw new IllegalArgumentException("Sensor name contains a character the device would change, at index " + i);
+            }
+            if (isLoneSurrogate(name, i)) {
+                throw new IllegalArgumentException("Sensor name contains a lone surrogate at index " + i);
+            }
+        }
+    }
+
+    private static boolean isLoneSurrogate(String s, int i) {
+        char c = s.charAt(i);
+        if (Character.isHighSurrogate(c)) return i + 1 >= s.length() || !Character.isLowSurrogate(s.charAt(i + 1));
+        if (Character.isLowSurrogate(c)) return i == 0 || !Character.isHighSurrogate(s.charAt(i - 1));
+        return false;
+    }
+
+    /**
+     * Sends {@code req}; if the connection died before ANY byte of the answer, sends it once more on a new one.
+     *
+     * <p>Why: the firmware keeps HTTP/1.1 connections alive (on by default since v2.3.0) but drops one that sat idle
+     * for {@code HTTP_MAX_DATA_WAIT} (5 s), or for only 30 ms when another client is waiting
+     * (WebServerTemplate.h of framework-arduinopico). A request written into a connection at that instant is never
+     * read, and the JDK resends it by itself only for idempotent methods, never for POST. On a Pico W over TLS
+     * (2026-12-09) the board closed an idle connection 5045..5046 ms after the answer, and 4 of 32 plain POSTs sent
+     * 5.030..5.060 s after an answer failed with "HTTP/1.1 header parser received no bytes"; 32 of 32 through this
+     * method answered (SimutBenchHttpsTest and SimutBenchReviewTest measure it again).
+     *
+     * <p>Only that signature is resent, and only once. An answer cut after its first byte (the device read and ran
+     * the request) and a refused connection are never resent. Residual risk: if a handler changed state and then
+     * closed the connection without writing a single byte, the request would run twice. No such path is known in
+     * firmware v3.0.4-pro: commit_all, force_chpass, login_chpass, action and calib answer before closing or
+     * rebooting (WebManager_Commit.cpp answers, then {@code client().stop()} and the reboot).
+     */
+    static HttpResponse<String> sendOnceMoreIfClosedUnanswered(HttpClient http, HttpRequest req)
+        throws IOException, InterruptedException {
+        try {
+            return http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            if (!closedBeforeAnyAnswerByte(e)) {
+                throw e;
+            }
+            return http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static boolean closedBeforeAnyAnswerByte(IOException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String msg = t.getMessage();
+            if (msg != null && msg.contains("header parser received no bytes")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Nanoseconds of {@code d}, saturated instead of throwing: {@link Duration#toNanos()} overflows past ~292 years,
+     * and a deadline written as {@code start + budget} overflows long before that. Callers compare
+     * {@code System.nanoTime() - start < budget}, which stays correct for any budget.
+     */
+    static long saturatedNanos(Duration d) {
+        if (d == null || d.isNegative()) {
+            return 0L;
+        }
+        try {
+            return d.toNanos();
+        } catch (ArithmeticException e) {
+            return Long.MAX_VALUE;
+        }
+    }
+
+    /**
+     * Account names as the firmware's {@code isValidName(name, 15)} (SystemDefs_Validate.h) accepts them, after its
+     * {@code isspace} trim: 1..15 UTF-8 bytes, no control character, no {@code "} or {@code \}, no lone surrogate. Plus the closing brackets
+     * <code>]</code> and <code>&#125;</code>: the firmware's {@code users.actions} reader (WebManager_Commit.cpp,
+     * v3.0.4-pro) ends the array at the first <code>]</code> and each action at the first <code>&#125;</code>, even
+     * inside a string. In {@link #updateUserPermissions} a
+     * {@code ]} in the name silently drops the {@code add} that follows the {@code del}, with no {@code rejected}
+     * entry, so the account is deleted and never re-created; the dry run cannot see it, it uses the same reader.
+     */
+    static void validateUserName(String name) {
+        // The firmware trims with isspace (space, \t, \n, \v, \f, \r) and validates what is left; String.trim()
+        // would also cut the other C0 controls, which the firmware refuses.
+        int from = 0;
+        int to = name.length();
+        while (from < to && isFirmwareSpace(name.charAt(from))) from++;
+        while (to > from && isFirmwareSpace(name.charAt(to - 1))) to--;
+        String trimmed = name.substring(from, to);
+        if (trimmed.isEmpty() || trimmed.getBytes(StandardCharsets.UTF_8).length > 15) {
+            throw new IllegalArgumentException("User name must be 1..15 UTF-8 bytes: " + name);
+        }
+        for (int i = 0; i < trimmed.length(); i++) {
+            char c = trimmed.charAt(i);
+            if (c < 0x20 || c == '"' || c == '\\' || c == ']' || c == '}') {
+                throw new IllegalArgumentException("User name contains a character the device cannot take at index " + (from + i));
+            }
+            // A lone surrogate is turned into '?' by the UTF-8 form encoding: the account would get another name.
+            if (isLoneSurrogate(trimmed, i)) {
+                throw new IllegalArgumentException("User name contains a lone surrogate at index " + (from + i));
+            }
+        }
+    }
+
+    private static boolean isFirmwareSpace(char c) {
+        return c == ' ' || (c >= 0x09 && c <= 0x0D);
+    }
+
+    /**
+     * Client-side copy of the firmware floor {@code passwordPolicyOk} (SystemDefs_Validate.h): at least 8
+     * characters, one ASCII letter and one ASCII digit, nothing above U+00FF. The SDK adds one rule of its own:
+     * no control characters (C0, DEL or C1), because a password no keyboard can type locks a person out of the
+     * web login.
+     *
+     * <p>Why here: over plain HTTP the SDK only sends {@code SHA-256(password)}, so the firmware can merely check
+     * that it received 64 hex chars and cannot enforce the policy; without this check {@code "a"} would be accepted.
+     * Over HTTPS the firmware does check, but a rejected {@code /api/login_chpass} also costs an exponential lockout
+     * penalty for the caller's IP, so failing here first is cheaper.
+     *
+     * <p>Latin-1 characters (U+0080..U+00FF) are fine on both transports: over HTTPS they travel as URL-encoded
+     * UTF-8 and the firmware's {@code StorageManager::sha256Hex} decodes them back to one Latin-1 byte each before
+     * hashing, so the stored hash equals the {@link #sha256Latin1Hex(String)} every later login sends.
+     */
+    static void validateNewPassword(String password) {
+        if (password.length() < 8) {
+            throw new IllegalArgumentException("New password must have at least 8 characters");
+        }
+        boolean letter = false;
+        boolean digit = false;
+        for (int i = 0; i < password.length(); i++) {
+            char c = password.charAt(i);
+            if (Character.isISOControl(c)) {
+                throw new IllegalArgumentException("New password contains a control character at index " + i);
+            }
+            if (c > 0xFF) {
+                throw new IllegalArgumentException(
+                    "New password contains character outside ISO-8859-1 (U+0000..U+00FF) at index " + i);
+            }
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) letter = true;
+            else if (c >= '0' && c <= '9') digit = true;
+        }
+        if (!letter || !digit) {
+            throw new IllegalArgumentException("New password must contain at least one ASCII letter and one digit");
+        }
+    }
+
+    private static List<Object> limitPair(ChannelLimit lim) {
+        List<Object> pair = new ArrayList<>(2);
+        pair.add(limitOnTheWire(lim.min()));
+        pair.add(limitOnTheWire(lim.max()));
+        return pair;
+    }
+
+    /** How many digits {@code parseFloatStrict()} reads in a limit ({@code PARSE_FLOAT_EXACT_DIGITS}, ParseFloat.h). */
+    private static final int FIRMWARE_LIMIT_DIGITS = 15;
+
+    /**
+     * An alarm limit in the form the firmware reads. {@code jsonLimitValue()} (WebJsonSlice.h) hands the raw token to
+     * {@code parseFloatStrict()} (SystemDefs_Validate.h): a sign, then digits and at most one dot, 15 digits at most, or a
+     * 400 "Alarm limit is not a number". {@code Double.toString} writes an exponent below 0.001 and from 1e7 up (5.0E-4) and up
+     * to 17 digits (0.1 + 0.2 is 0.30000000000000004). A value whose {@code Double.toString} already fits goes out as it is;
+     * any other goes out as the shortest decimal of the float the device keeps, checked to read back as that float. Below
+     * 1e-6 a value may need more digits than that, and goes out rounded to 14 decimal places (5e-15 at most).
+     *
+     * @return the value itself, {@code null} (keeps the bound) or a non-finite value ({@link SimutJson} refuses it) unchanged,
+     *         or a {@link BigDecimal} that {@link SimutJson} writes in plain notation
+     * @throws IllegalArgumentException when no 15-digit decimal holds the value: 1e15 and up, or beyond any float
+     */
+    static Object limitOnTheWire(Double value) {
+        if (value == null || !Double.isFinite(value) || isFirmwareDecimal(Double.toString(value))) {
+            return value;
+        }
+        float kept = value.floatValue();
+        if (!Float.isFinite(kept)) {
+            throw new IllegalArgumentException("Alarm limit " + value + " is beyond the float the device keeps");
+        }
+        // The fewest significant digits that read back as that float through the double strtod makes first (the firmware's
+        // parseFloat() is bit-exact against (float) strtod()). Nine always read back: they sit within 5e-9 of the float, and
+        // half its step is 3e-8 or more. Whether they fit in 15 digits depends on the size: from 1e-6 to 1e15 they do.
+        // Float.toString is not used: its digits changed in JDK 19, and the check that matters is the device's.
+        for (int precision = 1; precision <= 9; precision++) {
+            BigDecimal candidate = new BigDecimal(kept).round(new MathContext(precision, RoundingMode.HALF_EVEN))
+                .stripTrailingZeros();
+            String text = candidate.toPlainString();
+            if (isFirmwareDecimal(text) && (float) Double.parseDouble(text) == kept) {
+                return candidate;
+            }
+        }
+        if (Math.abs(value) < 1) {
+            return new BigDecimal(Double.toString(value)).setScale(FIRMWARE_LIMIT_DIGITS - 1, RoundingMode.HALF_EVEN)
+                .stripTrailingZeros();
+        }
+        throw new IllegalArgumentException("Alarm limit " + value + " needs more than the " + FIRMWARE_LIMIT_DIGITS
+            + " digits the device reads");
+    }
+
+    /** {@code parseFloatStrict()}: an optional sign, then digits and at most one dot, 1 to 15 digits in all. */
+    private static boolean isFirmwareDecimal(String token) {
+        int start = !token.isEmpty() && (token.charAt(0) == '-' || token.charAt(0) == '+') ? 1 : 0;
+        boolean dot = false;
+        int digits = 0;
+        for (int i = start; i < token.length(); i++) {
+            char c = token.charAt(i);
+            if (c == '.') {
+                if (dot) {
+                    return false;
+                }
+                dot = true;
+            } else if (c >= '0' && c <= '9') {
+                if (++digits > FIRMWARE_LIMIT_DIGITS) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        return digits > 0;
+    }
+
+    /**
+     * Computes lowercase SHA-256 hex over the Latin-1 (ISO-8859-1) bytes of {@code plain}.
+     * Rejects characters above U+00FF (e.g. {@code €} or emoji), matching SIMUT firmware
+     * {@code passwordPolicyOk} instead of silently substituting {@code '?'}.
+     */
+    public static String sha256Latin1Hex(String plain) {
+        Objects.requireNonNull(plain, "plain is required");
+        for (int i = 0; i < plain.length(); i++) {
+            if (plain.charAt(i) > 0xFF) {
+                throw new IllegalArgumentException(
+                    "Password contains character outside ISO-8859-1 (U+0000..U+00FF) at index " + i);
+            }
+        }
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(plain.getBytes(StandardCharsets.ISO_8859_1));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+                hex.append(Character.forDigit(b & 0xF, 16));
+            }
+            return hex.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    private void checkOpen() {
+        if (closed) {
+            throw new SimutException("SimutClient is closed");
+        }
+    }
+
+    /**
+     * Sleeps for {@code nanos}, or less: {@link #close()} wakes it, and it then throws as every call of a closed
+     * client does. A plain {@code Thread.sleep} kept the device lock, and {@code close()} behind it, for as long as
+     * the device's {@code Retry-After} said.
+     */
+    private void sleepUnlessClosed(long nanos) {
+        try {
+            if (closeSignal.await(Math.max(1L, nanos), TimeUnit.NANOSECONDS)) {
+                throw new SimutException("SimutClient is closed");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SimutException("Interrupted while waiting", e);
+        }
+    }
+
+    // Device responses are semi-trusted input: a missing or mistyped field must surface as a
+    // SimutException (which callers already handle), never as an NPE/ClassCastException.
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> asMap(Object o) {
+        if (o == null) return Collections.emptyMap();
+        if (o instanceof Map<?, ?>) return (Map<String, Object>) o;
+        throw new SimutException("Malformed SIMUT response: expected JSON object, got " + o.getClass().getSimpleName());
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<Object> asList(Object o) {
+        if (o == null) return Collections.emptyList();
+        if (o instanceof List<?>) return (List<Object>) o;
+        throw new SimutException("Malformed SIMUT response: expected JSON array, got " + o.getClass().getSimpleName());
+    }
+
+    private static String asStr(Object o) {
+        return o == null ? "" : String.valueOf(o);
+    }
+
+    // Absent numbers stay 0 (optional fields); a value that is present but is not a number is a malformed answer
+    // and must surface as SimutException, never as a silent 0 (the user id "7" used to become 0, the admin's id).
+    static int asInt(Object o) {
+        if (o == null) return 0;
+        return narrowToInt(o);
+    }
+
+    static long asLong(Object o) {
+        if (o == null) return 0L;
+        return wholeNumber(o);
+    }
+
+    /**
+     * The value as a {@code long} when it is a whole number. {@code Number.intValue()} and {@code longValue()} wrap
+     * and truncate without a word: the user id 4294967296 became 0 (the admin's id), 7.9 became 7. A fraction, or a
+     * value outside the range, is a malformed answer. {@code 7.0} and {@code 1e2} are whole numbers and pass.
+     */
+    private static long wholeNumber(Object o) {
+        if (!(o instanceof Number n)) throw malformed("a number", o);
+        if (n instanceof Long || n instanceof Integer || n instanceof Short || n instanceof Byte) return n.longValue();
+        double d = n.doubleValue();
+        // 2^63 is exact as a double and Long.MAX_VALUE is not, so the upper bound is exclusive.
+        if (Double.isNaN(d) || d != Math.rint(d) || d < -0x1p63 || d >= 0x1p63) {
+            throw new SimutException("Malformed SIMUT response: expected a whole number, got " + o);
+        }
+        return (long) d;
+    }
+
+    private static int narrowToInt(Object o) {
+        long v = wholeNumber(o);
+        if (v < Integer.MIN_VALUE || v > Integer.MAX_VALUE) {
+            throw new SimutException("Malformed SIMUT response: expected a number within the int range, got " + o);
+        }
+        return (int) v;
+    }
+
+    private static double asDouble(Object o) {
+        if (o == null) return 0.0;
+        if (o instanceof Number n) return n.doubleValue();
+        throw malformed("a number", o);
+    }
+
+    /**
+     * Fields without which an answer must not be used. An empty {@code {}} used to become a status with
+     * {@code uid=""} and {@code cfgCrc=""} that the registry handed to {@code onUpdated} as if it were the device's
+     * state, overwriting the server's copy with blanks.
+     */
+    private static Map<String, Object> requireObject(Map<String, Object> parent, String key) {
+        Object o = parent.get(key);
+        if (!(o instanceof Map<?, ?>)) throw malformed("object \"" + key + "\"", o);
+        return asMap(o);
+    }
+
+    private static List<Object> requireArray(Map<String, Object> parent, String key) {
+        Object o = parent.get(key);
+        if (!(o instanceof List<?>)) throw malformed("array \"" + key + "\"", o);
+        return asList(o);
+    }
+
+    private static String requireText(Map<String, Object> parent, String key) {
+        Object o = parent.get(key);
+        if (!(o instanceof String str) || str.isEmpty()) throw malformed("non-empty string \"" + key + "\"", o);
+        return str;
+    }
+
+    private static int requireInt(Map<String, Object> parent, String key) {
+        Object o = parent.get(key);
+        if (!(o instanceof Number)) throw malformed("number \"" + key + "\"", o);
+        return narrowToInt(o);
+    }
+
+    private static SimutException malformed(String expected, Object got) {
+        return new SimutException("Malformed SIMUT response: expected " + expected + ", got "
+            + (got == null ? "nothing" : got.getClass().getSimpleName()));
+    }
+
+    private static boolean asBool(Object o) {
+        return Boolean.TRUE.equals(o);
+    }
+
+    private static List<String> toStrList(Object o) {
+        if (!(o instanceof List<?> raw)) return List.of();
+        List<String> out = new ArrayList<>(raw.size());
+        for (Object item : raw) {
+            out.add(String.valueOf(item));
+        }
+        return Collections.unmodifiableList(out);
+    }
+}

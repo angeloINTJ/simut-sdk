@@ -1,0 +1,1883 @@
+openapi: 3.1.0
+info:
+  title: SIMUT Integration API
+  version: 1.0.0
+  summary: Contrato OpenAPI 3.1 para integração servidor ↔ aparelho SIMUT
+  description: |
+    Especificação da API REST do SIMUT para integração de servidores (gestão de usuários,
+    senhas, PIN do painel, leitura/renomeação de sensores, limites de alarme, manutenção
+    e equalização servidor ↔ display).
+
+    ### Regras operacionais do aparelho (RP2040 / RP2350)
+    - **Uma requisição por vez por aparelho:** o SIMUT atende em fila única. Não envie
+      requisições concorrentes para a mesma placa.
+    - **Sessões:** máximo de **3 sessões simultâneas** no aparelho e **1 por conta**
+      (um novo login da mesma conta invalida o token anterior). Sessões ociosas expiram
+      em **15 minutos**. Use `GET /logout` ao encerrar.
+    - **Cookie vs. Bearer:** o token de sessão (`SIMUTSESS`) pode ser enviado via cookie
+      ou `Authorization: Bearer <token>`. Se houver qualquer header `Cookie` na
+      requisição, o aparelho ignora `Authorization`.
+    - **Regra de subconjunto de permissões:** nenhuma conta pode conceder ou gerenciar
+      permissões que ela própria não possua. Conta de serviço recomendada: `7433` (`0x1D09`).
+    - **`rejected` em HTTP 200:** em `POST /api/commit_all`, campos recusados mantêm o
+      valor anterior e retornam no array `rejected` dentro de HTTP `200`. Sempre leia `rejected`.
+    - **UTF-8 direto:** envie strings UTF-8 sem escapes `\uXXXX` (ex.: `ensure_ascii=False`).
+  license:
+    name: MIT
+    identifier: MIT
+
+servers:
+  - url: http://{host}:{port}
+    description: Aparelho SIMUT em HTTP
+    variables:
+      host:
+        default: 192.0.2.10
+      port:
+        default: "80"
+  - url: https://{host}:{port}
+    description: Aparelho SIMUT em HTTPS (quando par TLS está instalado)
+    variables:
+      host:
+        default: 192.0.2.10
+      port:
+        default: "443"
+
+security:
+  - BearerAuth: []
+  - SessionCookie: []
+
+tags:
+  - name: Auth
+    description: Autenticação em dois passos, sessão, logout e troca de senha
+  - name: Users
+    description: Listagem de contas, permissões, PIN do painel e bloqueio por IP
+  - name: Sensors
+    description: Mapa de slots, leituras atuais, varredura de hardware e adoção de sonda
+  - name: Alarms
+    description: Limites por canal, bloqueio de alarmes e janela de manutenção
+  - name: Config
+    description: Leitura da configuração geral e política de PIN
+  - name: Status
+    description: Identidade, saúde, métricas e leituras em tempo real
+  - name: Actions
+    description: Comandos pontuais (reboot, telemetria, varredura e manutenção de slot)
+
+paths:
+  /api/login_init:
+    get:
+      operationId: loginInit
+      tags: [Auth]
+      summary: Obtém nonce de uso único e estado de bloqueio do IP
+      description: |
+        O `nonce` pertence ao endereço IP de origem, vale por **60 segundos** e é consumido
+        em uma única tentativa (certa ou errada). Um segundo `login_init` gera um novo nonce
+        mantendo o anterior válido até expirar; um terceiro descarta o primeiro.
+      security: []
+      responses:
+        "200":
+          description: Nonce gerado e estado de bloqueio atual do IP
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginInitResponse"
+        "429":
+          description: Todos os 8 slots de rastreamento de bloqueio por IP estão ocupados
+          headers:
+            Retry-After:
+              description: Segundos até o próximo slot liberar
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginSlotsFullError"
+
+  /api/login:
+    post:
+      operationId: login
+      tags: [Auth]
+      summary: Autentica usuário e abre sessão
+      description: |
+        Recebe `user`, `pass` e `nonce` em `application/x-www-form-urlencoded`.
+        `pass` deve ser **sempre** o SHA-256 hexadecimal minúsculo (64 caracteres) da senha
+        codificada em **Latin-1 (ISO-8859-1)** — tanto em HTTP quanto em HTTPS.
+        O destino pós-login vem no campo `redirect` do corpo JSON (`"/"` ou `"/force_chpass"`),
+        não no header `Location`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [user, pass, nonce]
+              properties:
+                user:
+                  type: string
+                  minLength: 1
+                  maxLength: 31
+                  x-max-bytes: 31
+                  description: "Até 31 bytes em UTF-8: o firmware conta bytes (`isValidName`, `strlen`), `maxLength` conta caracteres"
+                pass:
+                  type: string
+                  pattern: '^[0-9a-f]{64}$'
+                  description: SHA-256 hex minúsculo da senha em Latin-1 (ISO-8859-1)
+                nonce:
+                  type: string
+                  pattern: '^[0-9a-f]{32}$'
+      responses:
+        "200":
+          description: Sessão aberta; cookie `SIMUTSESS` definido em `Set-Cookie`
+          headers:
+            Set-Cookie:
+              description: "SIMUTSESS=<32 hex>; Path=/; HttpOnly; SameSite=Strict (e Secure em HTTPS)"
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginSuccessResponse"
+        "400":
+          description: "Falta `user` ou `pass` (`err: 1`)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthError"
+        "401":
+          description: "Nonce inválido/expirado (`err: 1`) ou usuário/senha incorretos (`err: 2` com `lockSec`)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthError"
+        "403":
+          description: "IP bloqueado (`err: 2` com `lockSec`) ou 3 vagas de sessão ocupadas (`err: 3`)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthError"
+
+  /logout:
+    get:
+      operationId: logout
+      tags: [Auth]
+      summary: Encerra a sessão do token apresentado
+      description: |
+        Encerra apenas a sessão correspondente ao token enviado e libera a vaga imediatamente.
+        O aparelho escolhe a resposta pelos cabeçalhos presentes, nunca pelo token: responde `204`
+        para qualquer `Authorization` sem `Cookie` (mesmo de esquema que não é `Bearer`, ou com um
+        token sem sessão viva) e `302` para `/login`, expirando o cookie `SIMUTSESS`, quando há
+        `Cookie` ou quando não há nenhum dos dois cabeçalhos. Cabeçalho de valor vazio conta como
+        ausente. Com `Cookie` presente o `Authorization` é ignorado, mesmo com um `Bearer` válido.
+        O status não prova que uma vaga foi liberada: só encerra a sessão um `Bearer <token>` de
+        sessão viva (sem `Cookie`) ou um `Cookie` com `SIMUTSESS=<token>` de sessão viva.
+      security:
+        - BearerAuth: []
+        - SessionCookie: []
+        - {}
+      responses:
+        "204":
+          description: "Com `Authorization` e sem `Cookie`, de qualquer esquema (não só `Bearer`), sem `Set-Cookie` nem `Location`. Só encerra a sessão se o cabeçalho for `Bearer <token>` de uma sessão viva; sem ela, nada é encerrado e a resposta é a mesma"
+        "302":
+          description: "Com `Cookie` ou sem nenhum dos dois cabeçalhos: expira o cookie `SIMUTSESS` e redireciona para `/login`. Só encerra a sessão se o `Cookie` trouxer `SIMUTSESS=<token>` de uma sessão viva; sem ela, nada é encerrado e a resposta é a mesma"
+          headers:
+            Location:
+              required: true
+              schema:
+                type: string
+                const: /login
+            Set-Cookie:
+              description: "SIMUTSESS=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict (expira o cookie)"
+              required: true
+              schema:
+                type: string
+
+  /api/perms:
+    get:
+      operationId: getPerms
+      tags: [Auth]
+      summary: Retorna usuário atual, permissões, versão e flag de troca de senha (`mc`)
+      responses:
+        "200":
+          description: Metadados da sessão autenticada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PermsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/force_chpass:
+    post:
+      operationId: forceChpass
+      tags: [Auth]
+      summary: Conclui a troca obrigatória de senha da sessão atual
+      description: |
+        Exige sessão autenticada com `mustChangePassword` pendente (`mc: 1`).
+        - **Em HTTP:** `p1` e `p2` devem ser o SHA-256 hex (64 chars) sobre os bytes Latin-1.
+        - **Em HTTPS:** `p1` e `p2` devem ser a senha em texto puro UTF-8 (>= 8 chars, ao menos
+          1 letra e 1 dígito, apenas caracteres <= U+00FF).
+        A sessão permanece válida após a troca.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [p1, p2]
+              properties:
+                p1:
+                  type: string
+                  minLength: 8
+                p2:
+                  type: string
+                  minLength: 8
+      responses:
+        "200":
+          description: Senha atualizada com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusOkResponse"
+        "400":
+          description: Payload inválido em HTTP ou senha fraca/divergente em HTTPS
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: Sem sessão ou conta sem troca de senha pendente
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: Forbidden
+        "500":
+          description: Falha ao gravar na flash (`save failed`); senha antiga preservada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          $ref: "#/components/responses/DisplayInUse"
+
+  /api/login_chpass:
+    post:
+      operationId: loginChpass
+      tags: [Auth]
+      summary: Troca voluntária de senha pré-autenticação (sem sessão)
+      description: |
+        Requer `nonce` de `GET /api/login_init`. Não abre sessão; após `200`, faça login
+        normalmente com a nova senha. Não envie credencial de sessão aqui: esta rota não está entre as
+        isentas da barreira de troca de senha, que lê a sessão de todo pedido `/api/*`. Se o pedido trouxer
+        o token de uma sessão viva (um `Cookie` com `SIMUTSESS=<token>` ou, sem nenhum `Cookie`,
+        `Authorization: Bearer <token>`) de uma conta com troca pendente, a resposta é `409`, antes desta rota.
+        - **Em HTTP:** `oldpass` e `newpass` vão em SHA-256 hex (64 chars, Latin-1).
+        - **Em HTTPS:** `oldpass` e `newpass` vão em texto puro UTF-8 (mesma política de força).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [user, oldpass, newpass, nonce]
+              properties:
+                user:
+                  type: string
+                  minLength: 1
+                  maxLength: 31
+                  x-max-bytes: 31
+                  description: "Até 31 bytes em UTF-8: o firmware conta bytes (`isValidName`, `strlen`), `maxLength` conta caracteres"
+                oldpass:
+                  type: string
+                  minLength: 1
+                newpass:
+                  type: string
+                  minLength: 8
+                nonce:
+                  type: string
+                  pattern: '^[0-9a-f]{32}$'
+      responses:
+        "200":
+          description: Senha alterada com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkTrueResponse"
+        "400":
+          description: "Campo ausente (`err: 1`) ou senha nova igual à atual (`err: 5`)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthError"
+        "401":
+          description: "Nonce inválido, senha nova fraca em HTTPS (`err: 1`) ou senha atual errada (`err: 2`)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthError"
+        "403":
+          description: "IP bloqueado (`err: 2` com `lockSec`)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthError"
+        "409":
+          $ref: "#/components/responses/PasswordChangeRequired"
+        "500":
+          description: Falha ao gravar na flash (`save failed`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/sec_status:
+    get:
+      operationId: getSecStatus
+      tags: [Users]
+      summary: Tabela de bloqueios de login por IP (`PERM_USER_MGR`)
+      responses:
+        "200":
+          description: Slots de bloqueio por IP ativos
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecStatusResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/PasswordChangeRequired"
+
+  /api/users:
+    get:
+      operationId: listUsers
+      tags: [Users]
+      summary: Lista contas de usuário ativas (`PERM_USER_MGR`)
+      description: |
+        Retorna as contas ativas (slots `0..31`, podendo conter lacunas). O campo `pin`
+        indica apenas se a conta possui PIN (nunca o valor) e é omitido em builds sem painel.
+      responses:
+        "200":
+          description: Lista de contas ativas
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UserAccount"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/PasswordChangeRequired"
+
+  /api/status:
+    get:
+      operationId: getStatus
+      tags: [Status]
+      summary: Identidade do aparelho, saúde, métricas e leituras atuais (`PERM_DASHBOARD`)
+      parameters:
+        - name: quiet
+          in: query
+          required: false
+          description: "`1` lê sem reiniciar o temporizador de hibernação (variante Air)"
+          schema:
+            type: string
+            enum: ["0", "1"]
+      responses:
+        "200":
+          description: Snapshot de estado do aparelho e sensores ativos
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/PasswordChangeRequired"
+
+  /api/config:
+    get:
+      operationId: getConfig
+      tags: [Config]
+      summary: Configuração geral, telemetria, 2ª linha, syslog e política de PIN (`PERM_SYS_CONFIG`)
+      description: |
+        Segredos como `t_key` retornam mascarados (ex.: `abcd***` ou `***`). Nunca reenvie
+        o valor mascarado em `commit_all` caso não queira alterá-lo — omita o campo.
+      responses:
+        "200":
+          description: Configuração completa persistida
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/PasswordChangeRequired"
+
+  /api/sensors:
+    get:
+      operationId: getSensors
+      tags: [Sensors]
+      summary: Catálogo de tipos e mapa completo dos 16 slots (`PERM_SYS_CONFIG`)
+      description: |
+        **Atenção:** esta rota responde `403 Forbidden` tanto para sessão sem `PERM_SYS_CONFIG`
+        quanto para requisição sem sessão (não retorna `401`). Consulte `GET /api/perms` ao
+        receber `403` para distinguir sessão expirada de falta de permissão.
+      responses:
+        "200":
+          description: Catálogo de drivers compilados e os 16 slots (`0..15`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SensorsResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/PasswordChangeRequired"
+
+  /api/alarms:
+    get:
+      operationId: getAlarms
+      tags: [Alarms]
+      summary: Limites por canal, estado de alarme e manutenção por slot ativo (`PERM_SYS_CONFIG`)
+      responses:
+        "200":
+          description: Lista de slots ativos com limites/manutenção e configuração de sons
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlarmsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/PasswordChangeRequired"
+
+  /api/commit_all:
+    post:
+      operationId: commitAll
+      tags: [Users, Sensors, Alarms, Config]
+      summary: Aplica alterações de usuários, slots, alarmes, manutenção e sistema
+      description: |
+        Exige ao menos um dos bits `PERM_SYS_CONFIG`, `PERM_NET_CONFIG` ou `PERM_USER_MGR`,
+        e valida a permissão específica de cada seção presente no payload (`sys`/`slots`/`calib`/`alarms`
+        → `PERM_SYS_CONFIG`; `net` → `PERM_NET_CONFIG`; `users` → `PERM_USER_MGR`).
+
+        O campo de formulário `_payload` deve conter uma string JSON de até **6.144 bytes**
+        em **UTF-8 direto** (sem escapes `\uXXXX`), seguindo o schema `CommitPayload`.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [_payload]
+              properties:
+                _payload:
+                  type: string
+                  minLength: 2
+                  maxLength: 6144
+                  x-max-bytes: 6144
+                  description: "JSON serializado conforme `CommitPayload`; até 6144 bytes (o firmware mede `String::length()`, bytes UTF-8, e responde `400` acima disso), enquanto `maxLength` conta caracteres"
+                _dry:
+                  type: string
+                  enum: ["0", "1"]
+                  description: "`1` simula sem gravar (aceita `sys`, `net`, `alarms`, `users`; não gera `creds`)"
+                _nosave:
+                  type: string
+                  enum: ["0", "1"]
+                  description: "`1` aplica apenas na RAM (aceita `sys`, `net`, `alarms`; retorna `409` se exigir reboot)"
+                _reboot:
+                  type: string
+                  enum: ["0", "1"]
+                  description: "`1` grava e força reinício mesmo se as mudanças aplicassem ao vivo"
+      responses:
+        "200":
+          description: Processado. Sempre verifique `rejected`, `reboot`, `reboot_for` e `creds`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommitResponse"
+        "400":
+          description: Payload ausente/inválido, conflito de GPIO/nome/hwId em `slots`, limite de alarme inválido ou seção não suportada em `_dry`/`_nosave`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: >-
+            Três corpos, que `error` e `section` distinguem. Sem nenhum dos bits da rota: `{"error":"Forbidden"}`. Sem o
+            bit de uma seção do `_payload`: `{"error":"Forbidden","section":"<seção>"}`, com a primeira seção recusada.
+            Aparelho sem licença ativa: `{"error":"License required","licensed":false,"verdict":"<nome>"}`, para
+            qualquer conta com sessão válida.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommitForbiddenError"
+        "409":
+          description: Troca de senha pendente (`/api/force_chpass`) ou `_nosave=1` com mudança que exige reinício
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommitConflictError"
+        "500":
+          description: Falha ao gravar na flash (`save failed`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: >-
+            Duas causas, que o header `Retry-After` distingue. **Com ele**, o painel físico está em uso
+            (< 5 s desde o último toque): repita depois do prazo. **Sem ele**, falta memória para a cópia
+            de ensaio de `_dry=1` ou `_nosave=1` (`no memory`): condição durável, não repita em laço.
+          headers:
+            Retry-After:
+              description: Segundos até tentar de novo; presente só com o painel em uso (`5`) e ausente em `no memory`
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                displayInUse:
+                  summary: Painel em uso (com `Retry-After`)
+                  value:
+                    error: Display in use. Retry shortly.
+                noMemory:
+                  summary: Sem memória para a cópia de ensaio (sem `Retry-After`)
+                  value:
+                    error: no memory
+
+  /api/action:
+    post:
+      operationId: executeAction
+      tags: [Actions, Sensors]
+      summary: Executa ações pontuais (`PERM_SYS_CONFIG`)
+      description: |
+        Executa uma operação identificada pelo parâmetro de query `op`:
+        - `reboot`: reinicia o aparelho (responde `200` antes de armar o reset)
+        - `tel_sync`: dispara envio imediato da telemetria
+        - `tel_reset`: rearma o cursor da telemetria
+        - `sensor_scan`: inicia varredura física nos GPIOs (`202` ou `200 {"busy":true}`)
+        - `scan_results`: consulta progresso ou resultado da varredura
+        - `sensor_wipe`: exige `slot=0..15`; atualiza `provisionEpoch` do slot para agora
+        - `sensor_accept`: exige `slot=0..15`; adota a ROM física do DS18B20 conectado no GPIO do slot
+      parameters:
+        - name: op
+          in: query
+          required: true
+          schema:
+            type: string
+            enum:
+              - reboot
+              - tel_sync
+              - tel_reset
+              - sensor_scan
+              - scan_results
+              - sensor_wipe
+              - sensor_accept
+        - name: slot
+          in: query
+          required: false
+          description: Obrigatório para `sensor_wipe` e `sensor_accept` (`0..15`)
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 15
+      responses:
+        "200":
+          description: Resultado da operação
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionResponse"
+        "202":
+          description: Varredura de sensores iniciada (`op=sensor_scan`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScanStartedResponse"
+        "400":
+          description: "`op` desconhecido ou `slot` ausente/fora de `0..15`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: Nenhuma sonda DS18B20 respondeu no GPIO (`op=sensor_accept`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: >-
+            Duas causas. Troca de senha pendente, em qualquer `op` (a barreira responde antes do tratador, com
+            `{"error":"Password change required","next":"/api/force_chpass"}`), ou slot que não é um DS18B20 ativo
+            (`op=sensor_accept`, `{"error":"notds18b20"}`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: ROM inválida / CRC falhou (`op=sensor_accept`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Falha ao gravar na flash (`save failed`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "501":
+          description: Driver DS18B20 não compilado nesta imagem (`op=sensor_accept`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: >-
+            Duas causas, que o header `Retry-After` distingue. **Com ele** (`op=reboot`), o painel físico
+            está em uso (< 5 s desde o último toque): repita depois do prazo. **Sem ele**, o módulo não
+            existe nesta imagem (`unavailable`, em `tel_sync`, `sensor_scan` e `scan_results`): condição
+            durável, não repita em laço.
+          headers:
+            Retry-After:
+              description: Segundos até tentar de novo; presente só com o painel em uso (`5`) e ausente em `unavailable`
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                displayInUse:
+                  summary: Painel em uso (com `Retry-After`)
+                  value:
+                    error: Display in use. Retry shortly.
+                unavailable:
+                  summary: Módulo ausente (sem `Retry-After`)
+                  value:
+                    error: unavailable
+
+  /api/calib:
+    post:
+      operationId: updateCalib
+      tags: [Sensors]
+      summary: Atualiza nomes, hwId ou curvas de calibração ao vivo (`PERM_CALIB`)
+      description: |
+        Recebe JSON cru (`Content-Type: application/json`, até 8.192 bytes) e aplica
+        **ao vivo, sem reiniciar**. Para sensores **DS18B20 pareados** (ROM não-zero),
+        esta é a única rota que persiste o novo `name` em `/calib.csv` para sobreviver
+        a reinícios.
+        Exige relógio sincronizado (`503` se NTP/manual não acertado) e possui limite
+        de taxa de **5 segundos** (`429` com `Retry-After: 5`).
+        Responde `403` mesmo quando chamado sem sessão.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CalibUpdateRequest"
+      responses:
+        "200":
+          description: Calibração/identidade gravada ao vivo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalibUpdateResponse"
+        "400":
+          description: Corpo vazio, `hwId` inválido ou pontos de calibração inválidos
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/PasswordChangeRequired"
+        "413":
+          description: Corpo acima de 8.192 bytes
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: Limite de taxa de 5 s atingido
+          headers:
+            Retry-After:
+              description: Segundos até o fim da janela de 5 s
+              required: true
+              schema:
+                type: integer
+                const: 5
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Falha ao gravar em `/calib.csv` ou na configuração
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: >-
+            Relógio não acertado (`NTP not synced`). Condição durável até o NTP sincronizar: esta
+            resposta não traz `Retry-After`, ao contrário do `429`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+webhooks:
+  alarmLineEvent:
+    post:
+      operationId: receiveAlarmLineEvent
+      tags: [Alarms]
+      summary: Eventos em tempo real da 2ª linha (SIMUT → Servidor)
+      description: |
+        Quando a 2ª linha de alarmes (`a_en`) está habilitada, o aparelho envia para `a_path`
+        (ou `t_path + /alarm`) os disparos, as normalizações e as falhas de sensor, o que o
+        operador faz no display (limite, bloqueio, silêncio) e a abertura e o fim de cada janela
+        de manutenção, venha ela do display, da API ou do prazo. Uma mudança de limite ou de
+        bloqueio feita pela API não vira evento.
+        **Qualquer HTTP `2xx` esvazia a fila em RAM**; qualquer outro status ou timeout
+        acima de **4 s** mantém a fila para retentativa (15 s / 30 s / 60 s).
+        Use o header `X-SIMUT-Cfg` para detectar mudanças feitas localmente no display
+        e disparar reconciliação de configuração.
+      security: []
+      parameters:
+        - name: X-SIMUT-Uid
+          in: header
+          required: true
+          description: Serial único da placa (chave primária do aparelho)
+          schema:
+            type: string
+        - name: X-SIMUT-Ver
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: X-SIMUT-Env
+          in: header
+          required: true
+          schema:
+            type: string
+        - name: X-SIMUT-Cfg
+          in: header
+          required: true
+          description: CRC-32 hex da configuração em RAM
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/AlarmLineEvent"
+      responses:
+        "200":
+          description: Evento(s) confirmados; o SIMUT remove os itens da fila em RAM
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: Token hexadecimal de 32 caracteres retornado no `Set-Cookie` (`SIMUTSESS`) do login.
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: SIMUTSESS
+      description: Cookie de sessão definido por `POST /api/login`.
+
+  responses:
+    Unauthorized:
+      description: Sem sessão ou sessão expirada
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: >-
+        Sessão válida sem a permissão exigida (`{"error":"Forbidden"}`), ou sem sessão em rotas como `/api/sensors`.
+        Num aparelho sem licença ativa, a rota fechada responde a qualquer conta com sessão válida
+        `{"error":"License required","licensed":false,"verdict":"<nome>"}`, antes de olhar as permissões.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ForbiddenError"
+    PasswordChangeRequired:
+      description: >-
+        A sessão é de uma conta com troca de senha pendente (`mc: 1` em `GET /api/perms`). A barreira do aparelho
+        responde `409` a toda rota `/api/*` fora das sete isentas, comparadas por igualdade exata: `/api/force_chpass`,
+        `/api/logout`, `/api/login`, `/api/login_init`, `/api/lang`, `/api/logcodes` e `/api/perms`. A resposta vem antes
+        de o pedido chegar ao tratador: conclua `POST /api/force_chpass` e repita. Deste contrato, só `login`,
+        `login_init`, `perms` e `force_chpass` são isentas; `lang` e `logcodes` não são operações dele, e `GET /logout`,
+        que não é `/api/*`, fica fora da barreira. Só conta como sessão o pedido que traz o token de uma sessão viva (um
+        `Cookie` com `SIMUTSESS=<token>` ou, sem nenhum `Cookie`, `Authorization: Bearer <token>`); sem ele a barreira
+        deixa o pedido passar.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PasswordChangeRequiredError"
+    DisplayInUse:
+      description: >-
+        Painel físico em uso (< 5 s desde o último toque). Condição passageira: o aparelho sempre envia
+        `Retry-After`; repita a chamada depois do prazo.
+      headers:
+        Retry-After:
+          description: Segundos até tentar de novo; o firmware envia `5`
+          required: true
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+
+    SectionForbiddenError:
+      type: object
+      required: [error, section]
+      additionalProperties: false
+      properties:
+        error:
+          type: string
+          const: Forbidden
+        section:
+          type: string
+          enum: [sys, slots, calib, alarms, net, users]
+          description: "A primeira seção do `_payload` que a conta não pode tocar, na ordem desta lista (`WebCommitSections.h`)"
+
+    PasswordChangeRequiredError:
+      type: object
+      required: [error, next]
+      additionalProperties: false
+      properties:
+        error:
+          type: string
+          const: Password change required
+        next:
+          type: string
+          const: /api/force_chpass
+
+    PermissionDeniedError:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error:
+          type: string
+          const: Forbidden
+
+    LicenseRequiredError:
+      type: object
+      required: [error, licensed, verdict]
+      additionalProperties: false
+      properties:
+        error:
+          type: string
+          const: License required
+        licensed:
+          type: boolean
+          const: false
+        verdict:
+          type: string
+          enum: [OK, MISSING, MALFORMED, WRONG_BOARD, BAD_SIG, REVOKED, UNKNOWN]
+          description: "Nome do veredito da licença: os seis que o firmware conhece e `UNKNOWN`"
+
+    ForbiddenError:
+      oneOf:
+        - $ref: "#/components/schemas/PermissionDeniedError"
+        - $ref: "#/components/schemas/LicenseRequiredError"
+
+    CommitForbiddenError:
+      description: >-
+        Corpo do `403` de `POST /api/commit_all`, que tem três formas fechadas e que se excluem: a conta sem nenhum dos
+        bits da rota (`{"error":"Forbidden"}`), a conta a quem falta o bit de uma seção do `_payload`
+        (`{"error":"Forbidden","section":"<seção>"}`) e o aparelho sem licença ativa (`License required`).
+      oneOf:
+        - $ref: "#/components/schemas/PermissionDeniedError"
+        - $ref: "#/components/schemas/SectionForbiddenError"
+        - $ref: "#/components/schemas/LicenseRequiredError"
+
+    OkTrueResponse:
+      type: object
+      required: [ok]
+      additionalProperties: false
+      properties:
+        ok:
+          type: boolean
+          const: true
+
+    StatusOkResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+
+    LoginInitResponse:
+      type: object
+      required: [nonce, locked, lockSec]
+      properties:
+        nonce:
+          type: string
+          pattern: '^[0-9a-f]{32}$'
+        locked:
+          type: boolean
+        lockSec:
+          type: integer
+          minimum: 0
+        name:
+          type: string
+          description: "Nome do aparelho. Sempre presente a partir do firmware v2.16.4-pro (2026-11-22); ausente nos anteriores (até a v2.16.3-pro), por isso fora de `required`"
+        serial:
+          type: string
+          description: "Serial único da placa (16 dígitos hexadecimais maiúsculos). Sempre presente a partir do firmware v2.16.4-pro (2026-11-22); ausente nos anteriores (até a v2.16.3-pro), por isso fora de `required`"
+
+    LoginSlotsFullError:
+      type: object
+      required: [ok, err, retryAfter]
+      properties:
+        ok:
+          type: boolean
+          const: false
+        err:
+          type: integer
+          const: 3
+        retryAfter:
+          type: integer
+          minimum: 1
+
+    LoginSuccessResponse:
+      type: object
+      required: [ok, redirect]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        redirect:
+          type: string
+          enum: ["/", "/force_chpass"]
+        token:
+          type: string
+          description: Presente apenas quando o header `Origin` coincide com a origem CORS configurada
+
+    AuthError:
+      type: object
+      required: [ok, err]
+      properties:
+        ok:
+          type: boolean
+          const: false
+        err:
+          type: integer
+          description: "1=entrada/nonce inválido, 2=credencial errada ou IP bloqueado, 3=vagas cheias, 5=senha nova igual à atual"
+          enum: [1, 2, 3, 5]
+        lockSec:
+          type: integer
+          minimum: 0
+
+    PermsResponse:
+      type: object
+      required: [user, perms, ntp, time, version, env, mc, lic, langCode, langName]
+      properties:
+        user:
+          type: string
+        perms:
+          type: integer
+          minimum: 0
+          maximum: 65535
+        ntp:
+          type: integer
+          enum: [0, 1]
+        time:
+          type: integer
+          minimum: 0
+        version:
+          type: string
+        env:
+          type: string
+        mc:
+          type: integer
+          enum: [0, 1]
+          description: "`1` quando há troca obrigatória de senha pendente"
+        lic:
+          type: integer
+          enum: [0, 1]
+        langCode:
+          type: string
+        langName:
+          type: string
+
+    SecStatusResponse:
+      type: object
+      required: [slots]
+      properties:
+        slots:
+          type: array
+          items:
+            type: object
+            required: [ip, fails, lockSec, ageSec]
+            properties:
+              ip:
+                type: string
+              fails:
+                type: integer
+                minimum: 0
+              lockSec:
+                type: integer
+                minimum: 0
+              ageSec:
+                type: integer
+                minimum: 0
+
+    UserAccount:
+      type: object
+      required: [id, name, perms]
+      properties:
+        id:
+          type: integer
+          minimum: 0
+          maximum: 31
+        name:
+          type: string
+          minLength: 1
+          maxLength: 15
+          x-max-bytes: 15
+          description: "Até 15 bytes em UTF-8 (`isValidName`, `strlen`), não 15 caracteres"
+        perms:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: "Bitmask: 0x0001 DASHBOARD, 0x0002 HISTORY, 0x0004 LOGS, 0x0008 SYS_CONFIG, 0x0010 NET_CONFIG, 0x0020 FILE_READ, 0x0040 FILE_UPLOAD, 0x0080 FILE_DELETE, 0x0100 USER_MGR, 0x0200 CALIB, 0x0400 ALARM_LIMITS, 0x0800 ALARM_BLOCK, 0x1000 MAINT; 0xFFFF FULL_ADMIN"
+        pin:
+          type: boolean
+          description: Indica se possui PIN configurado (omitido em imagens sem painel)
+
+    ChannelDecimalsMap:
+      type: object
+      properties:
+        temp:
+          type: integer
+          minimum: 0
+          maximum: 2
+        hum:
+          type: integer
+          minimum: 0
+          maximum: 1
+        press:
+          type: integer
+          minimum: 0
+          maximum: 1
+        lux:
+          type: integer
+          minimum: 0
+          maximum: 0
+
+    ChannelLimitsMap:
+      type: object
+      properties:
+        temp:
+          $ref: "#/components/schemas/LimitPair"
+        hum:
+          $ref: "#/components/schemas/LimitPair"
+        press:
+          $ref: "#/components/schemas/LimitPair"
+        lux:
+          $ref: "#/components/schemas/LimitPair"
+
+    LimitPair:
+      type: array
+      description: >-
+        Two bounds, [min, max]; in a request null keeps the stored bound. In a request the firmware reads each element
+        by its token, quoted or not (jsonLimitValue() hands it to parseFloatStrict(), WebJsonSlice.h and
+        SystemDefs_Validate.h): an optional sign, then digits and at most one dot, 15 digits at most. An exponent
+        (5.0E-4) or a 16th digit (0.30000000000000004) is a 400 "Alarm limit is not a number", which a schema cannot
+        express: both are valid JSON numbers. The device keeps each bound as a float.
+      minItems: 2
+      maxItems: 2
+      items:
+        type: ["number", "null"]
+
+    SensorTypeDescriptor:
+      type: object
+      required: [t, n, nv, ch, sn, pins]
+      properties:
+        t:
+          type: integer
+          enum: [1, 2, 3, 5]
+          description: "1=DS18B20, 2=DHT22, 3=BME280, 5=BMP280"
+        n:
+          type: string
+        nv:
+          type: integer
+          minimum: 1
+        ch:
+          type: integer
+          minimum: 1
+        sn:
+          type: boolean
+        pins:
+          type: array
+          items:
+            type: string
+
+    SensorSlotConfig:
+      type: object
+      required: [i, a, t, p, rom, hwId, name, al, lim, dec]
+      properties:
+        i:
+          type: integer
+          minimum: 0
+          maximum: 15
+        a:
+          type: boolean
+        t:
+          type: integer
+          enum: [0, 1, 2, 3, 5]
+        p:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items:
+            type: integer
+            minimum: 0
+            maximum: 255
+        rom:
+          type: string
+        hwId:
+          type: string
+        name:
+          type: string
+        al:
+          type: boolean
+        lim:
+          $ref: "#/components/schemas/ChannelLimitsMap"
+        dec:
+          $ref: "#/components/schemas/ChannelDecimalsMap"
+
+    SensorsResponse:
+      type: object
+      required: [nslot, npin, gmax, types, slots]
+      properties:
+        nslot:
+          type: integer
+          const: 16
+        npin:
+          type: integer
+          const: 4
+        gmax:
+          type: integer
+          const: 15
+        types:
+          type: array
+          items:
+            $ref: "#/components/schemas/SensorTypeDescriptor"
+        slots:
+          type: array
+          minItems: 16
+          maxItems: 16
+          items:
+            $ref: "#/components/schemas/SensorSlotConfig"
+
+    AlarmSensor:
+      type: object
+      required: [idx, name, type, gpio, has_hum, tmin, tmax, hmin, hmax, active, lim, maint]
+      properties:
+        idx:
+          type: integer
+          minimum: 0
+          maximum: 15
+        name:
+          type: string
+        type:
+          type: string
+        gpio:
+          type: integer
+          minimum: 0
+          maximum: 255
+        has_hum:
+          type: boolean
+        tmin:
+          type: number
+        tmax:
+          type: number
+        hmin:
+          type: number
+        hmax:
+          type: number
+        active:
+          type: boolean
+          description: Estado do alarme de limite (não indica se o sensor está ativo)
+        lim:
+          $ref: "#/components/schemas/ChannelLimitsMap"
+        maint:
+          type: integer
+          minimum: 0
+          description: Segundos restantes da janela de manutenção (`0` = fora)
+
+    AlarmsResponse:
+      type: object
+      required: [sensors, sounds]
+      properties:
+        sensors:
+          type: array
+          items:
+            $ref: "#/components/schemas/AlarmSensor"
+        sounds:
+          type: object
+          additionalProperties: true
+
+    StatusSensor:
+      type: object
+      required: [slot, gpio, id, name, type, ch, pc, pr, dec, val]
+      properties:
+        slot:
+          type: integer
+          minimum: -1
+          maximum: 15
+        gpio:
+          type: integer
+          minimum: 0
+          maximum: 255
+        id:
+          type: string
+          description: "`hwId` do sensor"
+        name:
+          type: string
+          description: Nome amigável exibido no painel
+        type:
+          type: string
+        ch:
+          type: integer
+        pc:
+          type: integer
+        pr:
+          type: string
+        dec:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: integer
+        val:
+          type: ["number", "string"]
+          description: Temperatura média ou `"Error"` / `"--"`
+        hum:
+          type: number
+        press:
+          type: number
+        pe:
+          type: integer
+          minimum: 0
+
+    StatusResponse:
+      type: object
+      required: [sys, metr, sensors]
+      properties:
+        sys:
+          type: object
+          required: [name, ver, env, uid, mac, cfg, uptime, ip, theme, heap_f, heap_t, heap_lb, fs_u, fs_t, time, ntp, pending, tel, hi, cap, feat, lic]
+          properties:
+            name:
+              type: string
+            ver:
+              type: string
+            env:
+              type: string
+            uid:
+              type: string
+            mac:
+              type: string
+            cfg:
+              type: string
+              pattern: '^[0-9A-Fa-f]{8}$'
+            uptime:
+              type: integer
+            rssi:
+              type: integer
+            link:
+              type: integer
+              enum: [0, 1]
+            ip:
+              type: string
+            theme:
+              type: integer
+            heap_f:
+              type: integer
+            heap_t:
+              type: integer
+            heap_lb:
+              type: integer
+            fs_u:
+              type: integer
+            fs_t:
+              type: integer
+            time:
+              type: integer
+            ntp:
+              type: integer
+              enum: [0, 1]
+            pending:
+              type: integer
+            tel:
+              type: integer
+              enum: [0, 1]
+            hi:
+              type: integer
+            cap:
+              type: integer
+              enum: [0, 1]
+            feat:
+              type: integer
+            lic:
+              type: integer
+              enum: [0, 1]
+            slot:
+              type: string
+              enum: ["A", "B", "-", "?"]
+            trial:
+              type: integer
+              enum: [0, 1]
+            reverted:
+              type: string
+          additionalProperties: true
+        metr:
+          type: object
+          additionalProperties: true
+        sensors:
+          type: array
+          items:
+            $ref: "#/components/schemas/StatusSensor"
+
+    ConfigResponse:
+      type: object
+      required: [name, tz, log, s_int, ntp_enabled, now_epoch, serial, sensors]
+      properties:
+        name:
+          type: string
+        tz:
+          type: integer
+          minimum: -12
+          maximum: 14
+        log:
+          type: boolean
+        res:
+          type: integer
+        s_int:
+          type: integer
+        t_transport:
+          type: integer
+        t_sec:
+          type: boolean
+        t_cert:
+          type: boolean
+        ntp_enabled:
+          type: boolean
+        now_epoch:
+          type: integer
+        pin_min:
+          type: integer
+          minimum: 4
+          maximum: 16
+        pin_max:
+          type: integer
+          minimum: 4
+          maximum: 16
+        pin_kb:
+          type: integer
+          enum: [1, 2, 3]
+          description: "Glifos por tecla no painel: 1 (máx 16), 2 (máx 12), 3 (máx 8)"
+        pin_alpha:
+          type: integer
+          enum: [0, 1]
+          description: "0=apenas dígitos (0-9), 1=alfanumérico maiúsculo (0-9A-Z)"
+        t_key:
+          type: string
+          description: Mascarado com `***`
+        serial:
+          type: string
+        sensors:
+          type: array
+          items:
+            type: object
+            required: [hwid, active, hum, press, dec]
+            properties:
+              hwid:
+                type: string
+              active:
+                type: boolean
+              hum:
+                type: boolean
+              press:
+                type: boolean
+              dec:
+                type: array
+                minItems: 3
+                maxItems: 3
+                items:
+                  type: integer
+      additionalProperties: true
+
+    UserActionAdd:
+      type: object
+      required: [type, name]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          const: add
+        name:
+          type: string
+          minLength: 1
+          maxLength: 15
+          x-max-bytes: 15
+          description: "1..15 bytes (UTF-8; `maxLength` conta caracteres e o firmware conta bytes), sem caracteres <32, '\"' ou '\\', não pode ser 'admin'"
+        perms:
+          type: integer
+          minimum: 0
+          maximum: 8191
+          description: "Opcional (padrão 0). Deve ser subconjunto da conta chamadora."
+        pin:
+          type: string
+          pattern: '^[0-9A-Z]{4,16}$'
+          description: "Opcional. Respeitar pin_min..pin_max e pin_alpha (sempre MAIÚSCULAS). Se inválido/duplicado, a conta entra sem PIN e 'users.pin' vai para rejected."
+
+    UserActionPin:
+      type: object
+      required: [type, id, pin]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          const: pin
+        id:
+          type: integer
+          minimum: 0
+          maximum: 31
+        pin:
+          type: string
+          pattern: '^([0-9A-Z]{4,16})?$'
+          description: "String vazia `\"\"` remove o PIN. Letras sempre em MAIÚSCULAS."
+
+    UserActionById:
+      type: object
+      required: [type, id]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [del, reset]
+        id:
+          type: integer
+          minimum: 1
+          maximum: 31
+          description: "`id: 0` (admin) não pode ser apagado nem resetado pela API."
+
+    UserAction:
+      oneOf:
+        - $ref: "#/components/schemas/UserActionAdd"
+        - $ref: "#/components/schemas/UserActionPin"
+        - $ref: "#/components/schemas/UserActionById"
+
+    SlotEditItem:
+      type: object
+      required: [i]
+      properties:
+        i:
+          type: integer
+          minimum: 0
+          maximum: 15
+        a:
+          type: boolean
+        t:
+          type: integer
+          enum: [0, 1, 2, 3, 5]
+        p:
+          type: array
+          minItems: 4
+          maxItems: 4
+          items:
+            type: integer
+            minimum: 0
+            maximum: 255
+        hwId:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,15}$'
+          description: "Chave técnica usada na telemetria; trate como imutável após instalado."
+        name:
+          type: string
+          minLength: 1
+          maxLength: 31
+          x-max-bytes: 31
+          description: "Nome amigável exibido no painel e na web (UTF-8 direto, sem \\uXXXX), até 31 bytes (não caracteres: `isValidName` usa `strlen`). Alterar reinicia o aparelho."
+        al:
+          type: boolean
+        lim:
+          $ref: "#/components/schemas/ChannelLimitsMap"
+        dec:
+          $ref: "#/components/schemas/ChannelDecimalsMap"
+
+    AlarmSensorEdit:
+      type: object
+      required: [idx]
+      properties:
+        idx:
+          type: integer
+          minimum: 0
+          maximum: 15
+        active:
+          type: boolean
+        temp:
+          $ref: "#/components/schemas/LimitPair"
+        hum:
+          $ref: "#/components/schemas/LimitPair"
+        press:
+          $ref: "#/components/schemas/LimitPair"
+        lux:
+          $ref: "#/components/schemas/LimitPair"
+        tmin:
+          type: ["number", "null"]
+        tmax:
+          type: ["number", "null"]
+        hmin:
+          type: ["number", "null"]
+        hmax:
+          type: ["number", "null"]
+        maint:
+          type: integer
+          minimum: 0
+          maximum: 2592000
+          description: "Duração em segundos a partir de agora (`0` encerra; máximo 30 dias)."
+
+    CommitPayload:
+      type: object
+      minProperties: 1
+      properties:
+        users:
+          type: object
+          required: [actions]
+          properties:
+            actions:
+              type: array
+              minItems: 1
+              maxItems: 16
+              items:
+                $ref: "#/components/schemas/UserAction"
+        slots:
+          type: object
+          required: [s]
+          properties:
+            s:
+              type: array
+              minItems: 1
+              maxItems: 16
+              items:
+                $ref: "#/components/schemas/SlotEditItem"
+        alarms:
+          type: object
+          properties:
+            sensors:
+              type: array
+              maxItems: 16
+              items:
+                $ref: "#/components/schemas/AlarmSensorEdit"
+            sounds:
+              type: object
+              additionalProperties: true
+        sys:
+          type: object
+          properties:
+            name:
+              type: string
+              minLength: 1
+              maxLength: 31
+              x-max-bytes: 31
+              description: "Nome do aparelho: até 31 bytes em UTF-8 (`isValidName`, `strlen`), não 31 caracteres"
+            pin_min:
+              type: integer
+              minimum: 4
+              maximum: 16
+            pin_kb:
+              type: integer
+              enum: [1, 2, 3]
+            pin_alpha:
+              type: integer
+              enum: [0, 1]
+          additionalProperties: true
+        net:
+          type: object
+          additionalProperties: true
+        calib:
+          type: object
+          additionalProperties: true
+
+    IssuedCredential:
+      type: object
+      required: [u, p]
+      properties:
+        u:
+          type: string
+        p:
+          type: string
+          description: Senha temporária de uso único (entregue apenas nesta resposta)
+
+    CommitResponse:
+      type: object
+      required: [status, reboot]
+      properties:
+        status:
+          type: string
+          enum: [ok, dry]
+        reboot:
+          type: boolean
+        saved:
+          type: boolean
+          description: Presente com `false` apenas quando `_nosave=1`
+        applied:
+          type: array
+          items:
+            type: string
+        reboot_for:
+          type: array
+          items:
+            type: string
+        rejected:
+          type: array
+          items:
+            type: string
+        creds:
+          type: array
+          items:
+            $ref: "#/components/schemas/IssuedCredential"
+        newPort:
+          type: integer
+          minimum: 1
+          maximum: 65535
+
+    CommitConflictError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+        next:
+          type: string
+          const: /api/force_chpass
+        reboot_for:
+          type: array
+          items:
+            type: string
+
+    ScanStartedResponse:
+      type: object
+      required: [started]
+      properties:
+        started:
+          type: boolean
+          const: true
+
+    ActionBusyResponse:
+      type: object
+      required: [busy]
+      additionalProperties: false
+      properties:
+        busy:
+          type: boolean
+          const: true
+
+    ScanProgressResponse:
+      type: object
+      required: [scanning, step, total, pin, bus, found]
+      additionalProperties: false
+      properties:
+        scanning:
+          type: boolean
+          const: true
+        step:
+          type: integer
+        total:
+          type: integer
+        pin:
+          type: integer
+        bus:
+          type: string
+        found:
+          type: integer
+
+    ScanFoundItem:
+      type: object
+      required: [pin, type, rom, name]
+      properties:
+        pin:
+          type: integer
+          minimum: 0
+          maximum: 255
+        type:
+          type: integer
+          enum: [1, 2, 3, 5]
+        rom:
+          type: string
+        name:
+          type: string
+        sda:
+          type: integer
+        scl:
+          type: integer
+
+    ScanResultsResponse:
+      type: object
+      required: [scanning, found]
+      additionalProperties: false
+      properties:
+        scanning:
+          type: boolean
+          const: false
+        found:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScanFoundItem"
+
+    SensorAcceptResponse:
+      type: object
+      required: [ok, epoch_moved]
+      additionalProperties: false
+      properties:
+        ok:
+          type: boolean
+          const: true
+        epoch_moved:
+          type: boolean
+
+    ActionResponse:
+      description: >-
+        Corpo do `200` de `POST /api/action`, por `op`: `{"ok":true}` (`reboot`, `tel_sync`, `tel_reset`,
+        `sensor_wipe`), `{"busy":true}` (`sensor_scan` com varredura em curso), o progresso (`scan_results` durante
+        a varredura), o resultado (`scan_results` depois dela) e `{"ok":true,"epoch_moved":<bool>}` (`sensor_accept`).
+        As cinco formas são fechadas e se excluem: `oneOf` exige que uma, e só uma, case.
+      oneOf:
+        - $ref: "#/components/schemas/OkTrueResponse"
+        - $ref: "#/components/schemas/ActionBusyResponse"
+        - $ref: "#/components/schemas/ScanProgressResponse"
+        - $ref: "#/components/schemas/ScanResultsResponse"
+        - $ref: "#/components/schemas/SensorAcceptResponse"
+
+    CalibSensorEdit:
+      type: object
+      properties:
+        slot:
+          type: integer
+          minimum: 0
+          maximum: 15
+        gpio:
+          type: integer
+          minimum: 0
+          maximum: 15
+        name:
+          type: string
+          minLength: 1
+          maxLength: 31
+          x-max-bytes: 31
+          description: "Até 31 bytes em UTF-8; em `/api/calib` o firmware corta o excedente (`jsonExtractCStr`) em vez de recusar, e `maxLength` conta caracteres"
+        hwId:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{1,15}$'
+        refs:
+          type: object
+          additionalProperties:
+            type: number
+        cal:
+          type: object
+          additionalProperties: true
+
+    CalibUpdateRequest:
+      type: object
+      required: [sensors]
+      properties:
+        sensors:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            $ref: "#/components/schemas/CalibSensorEdit"
+
+    CalibUpdateResponse:
+      type: object
+      required: [ok, version]
+      properties:
+        ok:
+          type: boolean
+          const: true
+        version:
+          type: integer
+          minimum: 0
+
+    AlarmLineEvent:
+      type: object
+      required: [ts, id, seq]
+      properties:
+        ts:
+          type: integer
+          minimum: 0
+        id:
+          type: string
+          description: "`<prefixo><hwId>`, ex.: `tSTM0009`"
+        seq:
+          type: integer
+          minimum: 1
+        val:
+          type: number
+        alarm:
+          type: string
+          enum: [alarm, alarm_sil, alarm_off, alarm_on, alarm_lim]
+        err:
+          type: string
+          enum: [err, err_sil, err_off]
+        maint:
+          type: string
+          enum: [maint_on, maint_off]
+        lo:
+          type: number
+        hi:
+          type: number
+        until:
+          type: integer
+          minimum: 0
+        user:
+          type: string

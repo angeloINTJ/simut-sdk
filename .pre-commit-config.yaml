@@ -1,0 +1,45 @@
+# Pre-commit hooks — instale com: pip install pre-commit && pre-commit install
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: mixed-line-ending
+      - id: detect-private-key
+      - id: check-added-large-files
+        args: ["--maxkb=1024"]
+
+  - repo: local
+    hooks:
+      - id: simut-sdk-secrets
+        name: no tracked secrets (with selftest mutants)
+        entry: python3 tools/scan_secrets.py --selftest
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: simut-sdk-openapi
+        name: OpenAPI 3.1 contract + mutants
+        entry: python3 tools/check_openapi_mutants.py
+        language: system
+        pass_filenames: false
+        files: ^(openapi/|tools/check_openapi_mutants\.py)
+
+      - id: simut-sdk-docs
+        name: docs Living/Snapshot index and links
+        entry: python3 tools/check_docs_index.py --selftest
+        language: system
+        pass_filenames: false
+        files: ^(.*\.md|docs/.*|tools/check_docs_index\.py)$
+
+      - id: simut-sdk-python-quality
+        name: Python lint (ruff) + typing (mypy)
+        entry: python3 tools/check_python_quality.py --selftest
+        language: system
+        pass_filenames: false
+        files: \.py$

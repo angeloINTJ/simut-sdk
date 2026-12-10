@@ -1,0 +1,35 @@
+# Java / Maven / Gradle
+target/
+build/
+.gradle/
+*.class
+*.jar
+*.war
+
+# Python
+__pycache__/
+.venv/
+*.pyc
+.pytest_cache/
+
+# Node
+node_modules/
+
+# IDE & OS
+.idea/
+.vscode/
+*.iml
+.env
+.DS_Store
+
+# Chaves e keystores: nunca versionar (as mesmas extensões que tools/scan_secrets.py recusa)
+*.p8
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.der
+
+# Worktrees temporários do Claude Code (agentes em paralelo): nunca versionar
+.claude/worktrees/

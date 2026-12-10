@@ -1,0 +1,96 @@
+# SIMUT Java SDK (`io.github.angelointj:simut-sdk`)
+
+Biblioteca cliente em **Java puro (sem dependências externas)**, compilada em bytecode Java 17+ para rodar nativamente em **Java 21** e **Tomcat 11** (`WEB-INF/lib`).
+
+## O que ela resolve
+
+- **Serialização por aparelho:** `ReentrantLock` garante 1 requisição por vez por placa.
+- **Autenticação automática:** 2 passos (`nonce` + SHA-256 em Latin-1), uso exclusivo de `Authorization: Bearer` (sem conflito com `Cookie`), relogin transparente em `401` (e no `403` do `/api/sensors`) e retry automático no `503 Display in use` (o retry dorme segurando o lock daquela placa, então outras threads do mesmo aparelho aguardam; `close()` acorda esse sono e a chamada termina com `SimutException`).
+- **Usuários, PIN e senhas:** criação com entrega única da senha temporária (`CreatedUser`), validação contra a política ativa (`PinPolicy`, normalizando letras do PIN para maiúsculas), atualização de permissões (`del` + `add` pré-validado com `_dry=1` para não perder a conta em caso de rejeição) e troca de senha consciente de HTTP vs. HTTPS.
+- **Segurança:** `toString()` de `SimutConfig`, `CreatedUser` e `IssuedCredential` mascara senhas (`***`); parser JSON estrito (RFC 8259, profundidade máxima 64); validação local da nova senha; `SimutConfig` rejeita esquema, host, path e user-info inválidos.
+- **Sensores, alarmes e equalização:** leitura unificada de slots + manutenção, edição ao vivo de limites/manutenção, renomeação em lote com espera automática de reboot e `SimutClientRegistry` com `HttpClient` compartilhado (suporte a centenas/milhares de aparelhos e `SSLContext` customizado) e sincronização assíncrona por `X-SIMUT-Cfg`: chamadas com o mesmo CRC compartilham a coleta em andamento, e um CRC diferente enfileira **uma** coleta de seguimento (a em andamento pode ter lido a placa antes da mudança).
+
+## Build e testes locais
+
+### Com Maven
+```bash
+mvn -f java/pom.xml package
+```
+O Maven precisa de um JDK completo, com `javac`: o do ambiente suportado é o 21 (no Ubuntu, `sudo apt install openjdk-21-jdk`), e o 17 também compila. Se o `java` padrão da máquina for só um JRE (por exemplo `openjdk-25-jre`), o build para com `release version 17 not supported`: aponte `JAVA_HOME` para o JDK, como em `JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 mvn -f java/pom.xml package`. O `pom.xml` compila com `-Xlint:all -Werror`, as mesmas flags de `build_and_test.sh`, então um aviso reprova os dois caminhos.
+
+### Sem Maven (usando apenas JDK + simulador local)
+```bash
+bash java/build_and_test.sh
+```
+Gera `java/target/simut-sdk-0.1.0.jar`, sobe o [`simulator/simut_sim.py`](../simulator/simut_sim.py) e executa a suíte de integração completa.
+
+---
+
+## Uso no Tomcat 11 (Java 21)
+
+Inicialize **um único `SimutClientRegistry`** no ciclo de vida da aplicação web usando **Virtual Threads** do Java 21, e encerre no undeploy para chamar `GET /logout` em todos os aparelhos:
+
+```java
+import io.github.angelointj.simut.SimutClientRegistry;
+import io.github.angelointj.simut.model.SimutConfig;
+import jakarta.servlet.ServletContextEvent;
+import jakarta.servlet.ServletContextListener;
+import jakarta.servlet.annotation.WebListener;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@WebListener
+public class SimutBootstrap implements ServletContextListener {
+    private ExecutorService executor;
+    private SimutClientRegistry registry;
+
+    @Override
+    public void contextInitialized(ServletContextEvent sce) {
+        executor = Executors.newVirtualThreadPerTaskExecutor();
+        registry = new SimutClientRegistry(executor);
+        // Registre os aparelhos cadastrados no PostgreSQL:
+        // registry.register(uid, SimutConfig.http(ip, "servidor", servicePass));
+        sce.getServletContext().setAttribute("simutRegistry", registry);
+    }
+
+    @Override
+    public void contextDestroyed(ServletContextEvent sce) {
+        if (registry != null) {
+            registry.close(); // logout em todos os aparelhos
+        }
+        if (executor != null) {
+            executor.shutdown(); // o registry não encerra um executor que recebeu de fora
+        }
+    }
+}
+```
+
+### Exemplos rápidos
+
+```java
+SimutClient simut = registry.get(uid);
+
+// 1. Criar usuário de painel com PIN (conta de serviço deve ter perms=7433)
+CreatedUser novo = simut.createUser("joao", SimutPermissions.PANEL_OPERATOR, "482913");
+// Entregue novo.temporaryPassword() uma única vez ao usuário
+
+// 2. Listar sensores (slots + limites + manutenção restante)
+List<SimutSensor> sensores = simut.listSensors();
+
+// 3. Alterar limites de alarme e manutenção ao vivo (sem reboot)
+simut.updateAlarms(List.of(
+    AlarmLimitsUpdate.forSlot(0).temp(2.0, 8.0).active(true).maintSeconds(3600).build()
+));
+
+// 4. Renomear sensores:
+//    - DS18B20 pareados (ROM != 0): use renameSensorsLive (/api/calib, PERM_CALIB) -> aplica ao vivo e persiste após reboot
+simut.renameSensorsLive(Map.of(0, "Câmara Fria 1"));
+//    - Demais sensores (DHT22/BMP280/etc.): renameSensors via slots reinicia 1 única vez e reconecta
+simut.renameSensors(Map.of(1, "Antecâmara"), true);
+
+// 5. Equalização Display -> Servidor no endpoint que recebe a telemetria (X-SIMUT-Cfg)
+registry.syncIfConfigChangedAsync(uid, incomingCfgHeader, lastCfgInPostgres, snapshot -> {
+    // Atualizar simut_sensors e simut_users no PostgreSQL e gravar snapshot.status().cfgCrc() como last_cfg_crc
+    // (o que a placa tinha quando foi lida), não incomingCfgHeader
+});
+```

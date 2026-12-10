@@ -1,0 +1,22 @@
+services:
+  simut-1:
+    build: .
+    ports:
+      - "127.0.0.1:18081:18080"
+    environment:
+      SIMUT_UID: "SIMU000000000001"
+      SIMUT_NAME: "simut-camara-1"
+      SIMUT_ENV: "releasetwo"
+      SIMUT_SERVICE_PASS: "servidor1234"
+      SIMUT_ADMIN_PASS: "admin1234"
+
+  simut-2:
+    build: .
+    ports:
+      - "127.0.0.1:18082:18080"
+    environment:
+      SIMUT_UID: "SIMU000000000002"
+      SIMUT_NAME: "simut-camara-2"
+      SIMUT_ENV: "releasetwo"
+      SIMUT_SERVICE_PASS: "servidor1234"
+      SIMUT_ADMIN_PASS: "admin1234"

@@ -1,0 +1,59 @@
+# OpenAPI — Contrato da API do SIMUT
+
+Especificação **OpenAPI 3.1** ([`simut-api.yaml`](simut-api.yaml)) focada nas rotas usadas pela integração entre servidor e aparelhos SIMUT.
+
+## Como validar localmente
+
+Requer Python 3 com `pyyaml` e `jsonschema`:
+
+```bash
+python3 openapi/validate_openapi.py
+```
+
+O validador aplica 50 regras e lista todos os achados (não para no primeiro); sai `0` sem achados, `1` com achados e `2` se não conseguiu ler o arquivo. Entre elas:
+- estrutura OpenAPI `3.1.x`, YAML sem chave repetida em nenhum nível, só chaves válidas (ou `x-*`) na raiz, em Path Item, Operation, Parameter, RequestBody, Response, MediaType e Header, `operationId`s únicos, `summary`, parâmetros com `name` e `in` válido, e códigos de resposta (`100`..`599`, `1XX`..`5XX` ou `default`) com `description`;
+- inventário das 16 operações esperadas (remover uma rota reprova) e dos status e cabeçalhos de resposta de cada uma, com o `required` do cabeçalho: remover o `409` de `commit_all`, o `429` de `/api/calib` ou o `Retry-After` do `429` de `login_init` reprova;
+- toda rota `/api/*` do contrato fora das quatro isentas da barreira de troca de senha (`login`, `login_init`, `perms`, `force_chpass`; o firmware isenta sete, e `/api/logout`, `/api/lang` e `/api/logcodes` não são operações deste contrato) documenta o `409` com o corpo real;
+- parâmetros de template `{x}` declarados com `in: path` e `required: true`; requisitos de `security` apontando para esquemas existentes;
+- resolução de todo `$ref` interno e tipo do alvo (schema só aponta para `components/schemas`);
+- todo schema, de `components` ou inline (116 nós), válido em JSON Schema 2020-12 e só com palavras-chave do JSON Schema 2020-12, da OAS 3.1 ou `x-*` (`requird` e `maxLenght` reprovam);
+- amostras positivas (49, os corpos reais do firmware) e negativas (75) para os limites de segurança: teto de `perms <= 8191`, `slot <= 15`, `hwId`, PIN maiúsculo, janela `maint <= 30 dias`, `id` 0 (admin) que a API não apaga nem reseta, no máximo 16 itens por lista, enums, `const`, campos obrigatórios, corpos fechados das nove respostas de forma fixa (sem propriedade a mais), e os três corpos do `403` de `commit_all` apontados para a resposta da operação e limites em bytes (`x-max-bytes`), os oito do contrato (nomes e `_payload`), cada um com uma amostra exatamente no limite e outra 1 byte acima. Três deles estão em corpos de pedido inline (`user` de `login` e de `login_chpass`, `_payload` de `commit_all`), que não têm nome em `components`: a amostra aponta para o `requestBody` da operação.
+
+Cada regra tem mutantes em [`tools/check_openapi_mutants.py`](../tools/check_openapi_mutants.py) (330 mutantes atribuídos à regra certa e 23 controles, medidos em 2026-12-09): remover qualquer regra do validador faz esse portão reprovar. A tabela dos oito `x-max-bytes` gera os mutantes que apagam, baixam 1 byte e sobem 1 byte cada limite, e a das nove respostas fechadas gera um mutante por restrição (fechamento, cada campo obrigatório, cada constante, cada enum); o portão reprova se a spec ganhar uma restrição que a tabela não lista.
+
+## Como usar o contrato
+
+- **Visualização / testes manuais:** importe `openapi/simut-api.yaml` no Swagger Editor, Redocly, Insomnia, Postman ou no cliente HTTP do IntelliJ IDEA.
+- **Referência para o backend Java 21:** os schemas `CommitPayload`, `CommitResponse`, `UserAccount`, `SensorsResponse`, `AlarmsResponse`, `StatusResponse` e `AlarmLineEvent` definem os modelos exatos de entrada/saída.
+
+## Matriz rápida de rotas e permissões
+
+| Método e Rota | Permissão | Observação principal |
+|---|---|---|
+| `GET /api/login_init` | Pública | Entrega `nonce` (60 s, 1 tentativa) e `locked`/`lockSec` |
+| `POST /api/login` | Pública | `pass` sempre em SHA-256 hex (Latin-1); destino vem em `redirect` |
+| `GET /logout` | Pública / Token | `204` com qualquer `Authorization` sem `Cookie`; `302` com `Cookie` ou sem nenhum dos dois cabeçalhos |
+| `GET /api/perms` | Sessão | Retorna `perms` e `mc: 1` se houver troca de senha pendente |
+| `POST /api/force_chpass` | Sessão (`mc=1`) | HTTP = SHA-256 hex Latin-1; HTTPS = texto puro UTF-8 |
+| `POST /api/login_chpass` | Pública + `nonce` | Troca voluntária pré-auth; mesma regra HTTP vs. HTTPS |
+| `GET /api/sec_status` | `PERM_USER_MGR` | Tabela de bloqueios de login por IP |
+| `GET /api/users` | `PERM_USER_MGR` | Lista contas ativas (`id`, `name`, `perms`, `pin`) |
+| `GET /api/status` | `PERM_DASHBOARD` | Identidade (`uid`, `ver`, `cfg`), métricas e leituras |
+| `GET /api/config` | `PERM_SYS_CONFIG` | Inclui política de PIN (`pin_min`, `pin_max`, `pin_kb`, `pin_alpha`) |
+| `GET /api/sensors` | `PERM_SYS_CONFIG` | Catálogo de tipos e 16 slots (`403` também sem sessão) |
+| `GET /api/alarms` | `PERM_SYS_CONFIG` | Limites, alarme ativo (`active`) e `maint` restante |
+| `POST /api/commit_all` | `SYS_CONFIG` / `NET_CONFIG` / `USER_MGR` | `_payload` form-urlencoded (<= 6144 B); sempre ler `rejected` |
+| `POST /api/calib` | `PERM_CALIB` | JSON cru (`application/json`); renomeia DS18B20 pareados ao vivo (sem reboot) e persiste em `/calib.csv` |
+| `POST /api/action` | `PERM_SYS_CONFIG` | `reboot`, `tel_sync`, `tel_reset`, `sensor_scan`, `scan_results`, `sensor_wipe`, `sensor_accept` |
+| Webhook `alarmLineEvent` | — (Outbound) | `POST` do SIMUT com `X-SIMUT-Uid` e `X-SIMUT-Cfg` |
+
+## Cuidados essenciais na implementação
+
+1. **Uma requisição por vez por aparelho:** serialize chamadas por `uid`.
+2. **Não envie `\uXXXX`:** o firmware grava escapes Unicode literalmente; envie UTF-8 direto.
+3. **Não misture `Cookie` com `Bearer`:** se houver header `Cookie`, o aparelho ignora `Authorization: Bearer`.
+4. **`503` com e sem `Retry-After`:** só o `503` do painel em uso traz `Retry-After` (transitório; repita depois). `no memory` no `commit_all`, `unavailable` no `/api/action` e `NTP not synced` no `/api/calib` vêm sem ele: são condições duradouras e não adianta repetir.
+5. **Renomear sensor reinicia o aparelho:** alterações em `slots.s[].name` retornam `"reboot": true, "reboot_for": ["slots"]`. Agrupe renomeações num único `commit_all`.
+6. **`409 Password change required` em qualquer rota `/api/*`:** a sessão de uma conta com troca de senha pendente (`mc: 1`) recebe `{"error":"Password change required","next":"/api/force_chpass"}` em toda rota `/api/*` fora das sete que o firmware isenta (`/api/force_chpass`, `/api/logout`, `/api/login`, `/api/login_init`, `/api/lang`, `/api/logcodes` e `/api/perms`; deste contrato, `login`, `login_init`, `perms` e `force_chpass`), em qualquer `op` de `/api/action` e também em `login_chpass`, que é pública mas passa pela barreira quando o pedido traz o token de uma sessão viva: um `Cookie` com `SIMUTSESS=<token>` ou, sem nenhum `Cookie`, `Authorization: Bearer <token>`. Um `Cookie` sem esse token ou um `Authorization` de outro esquema não conta; ainda assim, não envie credencial de sessão nessa rota. Conclua `POST /api/force_chpass` e repita.
+7. **`403` tem dois corpos (e `commit_all` uma variante):** `{"error":"Forbidden"}` (sem a permissão, ou sem sessão em `/api/sensors` e `/api/calib`) e, num aparelho sem licença ativa, `{"error":"License required","licensed":false,"verdict":"<nome>"}` para qualquer conta com sessão válida em toda rota fechada (`perms`, `status` e `force_chpass` seguem abertas). Distinga os dois pelo campo `error`. No `commit_all`, a recusa de uma seção do `_payload` é `{"error":"Forbidden","section":"<seção>"}`, com a primeira seção que a conta não pode tocar (`sys`, `slots`, `calib`, `alarms`, `net` ou `users`): em `Forbidden`, a presença de `section` separa a recusa da seção da recusa de entrada.
+8. **Nomes se medem em bytes, não em caracteres:** o firmware recusa o nome de conta acima de 15 bytes e o de slot, de aparelho e de login acima de 31 (`isValidName` usa `strlen`); o `_payload`, acima de 6144 bytes. `maxLength` conta caracteres e só barra o excesso óbvio: com acentos, confira `len(texto.encode("utf-8"))` (o contrato registra o limite em `x-max-bytes`).
