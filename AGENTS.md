@@ -40,3 +40,15 @@ O escopo foi definido pelo mantenedor; o [`README.md`](README.md#escopo-de-supor
 - **Ambiente:** um só, Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL, com o front React / TypeScript (Node.js 20+) falando só com o backend. Outro ambiente só entra depois de provado como este: exemplo que roda nele, verificação registrada em [`docs/VERIFICATION.md`](docs/VERIFICATION.md) e linha na tabela de compatibilidade.
 - **Natureza:** cortesia gratuita (MIT) para quem integra aparelhos com o simut-pro, que é de código fechado (ver §3).
 - **Versão nova do simut-pro é trabalho do SDK:** compare a API da versão nova com a anterior; atualize contrato, simulador, SDK e documentação; rode a bancada numa placa; registre a versão testada em `docs/VERIFICATION.md` e na tabela do README; publique uma versão nova do SDK com a mudança no [`CHANGELOG.md`](CHANGELOG.md). Em 0.x, uma versão menor pode mudar a API, e o CHANGELOG diz o que muda para quem chama o SDK.
+
+## 5. Publicar uma versão
+
+O workflow [`release.yml`](.github/workflows/release.yml) publica a versão quando a tag `vX.Y.Z` chega ao GitHub. Antes da tag, na `main`:
+
+1. Troque a versão em todo lugar que `git grep -n '<versão anterior>'` achar fora do CHANGELOG e do VERIFICATION (o `<version>` e o `<scm><tag>` do `java/pom.xml`, o `info.version` do contrato, o nome do JAR nos scripts e na documentação), ponha a data da release em `project.build.outputTimestamp` e feche a entrada do [`CHANGELOG.md`](CHANGELOG.md) com a data: o `tools/release_notes.py` tira dela o texto da release.
+2. Rode os portões no commit (aqui e no GitHub) e, se o código mudou desde a última bancada, a bancada numa placa, registrada no [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
+3. Crie a tag no commit da `main` e envie só ela: `git tag -a vX.Y.Z -m "simut-sdk X.Y.Z"` e `git push origin vX.Y.Z`.
+
+O workflow confere a tag contra o `pom.xml`, roda os portões, assina o pacote e o envia ao Central Portal, que o valida e o deixa esperando: o mantenedor confere a implantação no portal e aperta **Publish**, porque uma versão no Maven Central nunca se apaga nem se troca. Em seguida ele cria a release no GitHub com os mesmos JARs, as assinaturas, o `SHA256SUMS` e a atestação de procedência.
+
+Os segredos do repositório (Settings → Secrets and variables → Actions) são só do mantenedor e nunca entram no repositório: `MAVEN_CENTRAL_USERNAME` e `MAVEN_CENTRAL_PASSWORD` (o token gerado no Central Portal), `MAVEN_GPG_KEY` (a chave privada de assinatura, em ASCII armor) e `MAVEN_GPG_PASSPHRASE`. A chave pública correspondente fica num servidor de chaves (`keyserver.ubuntu.com` ou `keys.openpgp.org`), onde o Central confere as assinaturas.

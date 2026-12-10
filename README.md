@@ -56,10 +56,11 @@ Cada [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz 
 ## Validação local (CI completo)
 
 ```bash
+python3 -m pip install -r tools/requirements-ci.txt   # PyYAML e jsonschema, uma vez
 python3 tools/ci_local.py
 ```
 
-Os portões rodam com um JDK 21, o Java do ambiente suportado: o `ci_local.py` procura um em `SIMUT_JDK21_HOME`, `JAVA_HOME`, no `javac` do `PATH`, em `/usr/lib/jvm`, no SDKMAN e em `~/.local/opt`, e sem ele a rodada reprova (no Ubuntu, `sudo apt install openjdk-21-jdk`).
+Os 11 portões rodam com um JDK 21, o Java do ambiente suportado: o `ci_local.py` procura um em `SIMUT_JDK21_HOME`, `JAVA_HOME`, no `javac` do `PATH`, em `/usr/lib/jvm`, no SDKMAN e em `~/.local/opt`, e sem ele a rodada reprova (no Ubuntu, `sudo apt install openjdk-21-jdk maven`). O portão 10 usa o Maven: ele confere que o build de release sai igual byte a byte e que o exemplo compila. O GitHub Actions roda o mesmo `ci_local.py` a cada push ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)), e uma tag `v*` publica a versão ([`.github/workflows/release.yml`](.github/workflows/release.yml)).
 
 ## Governança e Licença
 
