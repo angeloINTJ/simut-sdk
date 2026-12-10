@@ -4,7 +4,9 @@ import io.github.angelointj.simut.SimutException.SimutApiException;
 import io.github.angelointj.simut.SimutException.SimutBusyException;
 import io.github.angelointj.simut.model.AlarmLimitsUpdate;
 import io.github.angelointj.simut.model.ChannelLimit;
+import io.github.angelointj.simut.model.CommitResult;
 import io.github.angelointj.simut.model.CreatedUser;
+import io.github.angelointj.simut.model.DeviceStatus;
 import io.github.angelointj.simut.model.ScanFoundSensor;
 import io.github.angelointj.simut.model.SimutConfig;
 import io.github.angelointj.simut.model.SimutUser;
@@ -30,11 +32,14 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
@@ -50,7 +55,9 @@ import java.util.function.BooleanSupplier;
 /**
  * Client behaviour against a scripted fake device (JDK {@link HttpServer}): the answers that are hard to obtain
  * from the simulator on demand (503 without Retry-After, {@code reboot:true} in a dry run) and the requests the
- * client must NOT send. Every case here failed on the code before its fix (see CHANGELOG).
+ * client must NOT send. Every case here failed on the code before its fix (see CHANGELOG), except the ones whose comment
+ * names a mutant: a review changed the client by hand and every suite still passed, so those pass on the code as it is
+ * and fail on that change.
  */
 public final class SimutClientBehaviorTest {
 
@@ -60,6 +67,10 @@ public final class SimutClientBehaviorTest {
         testDryRunWithRebootKeepsTheSession();
         testPersistent503IsNotRetriedAndNotReportedAsBusy();
         testTransient503IsRetriedAndReportedAsBusy();
+        testBusyRetryOfTheFormPathWaitsForTheRetryAfterOfTheDevice();
+        testBusyRetryOfTheJsonPathWaitsForTheRetryAfterOfTheDevice();
+        testExpiredSessionOnTheFormPathIsRenewedOnceAndTheRequestResent();
+        testExpiredSessionOnTheJsonPathIsRenewedOnceAndTheRequestResent();
         testClosedClientNeverLogsInAgain();
         testHugeTimeoutsDoNotOverflow();
         testConfigRejectsNonPositiveDurations();
@@ -90,6 +101,7 @@ public final class SimutClientBehaviorTest {
         testScanWithAnEnormousTimeoutStillWaitsForItsTurn();
         testScanSensorsWithANonPositiveTimeoutIsRefusedBeforeAnyRequest();
         testScanSensorsPollsAtLeastOnceWhateverItsTimeout();
+        testCrcThatDiffersOnlyInCaseIsTheCrcAlreadyKnown();
         testNewerCrcDuringASyncQueuesOneFollowUp();
         testFollowUpIsNotHeldBackByTheCooldown();
         testQueuedFollowUpFailsWhenTheClientIsDropped();
@@ -97,6 +109,10 @@ public final class SimutClientBehaviorTest {
         testRefusedTaskFailsItsFutureAndLeavesNothingInFlight();
         System.out.println("ALL JAVA CLIENT BEHAVIOUR TESTS PASSED.");
     }
+
+    /** The bodies the simulator gives to a 401 and to a busy 503. */
+    private static final String UNAUTHORIZED = "{\"error\":\"Unauthorized\"}";
+    private static final String DISPLAY_IN_USE = "{\"error\":\"Display in use. Retry shortly.\"}";
 
     /** Minimal scripted device: login flow, logout, and per-path canned answers with request counters. */
     private static final class FakeDevice implements AutoCloseable {
@@ -141,6 +157,10 @@ public final class SimutClientBehaviorTest {
         volatile String usersBody = "[{\"id\":1,\"name\":\"server\",\"perms\":7945}]";
         volatile String sensorsBody = "{\"types\":[],\"slots\":[]}";
         volatile String alarmsBody = "{\"sensors\":[]}";
+        /** Answers queued for a path (see {@link #script}): served one per request, in order, before the path's normal answer. */
+        private final Map<String, Deque<Scripted>> scripts = new ConcurrentHashMap<>();
+        /** What /api/status, /api/commit_all and /api/calib received, answered from a script or not, in arrival order. */
+        private final List<Received> arrivals = Collections.synchronizedList(new ArrayList<>());
         /** Accounts (id to name) as users.actions leaves them. */
         final Map<Integer, String> accounts = Collections.synchronizedMap(new TreeMap<>(Map.of(1, "server", 3, "ana")));
         private int nextAccountId = 4;
@@ -181,6 +201,9 @@ public final class SimutClientBehaviorTest {
                 Map<String, String> form = readForm(ex);
                 String payload = form.getOrDefault("_payload", "");
                 lastPayload = payload;
+                if (answeredByScript(ex, payload)) {
+                    return;
+                }
                 if (payload.contains("\"actions\"")) {
                     send(ex, 200, applyUsersActions(payload, "1".equals(form.get("_dry"))), null);
                 } else {
@@ -201,6 +224,9 @@ public final class SimutClientBehaviorTest {
                 configStatus == 200 ? "{\"pin_min\":4,\"pin_max\":8,\"pin_kb\":3,\"pin_alpha\":0}" : "{\"error\":\"Forbidden\"}", null));
             server.createContext("/api/status", ex -> {
                 statusReads.incrementAndGet();
+                if (answeredByScript(ex, "")) {
+                    return;
+                }
                 String body = statusBody;
                 send(ex, 200, body != null ? body
                     : "{\"sys\":{\"uid\":\"SIMU1\",\"cfg\":\"" + cfgCrc + "\",\"ntp\":1},\"sensors\":[]}", null);
@@ -210,6 +236,9 @@ public final class SimutClientBehaviorTest {
             server.createContext("/api/alarms", ex -> send(ex, 200, alarmsBody, null));
             server.createContext("/api/calib", ex -> {
                 calibs.incrementAndGet();
+                if (answeredByScript(ex, new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8))) {
+                    return;
+                }
                 String body = calibStatus == 200 ? "{\"ok\":true}" : "{\"error\":\"NTP not synced\"}";
                 send(ex, calibStatus, body, calibRetryAfter);
             });
@@ -341,6 +370,40 @@ public final class SimutClientBehaviorTest {
             }
         }
 
+        /**
+         * Queues an answer for {@code path}: the next request to reach it, after those queued before, gets it instead of the
+         * normal one (a 401 for an expired session, a 503 with Retry-After for a busy display). Only /api/status,
+         * /api/commit_all and /api/calib take a script.
+         */
+        void script(String path, int status, String body, String retryAfter) {
+            scripts.computeIfAbsent(path, p -> new ConcurrentLinkedDeque<>()).addLast(new Scripted(status, body, retryAfter));
+        }
+
+        /** The requests {@code path} received, in arrival order. */
+        List<Received> received(String path) {
+            synchronized (arrivals) {
+                return arrivals.stream().filter(r -> r.path().equals(path)).toList();
+            }
+        }
+
+        /** Notes the request and, if an answer is queued for its path, sends it: true when the request has been answered. */
+        private boolean answeredByScript(HttpExchange ex, String body) throws IOException {
+            String path = ex.getRequestURI().getPath();
+            arrivals.add(new Received(path, ex.getRequestHeaders().getFirst("Authorization"), body));
+            Deque<Scripted> queue = scripts.get(path);
+            Scripted next = queue == null ? null : queue.pollFirst();
+            if (next == null) {
+                return false;
+            }
+            send(ex, next.status(), next.body(), next.retryAfter());
+            return true;
+        }
+
+        private record Scripted(int status, String body, String retryAfter) { }
+
+        /** A request as the device saw it: the path, the Authorization header (null if none) and the body (the _payload of commit_all). */
+        record Received(String path, String authorization, String body) { }
+
         URI baseUri() {
             return URI.create("http://127.0.0.1:" + server.getAddress().getPort());
         }
@@ -431,6 +494,163 @@ public final class SimutClientBehaviorTest {
             assertTrue(thrown instanceof SimutBusyException, "503 with Retry-After must end as SimutBusyException, got " + thrown);
             assertTrue(dev.calibs.get() == 2, "503 with Retry-After must be retried maxBusyRetries times, requests=" + dev.calibs.get());
         }
+    }
+
+    // The form path and the JSON path (POST /api/calib: renameSensorsLive is its only caller, commit_all goes through the form path) each
+    // carry their own copy of the busy retry and of the relogin on a 401, so each copy has its own test. Every mutant named below
+    // survived all three suites: the retry code was only ever run by closing the client in the middle of it.
+
+    private static void testBusyRetryOfTheFormPathWaitsForTheRetryAfterOfTheDevice() throws Exception {
+        // Mutant: the form path sleeps a fixed 3 s (its fallback) whatever the 503 says. This device asks for 1 s: the call must wait
+        // that long, neither retrying at once into a busy device nor sleeping 3 s with the device lock held.
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(1))) {
+            dev.script("/api/commit_all", 503, DISPLAY_IN_USE, "1");
+            long t0 = System.nanoTime();
+            CommitResult result = null;
+            Throwable failure = null;
+            try {
+                result = client.commitAll("{\"alarms\":{}}", false, false, false);
+            } catch (Throwable ex) {
+                failure = ex;
+            }
+            long ms = (System.nanoTime() - t0) / 1_000_000;
+            assertTrue(failure == null && result != null && "ok".equals(result.status()),
+                "a 503 with Retry-After followed by a 200 must succeed, got " + (failure != null ? failure : result));
+            assertTrue(dev.commits.get() == 2 && dev.logins.get() == 1,
+                "the request must be sent once more on the same session: requests=" + dev.commits.get() + ", logins=" + dev.logins.get());
+            assertTrue(ms >= 1000 && ms < 3000,
+                "the retry must wait for the Retry-After of 1 s, not skip it and not sleep a fixed 3 s: took " + ms + " ms");
+        }
+    }
+
+    private static void testBusyRetryOfTheJsonPathWaitsForTheRetryAfterOfTheDevice() throws Exception {
+        // Mutants: the JSON path, whose retry has its own sleep (fallback 5 s), sleeps a fixed 5 s whatever the 503 says, or does not sleep.
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(1))) {
+            dev.script("/api/calib", 503, DISPLAY_IN_USE, "1");
+            long t0 = System.nanoTime();
+            Throwable failure = capture(() -> {
+                client.renameSensorsLive(Map.of(0, "Camara"));
+                return null;
+            });
+            long ms = (System.nanoTime() - t0) / 1_000_000;
+            assertTrue(failure == null, "a 503 with Retry-After followed by a 200 must succeed, got " + failure);
+            assertTrue(dev.calibs.get() == 2 && dev.logins.get() == 1,
+                "the request must be sent once more on the same session: requests=" + dev.calibs.get() + ", logins=" + dev.logins.get());
+            assertTrue(ms >= 1000 && ms < 3000,
+                "the retry must wait for the Retry-After of 1 s, not skip it and not sleep a fixed 3 s or 5 s: took " + ms + " ms");
+        }
+    }
+
+    // A 401 on an authenticated request means the session is gone (it ends after 15 min idle, or when the same account logs in
+    // elsewhere): the client drops the token, logs in ONCE more and sends the same request with the new token. If that one is refused
+    // too, another login would not help (it costs the device a password hash each time): the 401 is thrown.
+
+    private static void testExpiredSessionOnTheFormPathIsRenewedOnceAndTheRequestResent() throws Exception {
+        // Mutant: the form path stops taking a 401 for an expired session, so every call after the session ended fails with it.
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            dev.script("/api/status", 401, UNAUTHORIZED, null);
+            DeviceStatus status = null;
+            Throwable failure = null;
+            try {
+                status = client.getStatus();
+            } catch (Throwable ex) {
+                failure = ex;
+            }
+            assertTrue(failure == null && status != null && "SIMU1".equals(status.uid()),
+                "a 401 on a GET must end in a new session and a resend that succeeds, got " + (failure != null ? failure : status));
+            assertTrue(dev.loginInits.get() == 2 && dev.logins.get() == 2,
+                "the call opens a session and the 401 makes it open one more: login_init=" + dev.loginInits.get() + ", logins=" + dev.logins.get());
+            expectResentWithTheNewToken(dev, "/api/status", "", "GET /api/status");
+        }
+        // A POST: the form goes out again, whole
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            dev.script("/api/commit_all", 401, UNAUTHORIZED, null);
+            CommitResult result = null;
+            Throwable failure = null;
+            try {
+                result = client.commitAll("{\"alarms\":{}}", false, false, false);
+            } catch (Throwable ex) {
+                failure = ex;
+            }
+            assertTrue(failure == null && result != null && "ok".equals(result.status()),
+                "a 401 on a POST must end in a new session and a resend that succeeds, got " + (failure != null ? failure : result));
+            assertTrue(dev.loginInits.get() == 2 && dev.logins.get() == 2,
+                "the call opens a session and the 401 makes it open one more: login_init=" + dev.loginInits.get() + ", logins=" + dev.logins.get());
+            expectResentWithTheNewToken(dev, "/api/commit_all", "{\"alarms\":{}}", "POST /api/commit_all");
+        }
+        // A second 401 in a row is thrown after exactly one relogin and one resend: a loop would be served by the third request
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            dev.script("/api/status", 401, UNAUTHORIZED, null);
+            dev.script("/api/status", 401, UNAUTHORIZED, null);
+            Throwable t = capture(client::getStatus);
+            assertTrue(t instanceof SimutApiException && ((SimutException) t).getStatusCode() == 401,
+                "a 401 that a new session does not cure must end as SimutApiException(401), got " + t);
+            assertTrue(dev.loginInits.get() == 2 && dev.logins.get() == 2 && dev.statusReads.get() == 2,
+                "one relogin and one resend, then the 401: login_init=" + dev.loginInits.get() + ", logins=" + dev.logins.get()
+                    + ", requests=" + dev.statusReads.get());
+            // control: the session that relogin opened is live, so the next call logs in no more and carries its token
+            assertTrue("SIMU1".equals(client.getStatus().uid()) && dev.logins.get() == 2
+                    && tokensSeen(dev, "/api/status").equals(List.of("Bearer tok1", "Bearer tok2", "Bearer tok2")),
+                "control: the next call must reuse the session of the relogin, logins=" + dev.logins.get()
+                    + ", tokens=" + tokensSeen(dev, "/api/status"));
+        }
+    }
+
+    private static void testExpiredSessionOnTheJsonPathIsRenewedOnceAndTheRequestResent() throws Exception {
+        // Mutants: the JSON path stops taking a 401 for an expired session; and it logs in again but does not send the request again,
+        // so the call still ends with the 401 it came to cure.
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            dev.script("/api/calib", 401, UNAUTHORIZED, null);
+            Throwable failure = capture(() -> {
+                client.renameSensorsLive(Map.of(0, "Camara"));
+                return null;
+            });
+            assertTrue(failure == null, "a 401 must end in a new session and a resend that succeeds, got " + failure);
+            assertTrue(dev.loginInits.get() == 2 && dev.logins.get() == 2,
+                "the call opens a session and the 401 makes it open one more: login_init=" + dev.loginInits.get() + ", logins=" + dev.logins.get());
+            expectResentWithTheNewToken(dev, "/api/calib", "Camara", "POST /api/calib");
+        }
+        // A second 401 in a row is thrown after exactly one relogin and one resend
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            dev.script("/api/calib", 401, UNAUTHORIZED, null);
+            dev.script("/api/calib", 401, UNAUTHORIZED, null);
+            Throwable t = capture(() -> {
+                client.renameSensorsLive(Map.of(0, "Camara"));
+                return null;
+            });
+            assertTrue(t instanceof SimutApiException && ((SimutException) t).getStatusCode() == 401,
+                "a 401 that a new session does not cure must end as SimutApiException(401), got " + t);
+            assertTrue(dev.loginInits.get() == 2 && dev.logins.get() == 2 && dev.calibs.get() == 2,
+                "one relogin and one resend, then the 401: login_init=" + dev.loginInits.get() + ", logins=" + dev.logins.get()
+                    + ", requests=" + dev.calibs.get());
+            // control: the session that relogin opened is live, so the next call logs in no more and carries its token
+            client.renameSensorsLive(Map.of(0, "Camara"));
+            assertTrue(dev.logins.get() == 2 && tokensSeen(dev, "/api/calib").equals(List.of("Bearer tok1", "Bearer tok2", "Bearer tok2")),
+                "control: the next call must reuse the session of the relogin, logins=" + dev.logins.get()
+                    + ", tokens=" + tokensSeen(dev, "/api/calib"));
+        }
+    }
+
+    /** The Authorization header of each request {@code path} received, in arrival order. */
+    private static List<String> tokensSeen(FakeDevice dev, String path) {
+        List<String> tokens = new ArrayList<>();
+        for (FakeDevice.Received r : dev.received(path)) {
+            tokens.add(r.authorization());
+        }
+        return tokens;
+    }
+
+    /**
+     * The device saw the request twice, 401 and resend: the first with the token of the session the call opened, the second with
+     * the one the relogin issued, and the same body both times (which must contain {@code mustContain}).
+     */
+    private static void expectResentWithTheNewToken(FakeDevice dev, String path, String mustContain, String what) {
+        List<FakeDevice.Received> got = dev.received(path);
+        assertTrue(got.size() == 2, what + ": the request must reach the device twice, refused and resent, got " + got);
+        assertTrue("Bearer tok1".equals(got.get(0).authorization()) && "Bearer tok2".equals(got.get(1).authorization()),
+            what + ": the resend must carry the token of the new session, got " + got);
+        assertTrue(got.get(1).body().equals(got.get(0).body()) && got.get(1).body().contains(mustContain),
+            what + ": the resend must carry the same body as the request it repeats, got " + got);
     }
 
     private static void testClosedClientNeverLogsInAgain() throws Exception {
@@ -1210,6 +1430,31 @@ public final class SimutClientBehaviorTest {
         while (!condition.getAsBoolean()) {
             assertTrue(System.nanoTime() < deadline, what + ": not reached within 5 s");
             Thread.sleep(10);
+        }
+    }
+
+    private static void testCrcThatDiffersOnlyInCaseIsTheCrcAlreadyKnown() throws Exception {
+        // Mutant: the "already known" test of syncIfConfigChangedAsync compares the two CRCs with equals(). X-SIMUT-Cfg is hexadecimal text and
+        // the SDK compares CRCs without regard to case (docs/MANUAL.md): 3f2a91c4 and 3F2A91C4 are one CRC, and a server that stores or
+        // forwards it may change its case. Compared as plain text they look like a change, and each such POST would read the whole device
+        // (a fetchSnapshot) for a configuration that has not changed.
+        try (FakeDevice dev = new FakeDevice(); SimutClientRegistry reg = new SimutClientRegistry()) {
+            reg.register("SIMU1", dev.config(0));
+            AtomicInteger delivered = new AtomicInteger();
+            String[][] sameCrc = {{"3f2a91c4", "3F2A91C4"}, {"3F2A91C4", "3f2a91c4"}, {"3F2a91C4", "3f2A91c4"}, {"3F2A91C4", "3F2A91C4"}};
+            for (String[] pair : sameCrc) {
+                String what = "incoming " + pair[0] + ", known " + pair[1];
+                boolean ran = awaitResult(reg.syncIfConfigChangedAsync("SIMU1", pair[0], pair[1], snap -> delivered.incrementAndGet()), what);
+                assertTrue(!ran && dev.statusReads.get() == 0 && delivered.get() == 0,
+                    what + ": the same CRC must not start a collection, ran=" + ran + ", status reads=" + dev.statusReads.get()
+                        + ", delivered=" + delivered.get());
+            }
+            // control: a CRC that differs in more than case does read the device, so the checks above could have failed
+            dev.cfgCrc = "3F2A91C5";
+            assertTrue(awaitResult(reg.syncIfConfigChangedAsync("SIMU1", "3F2A91C5", "3f2a91c4", snap -> delivered.incrementAndGet()),
+                    "control: a different CRC"), "control: a CRC that differs in more than case must start a collection");
+            assertTrue(dev.statusReads.get() == 1 && delivered.get() == 1,
+                "control: the different CRC must be read once, status reads=" + dev.statusReads.get() + ", delivered=" + delivered.get());
         }
     }
 
