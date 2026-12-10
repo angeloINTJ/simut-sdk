@@ -1,0 +1,12 @@
+# Python packages the gates import: PyYAML in openapi/validate_openapi.py, tools/check_openapi_mutants.py,
+# tools/test_openapi_prose.py, tools/bench_openapi_parity.py and simulator/test_simut_sim.py; jsonschema in
+# openapi/validate_openapi.py. The simulator itself needs only the standard library.
+# Pinned to the versions the gates were proven with (Ubuntu 26.04 packages, 2026-12-10). Install with:
+#   python3 -m pip install -r tools/requirements-ci.txt
+# or, on Ubuntu: sudo apt install python3-yaml python3-jsonschema
+PyYAML==6.0.3
+jsonschema==4.19.2
+attrs==25.4.0
+jsonschema-specifications==2023.12.1
+referencing==0.36.2
+rpds-py==0.27.1

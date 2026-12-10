@@ -10,7 +10,7 @@
     <packaging>jar</packaging>
 
     <name>SIMUT Java SDK</name>
-    <description>Zero-dependency Java SDK for integrating servers (Java 21 / Tomcat 11) with SIMUT devices.</description>
+    <description>Zero-dependency Java SDK for integrating servers (Java 21 / Tomcat 11) with SIMUT devices running simut-pro firmware v3.0.4-pro or newer.</description>
     <url>https://github.com/angeloINTJ/simut-sdk</url>
 
     <licenses>
@@ -20,12 +20,85 @@
         </license>
     </licenses>
 
+    <developers>
+        <developer>
+            <id>angeloINTJ</id>
+            <name>Ângelo Moisés Alves</name>
+            <url>https://github.com/angeloINTJ</url>
+        </developer>
+    </developers>
+
+    <scm>
+        <connection>scm:git:https://github.com/angeloINTJ/simut-sdk.git</connection>
+        <developerConnection>scm:git:ssh://git@github.com/angeloINTJ/simut-sdk.git</developerConnection>
+        <url>https://github.com/angeloINTJ/simut-sdk</url>
+        <tag>v0.1.0</tag>
+    </scm>
+
+    <issueManagement>
+        <system>GitHub Issues</system>
+        <url>https://github.com/angeloINTJ/simut-sdk/issues</url>
+    </issueManagement>
+
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.release>17</maven.compiler.release>
+        <!-- Reproducible build: every entry of every archive carries this instant instead of the build time, so the same
+             commit gives the same JAR byte for byte. Move it to the release date whenever the version changes. -->
+        <project.build.outputTimestamp>2026-12-10T00:00:00Z</project.build.outputTimestamp>
     </properties>
 
     <build>
+        <pluginManagement>
+            <!-- Pinned: the defaults follow the Maven version, and a different plugin can write different bytes. -->
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-clean-plugin</artifactId>
+                    <version>3.5.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>3.5.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>3.6.1</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.5.1</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-install-plugin</artifactId>
+                    <version>3.2.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-deploy-plugin</artifactId>
+                    <version>3.2.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-source-plugin</artifactId>
+                    <version>3.4.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-javadoc-plugin</artifactId>
+                    <version>3.12.0</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-gpg-plugin</artifactId>
+                    <version>3.2.8</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -42,4 +115,75 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- mvn -Prelease deploy: what .github/workflows/release.yml runs on a v* tag. It adds the sources and Javadoc
+             JARs that Maven Central requires, signs every file with the key in MAVEN_GPG_KEY (passphrase in
+             MAVEN_GPG_PASSPHRASE) and uploads the bundle to the Central Portal with the token of the server "central"
+             in settings.xml. Without the profile, package and install need no key, token or network. -->
+        <profile>
+            <id>release</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-source-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>attach-sources</id>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-javadoc-plugin</artifactId>
+                        <configuration>
+                            <release>17</release>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>attach-javadocs</id>
+                                <goals>
+                                    <goal>jar</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>sign-artifacts</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>sign</goal>
+                                </goals>
+                                <configuration>
+                                    <!-- BouncyCastle signer: reads the key from the environment, no gpg agent needed. -->
+                                    <signer>bc</signer>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.12.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <publishingServerId>central</publishingServerId>
+                            <!-- The upload waits in the Portal until the maintainer presses Publish: a version on Maven
+                                 Central can never be deleted or replaced. -->
+                            <autoPublish>false</autoPublish>
+                            <waitUntil>validated</waitUntil>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

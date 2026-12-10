@@ -1,0 +1,93 @@
+# Publishes a version when its tag (vX.Y.Z, equal to <version> in java/pom.xml) is pushed:
+#   1. the eleven gates of tools/ci_local.py;
+#   2. mvn -Prelease deploy: the JAR, sources and Javadoc, signed, go to the Maven Central Portal and wait there until the
+#      maintainer presses Publish (autoPublish is false in java/pom.xml: a version on Central can never be deleted);
+#   3. a GitHub release with the same files, their SHA256SUMS and a build provenance attestation.
+# Secrets the maintainer sets once (Settings > Secrets and variables > Actions); none of them is ever printed:
+#   MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD  the Central Portal user token
+#   MAVEN_GPG_KEY, MAVEN_GPG_PASSPHRASE             the ASCII-armored private signing key and its passphrase
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK 21 and the Central credentials in settings.xml
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          server-id: central
+          server-username: MAVEN_CENTRAL_USERNAME
+          server-password: MAVEN_CENTRAL_PASSWORD
+
+      - name: Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: uv, which runs the pinned ruff and mypy
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Python packages of the gates
+        run: python -m pip install -r tools/requirements-ci.txt
+
+      - name: The tag is the version in java/pom.xml
+        run: |
+          version="$(python tools/check_maven_build.py --print-version)"
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME}, but java/pom.xml says ${version}"
+            exit 1
+          fi
+
+      - name: Gates
+        run: python tools/ci_local.py
+
+      - name: Sign and upload to the Maven Central Portal
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        run: mvn -B -f java/pom.xml -Prelease -DskipTests deploy
+
+      - name: SHA256SUMS
+        working-directory: java/target
+        run: |
+          sha256sum simut-sdk-*.jar > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Build provenance attestation
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: java/target/simut-sdk-*.jar
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python tools/release_notes.py "${GITHUB_REF_NAME#v}" > "${RUNNER_TEMP}/notes.md"
+          gh release create "${GITHUB_REF_NAME}" --verify-tag \
+            --title "simut-sdk ${GITHUB_REF_NAME#v}" --notes-file "${RUNNER_TEMP}/notes.md" \
+            java/target/simut-sdk-*.jar java/target/simut-sdk-*.jar.asc java/target/SHA256SUMS

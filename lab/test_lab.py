@@ -129,6 +129,12 @@ def reap(proc: subprocess.Popen[Any]) -> None:
     proc.wait(10)
 
 
+def mentions_path(cmdline: str, path: str) -> bool:
+    """A linha de comando cita `path` ou algo dentro dele, em qualquer ponto de um argumento (`-cp <path>/x.jar:...`), e
+    nunca um vizinho cujo nome só começa igual: as árvores `<tmp>/stop` e `<tmp>/stop-argv` existem lado a lado."""
+    return re.search(re.escape(path.rstrip(os.sep)) + r"(?=$|[/:\s])", cmdline) is not None
+
+
 def kill_processes_mentioning(token: str) -> None:
     """Mata o que sobrou de uma árvore temporária (identificada pelo caminho único na linha de comando)."""
     me = os.getpid()
@@ -137,7 +143,7 @@ def kill_processes_mentioning(token: str) -> None:
             continue
         with contextlib.suppress(OSError):
             cmdline = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-            if token in cmdline:
+            if mentions_path(cmdline, token):
                 os.kill(int(entry.name), signal.SIGKILL)
 
 
@@ -150,7 +156,7 @@ def processes_mentioning(token: str) -> list[int]:
             continue
         with contextlib.suppress(OSError):
             cmdline = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-            if token in cmdline:
+            if mentions_path(cmdline, token):
                 found.append(int(entry.name))
     return found
 
@@ -2986,6 +2992,7 @@ def job_e2e() -> JobResult:
                         data["lock_free"] = False
             stop = run_script(root, "stop_lab.sh", env={"LAB_LOCK_WAIT_SEC": "10"}, timeout=60)  # trava presa: desiste em 10 s, não em 120
             data["stop_returncode"] = stop.returncode
+            data["stop_output"] = stop.stdout + stop.stderr
             try:
                 wait_for(lambda: not any(port_accepts(p) for p in (lab_port, sim1, sim2)), "as 3 portas fecharem", timeout=15)
                 data["ports_closed"] = True
@@ -3208,6 +3215,7 @@ def job_twostarts() -> JobResult:
         }  # fmt: skip
         stop = run_script(root, "stop_lab.sh", timeout=60)
         data["stop_returncode"] = stop.returncode
+        data["stop_output"] = stop.stdout + stop.stderr
         with contextlib.suppress(AssertionError):
             wait_for(lambda: not processes_mentioning(str(root)), "nenhum processo da árvore sobrar", timeout=10)
         data["orphans"] = processes_mentioning(str(root))
@@ -3329,7 +3337,9 @@ def job_proxy() -> JobResult:
         res = run_script(root, "start_lab.sh", env, timeout=150)
         data: dict[str, Any] = {"proxy_hits": list(_CountingProxy.hits)}
         if res.returncode == 0:
-            data["stop_returncode"] = run_script(root, "stop_lab.sh", timeout=60).returncode
+            stop = run_script(root, "stop_lab.sh", timeout=60)
+            data["stop_returncode"] = stop.returncode
+            data["stop_output"] = stop.stdout + stop.stderr
         return JobResult(res.returncode, res.stdout + res.stderr, data)
     finally:
         server.shutdown()
@@ -3409,6 +3419,7 @@ def _restart_on_symlinked_path(
     data["restart_listening"] = [port_accepts(p) for p in (lab_port, sim1, sim2)]
     stop = run_script(entry, "stop_lab.sh", env={**env, "LAB_LOCK_WAIT_SEC": "30"}, timeout=60)
     data["stop_rc"] = stop.returncode
+    data["stop_output"] = stop.stdout + stop.stderr
     with contextlib.suppress(AssertionError):
         wait_for(lambda: not any(processes_mentioning(token) for token in tokens), "nenhum processo da árvore sobrar", timeout=10)
     return data
@@ -3483,6 +3494,7 @@ def job_buildjar() -> JobResult:
     java = root / "java"
     java.mkdir(parents=True)
     shutil.copy2(ROOT / "java" / "build_and_test.sh", java / "build_and_test.sh")
+    shutil.copy2(ROOT / "java" / "pom.xml", java / "pom.xml")  # o script lê dele a data que grava em cada entrada do JAR
     shutil.copytree(ROOT / "java" / "src" / "main", java / "src" / "main")
     (java / "src" / "test" / "java").mkdir(parents=True)
     target = java / "target"
@@ -3548,7 +3560,9 @@ def job_zeroports() -> JobResult:
             data["pid_ports"] = {name: (build / f"{name}.pid").read_text(encoding="utf-8").strip().split(":")[-1] for name in ("server", "sim1", "sim2")}
             data["expected_pid_ports"] = {"server": str(lab_port), "sim1": str(sim1), "sim2": str(sim2)}
             data["health"] = request(lab_port, "GET", "/api/lab/health").json()
-            data["stop_rc"] = run_script(root, "stop_lab.sh", timeout=60).returncode
+            stop = run_script(root, "stop_lab.sh", timeout=60)
+            data["stop_rc"] = stop.returncode
+            data["stop_output"] = stop.stdout + stop.stderr
             with contextlib.suppress(AssertionError):
                 wait_for(lambda: not any(port_accepts(p) for p in (lab_port, sim1, sim2)), "as 3 portas fecharem", timeout=15)
             data["listening_after_stop"] = [port_accepts(p) for p in (lab_port, sim1, sim2)]
@@ -3795,7 +3809,7 @@ class ScriptsTest(unittest.TestCase):
                 self.assertEqual(record["port"], port)
         self.assertTrue(data["lock_exists"], "o start_lab.sh não criou a trava .lab.lock")
         self.assertTrue(data["lock_free"], "a trava ficou presa com o laboratório de pé: um processo de fundo herdou o descritor")
-        self.assertEqual(data["stop_returncode"], 0)
+        self.assertEqual(data["stop_returncode"], 0, data.get("stop_output", ""))
         self.assertTrue(data["ports_closed"], "as portas continuaram abertas depois do stop_lab.sh")
         self.assertEqual(data["alive_after_stop"], [])
         self.assertEqual(data["pid_files"], [])
@@ -3925,7 +3939,7 @@ class ScriptsTest(unittest.TestCase):
         self.assertEqual(data["recorded_alive"], {"server": True, "sim1": True, "sim2": True})
         self.assertEqual(data["listening"], [True, True, True])
         self.assertTrue(data["health"] and data["health"]["ok"])
-        self.assertEqual(data["stop_returncode"], 0)
+        self.assertEqual(data["stop_returncode"], 0, data.get("stop_output", ""))
         self.assertEqual(data["orphans"], [], "sobraram processos da árvore depois do stop_lab.sh")
 
     def test_s10_stop_lab_encerra_o_java_embrulhado_por_script_que_acrescenta_opcoes_da_jvm(self) -> None:
@@ -3981,7 +3995,7 @@ class ScriptsTest(unittest.TestCase):
             self.assertNotEqual(data["restart_pids"][name], pid, f"{name}: o reinício não trocou o processo")
         self.assertEqual(data["restart_listening"], [True, True, True])
         self.assertTrue(data["restart_health"] and data["restart_health"]["ok"])
-        self.assertEqual(data["stop_rc"], 0)
+        self.assertEqual(data["stop_rc"], 0, data.get("stop_output", ""))
 
     def test_s15_stop_lab_reconhece_a_trava_do_start_com_lab_build_dir_atras_de_link_simbolico(self) -> None:
         data = job("symlinkbuild").data
@@ -4020,7 +4034,7 @@ class ScriptsTest(unittest.TestCase):
         self.assertIn("pronto", res.output.lower())
         self.assertEqual(data["health"], {"ok": True, "port": data["lab_port"], "devices": 2})
         self.assertEqual(data["pid_ports"], data["expected_pid_ports"], "o .pid guardou a porta com os zeros")
-        self.assertEqual(data["stop_rc"], 0)
+        self.assertEqual(data["stop_rc"], 0, data.get("stop_output", ""))
         self.assertEqual(data["listening_after_stop"], [False, False, False])
         self.assertEqual(data["clash_rc"], 2, "a mesma porta escrita de dois jeitos deveria ser recusada na validação:\n" + data["clash_output"])
         self.assertIn("diferentes", data["clash_output"])

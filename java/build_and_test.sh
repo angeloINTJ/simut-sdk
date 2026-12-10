@@ -25,8 +25,15 @@ echo "==> Packaging ${JAR_PATH}..."
 # the final path to `jar` would not do that: the tool writes to a temp file in java.io.tmpdir, deletes the target and renames,
 # and when that directory is on another device the rename fails and it copies into the final path (on the maintainer's machine
 # /tmp is tmpfs and the repository is on the root disk: checked with strace and inotify on 2026-12-09).
+# Reproducible: every entry carries the pom's project.build.outputTimestamp instead of the build time, so the same commit and the
+# same JDK give the same JAR byte for byte (the Maven JAR differs from this one: Maven adds META-INF/maven/ and its manifest).
+JAR_DATE="$(sed -n 's:.*<project.build.outputTimestamp>\(.*\)</project.build.outputTimestamp>.*:\1:p' "${SCRIPT_DIR}/pom.xml")"
+if [[ -z "${JAR_DATE}" ]]; then
+    echo "java/pom.xml has no project.build.outputTimestamp: the JAR would carry the build time" >&2
+    exit 1
+fi
 JAR_TMP="${JAR_PATH}.tmp.$$"
-"${JAR_BIN}" --create --file "${JAR_TMP}" -C "${CLASSES_DIR}" . || { rm -f "${JAR_TMP}"; exit 1; }
+"${JAR_BIN}" --create --file "${JAR_TMP}" --date="${JAR_DATE}" -C "${CLASSES_DIR}" . || { rm -f "${JAR_TMP}"; exit 1; }
 mv -f "${JAR_TMP}" "${JAR_PATH}"
 
 echo "==> Compiling integration tests..."

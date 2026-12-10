@@ -45,6 +45,8 @@ GATES: list[tuple[str, list[str]]] = [
     ("8. Tools self-tests", [PY, "tools/run_strict_unittest.py", "tools", "test_*.py"]),
     # Uses java/target/simut-sdk-0.1.0.jar, built by gate 5 in this same run.
     ("9. Lab backend, scripts and CSP", [PY, "tools/run_strict_unittest.py", "lab", "test_lab.py"]),
+    # The release path (java/pom.xml, what goes to Maven Central) and the example a developer copies: no other gate builds them.
+    ("10. Maven release build + example", [PY, "tools/check_maven_build.py"]),
 ]
 
 
