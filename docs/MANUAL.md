@@ -189,7 +189,7 @@ public class SimutLifecycleListener implements ServletContextListener {
 
         // Em produção, carregue a lista de aparelhos da tabela simut_devices do PostgreSQL
         registry.register(
-            "SIMUT-A1B2C3D4",
+            "A1B2C3D4E5F60718",
             SimutConfig.http("192.168.3.33", 8080, serviceUser, servicePass)
         );
 
@@ -369,7 +369,7 @@ Responda `2xx` em menos de 4 s: só então o aparelho avança o cursor da teleme
 Obtenha o cliente para o aparelho desejado a partir do `SimutClientRegistry`:
 
 ```java
-SimutClient client = registry.get("SIMUT-A1B2C3D4");
+SimutClient client = registry.get("A1B2C3D4E5F60718");
 ```
 
 ### 6.1 Autenticação e troca de senha

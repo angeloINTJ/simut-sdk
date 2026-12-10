@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -71,6 +72,29 @@ class CompareBuildsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = self._builds(tmp, {"x.jar": b"1"}, {})
             self.assertEqual(gate.compare_builds(a, b, ["x.jar"]), ["x.jar: missing from the second build"])
+
+
+class MissingContentTests(unittest.TestCase):
+    def _jar(self, folder: Path, name: str, entries: list[str]) -> None:
+        with zipfile.ZipFile(folder / name, "w") as archive:
+            for entry in entries:
+                archive.writestr(entry, "x")
+
+    def test_artifacts_with_their_expected_entry_have_no_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for suffix, entry in gate.EXPECTED_ENTRY.items():
+                self._jar(folder, f"simut-sdk-9.9.9{suffix}.jar", [entry])
+            self.assertEqual(gate.missing_content(folder, "9.9.9"), [])
+
+    def test_an_empty_jar_is_exactly_one_finding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for suffix, entry in gate.EXPECTED_ENTRY.items():
+                self._jar(folder, f"simut-sdk-9.9.9{suffix}.jar", [] if suffix == "" else [entry])
+            findings = gate.missing_content(folder, "9.9.9")
+            self.assertEqual(len(findings), 1, findings)
+            self.assertIn("simut-sdk-9.9.9.jar", findings[0])
 
 
 class ProjectVersionTests(unittest.TestCase):

@@ -174,6 +174,16 @@ public final class SimutClient implements AutoCloseable {
      * runs until the client is garbage collected: in Tomcat it outlived the undeploy of the web application that
      * started it. Before Java 21 there is nothing to call, and the thread ends with the client.
      */
+    static void abortOwnedHttpClient(HttpClient http) {
+        try {
+            // HttpClient.shutdownNow() exists from Java 21; looked up on the public class, which the facade overrides.
+            HttpClient.class.getMethod("shutdownNow").invoke(http);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // Java 17 has no shutdownNow(): nothing is aborted, and close() below does nothing either.
+        }
+        closeOwnedHttpClient(http);
+    }
+
     static void closeOwnedHttpClient(HttpClient http) {
         if (http instanceof AutoCloseable closeable) {
             try {
@@ -1255,17 +1265,24 @@ public final class SimutClient implements AutoCloseable {
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
             if (cause instanceof IOException io) throw io;
-            if (cause instanceof RuntimeException re) throw re;
             if (cause instanceof Error err) throw err;
-            throw new IOException(cause);
+            // The JDK reports some malformed answers with an unchecked exception (a Content-Length of "abc" or past
+            // Long.MAX_VALUE gives NumberFormatException): for the caller it is an answer it cannot read, as an
+            // IOException, which every call site turns into SimutException.
+            throw new IOException("device answer the HTTP client could not read: " + cause, cause);
         }
     }
 
     /** A UTF-8 body handler that refuses, without buffering it, an answer longer than {@code maxBytes}. */
     static HttpResponse.BodyHandler<String> cappedUtf8(int maxBytes) {
         return info -> {
-            OptionalLong declared = info.headers().firstValueAsLong("Content-Length");
-            return new CappedBody(maxBytes, declared.isPresent() && declared.getAsLong() > maxBytes);
+            OptionalLong declared;
+            try {
+                declared = info.headers().firstValueAsLong("Content-Length");
+            } catch (NumberFormatException e) {
+                return new CappedBody(maxBytes, true, "device answer with an invalid Content-Length");
+            }
+            return new CappedBody(maxBytes, declared.isPresent() && declared.getAsLong() > maxBytes, null);
         };
     }
 
@@ -1276,14 +1293,17 @@ public final class SimutClient implements AutoCloseable {
     private static final class CappedBody implements HttpResponse.BodySubscriber<String> {
         private final int max;
         private final boolean declaredTooLarge;
+        /** Why the answer is refused before its body, when it is not its size; null otherwise. */
+        private final String refusal;
         private final CompletableFuture<String> body = new CompletableFuture<>();
         private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         private Flow.Subscription subscription;
         private long received;
 
-        CappedBody(int max, boolean declaredTooLarge) {
+        CappedBody(int max, boolean declaredTooLarge, String refusal) {
             this.max = max;
             this.declaredTooLarge = declaredTooLarge;
+            this.refusal = refusal;
         }
 
         @Override
@@ -1329,7 +1349,7 @@ public final class SimutClient implements AutoCloseable {
         }
 
         private IOException tooLarge() {
-            return new IOException("device answer larger than " + max + " bytes");
+            return new IOException(refusal != null ? refusal : "device answer larger than " + max + " bytes");
         }
     }
 

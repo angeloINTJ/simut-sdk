@@ -41,6 +41,7 @@ public final class SimutRegistryLifecycleTest {
         List<String> failures = new ArrayList<>();
         run("registry.close() with 50 devices that never answer the logout takes one logout timeout, not 50", SimutRegistryLifecycleTest::closeManyDeadDevices, failures);
         run("a logout that never answers costs at most the logout timeout", SimutRegistryLifecycleTest::logoutTimeout, failures);
+        run("registry.close() keeps its budget while a call holds the device", SimutRegistryLifecycleTest::closeWhileACallHoldsTheDevice, failures);
         run("a board that says another serial gets no password", SimutRegistryLifecycleTest::otherSerialRefused, failures);
         run("the same serial in other letter case, or none at all, logs in", SimutRegistryLifecycleTest::sameOrNoSerialLogsIn, failures);
         run("an HttpClient that follows redirects is refused", SimutRegistryLifecycleTest::redirectsRefused, failures);
@@ -167,6 +168,38 @@ public final class SimutRegistryLifecycleTest {
             long ms = (System.nanoTime() - t0) / 1_000_000;
             check(ms < 5000, "close() waited " + ms + " ms for a logout that never answers");
             System.out.println("     client.close() with a logout that never answers: " + ms + " ms");
+        }
+    }
+
+    private static void closeWhileACallHoldsTheDevice() throws Exception {
+        try (Device d = new Device("SIMU000000000001")) {
+            // /api/status never answers: a getStatus() holds the device lock for its whole 10 s request timeout.
+            d.server.createContext("/api/status", x -> {
+                try {
+                    d.release.await(60, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                reply(x, 200, "{}");
+            });
+            SimutClientRegistry registry = new SimutClientRegistry();
+            SimutClient client = registry.register("SIMU000000000001", d.config());
+            check(client.login(), "did not log in");
+            Thread caller = new Thread(() -> {
+                try {
+                    client.getStatus();
+                } catch (RuntimeException expected) {
+                    // the registry's close() ends this call
+                }
+            }, "holds-the-device");
+            caller.setDaemon(true);
+            caller.start();
+            Thread.sleep(300); // the call is now waiting for /api/status, with the lock
+            long t0 = System.nanoTime();
+            registry.close();
+            long ms = (System.nanoTime() - t0) / 1_000_000;
+            System.out.println("     registry.close() while a call holds the device: " + ms + " ms");
+            check(ms < 6500, "close() took " + ms + " ms: past its budget of one logout timeout plus 2 s");
         }
     }
 

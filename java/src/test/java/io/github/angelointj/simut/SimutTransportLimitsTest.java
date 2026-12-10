@@ -57,6 +57,8 @@ public final class SimutTransportLimitsTest {
         run("declared length above the cap is refused before the body", SimutTransportLimitsTest::hugeDeclaredLength, failures);
         run("exactly the cap is read; one byte more is refused", SimutTransportLimitsTest::capBoundary, failures);
         run("exception messages keep 200 clean characters of the device body", SimutTransportLimitsTest::cleanMessages, failures);
+        run("a malformed Content-Length is a SimutException, not a NumberFormatException", SimutTransportLimitsTest::malformedLength, failures);
+        run("after a cut (size or deadline) the next request gets a fresh connection and works", SimutTransportLimitsTest::freshConnectionAfterCut, failures);
         if (!failures.isEmpty()) {
             System.err.println("FAILED " + failures.size() + " transport limit case(s):");
             failures.forEach(f -> System.err.println("  - " + f));
@@ -248,6 +250,96 @@ public final class SimutTransportLimitsTest {
             check(e instanceof SimutException, "expected SimutException, got " + e);
             check(causeChainHas(e, IOException.class, "larger than"), "no size-cap failure in " + e);
             check(ms < TIMEOUT.toMillis(), "refused after " + ms + " ms: the cap must not wait for the timeout");
+        }
+    }
+
+    private static void malformedLength() throws Exception {
+        for (String length : new String[] {"abc", "99999999999999999999"}) {
+            String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + length + "\r\n\r\n";
+            try (RawDevice device = new RawDevice(s -> stallAfter(s, head, "{}"));
+                 SimutClient client = new SimutClient(config(device.port(), "servidor1234"))) {
+                Throwable e = failureOf(client::getStatus);
+                check(e instanceof SimutException, "Content-Length " + length + ": expected SimutException, got " + e);
+            }
+        }
+    }
+
+    /** A device that answers /small with "ok" and streams an endless body to /big; it counts the connections it accepts. */
+    private static final class TwoPathDevice implements AutoCloseable {
+        final java.util.concurrent.atomic.AtomicInteger connections = new java.util.concurrent.atomic.AtomicInteger();
+        final RawDevice raw;
+
+        TwoPathDevice() throws IOException {
+            raw = new RawDevice(s -> () -> {
+                connections.incrementAndGet();
+                try (s) {
+                    InputStream in = s.getInputStream();
+                    OutputStream out = s.getOutputStream();
+                    while (true) {
+                        String line = requestLine(in);
+                        if (line == null) return;
+                        if (line.contains(" /big ")) {
+                            out.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                            byte[] chunk = ("1000\r\n" + "y".repeat(4096) + "\r\n").getBytes(StandardCharsets.US_ASCII);
+                            for (int i = 0; i < 16_384; i++) out.write(chunk);
+                            return;
+                        }
+                        if (line.contains(" /stall ")) {
+                            out.write("HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\npartial".getBytes(StandardCharsets.US_ASCII));
+                            out.flush();
+                            Thread.sleep(60_000);
+                            return;
+                        }
+                        out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".getBytes(StandardCharsets.US_ASCII));
+                        out.flush();
+                    }
+                } catch (IOException | InterruptedException ignored) {
+                }
+            });
+        }
+
+        @Override
+        public void close() throws IOException {
+            raw.close();
+        }
+    }
+
+    /** The request line of the next request on the connection, after reading its whole head; null at end of stream. */
+    private static String requestLine(InputStream in) throws IOException {
+        StringBuilder head = new StringBuilder();
+        int last4 = 0;
+        while (last4 != 0x0D0A0D0A) {
+            int b = in.read();
+            if (b < 0) return null;
+            head.append((char) b);
+            last4 = (last4 << 8) | b;
+        }
+        return head.substring(0, head.indexOf("\r\n"));
+    }
+
+    private static void freshConnectionAfterCut() throws Exception {
+        Method send = SimutClient.class.getDeclaredMethod("boundedSend", HttpClient.class, HttpRequest.class);
+        try (TwoPathDevice device = new TwoPathDevice()) {
+            HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+            URI base = URI.create("http://127.0.0.1:" + device.raw.port());
+            HttpRequest small = HttpRequest.newBuilder(base.resolve("/small")).timeout(Duration.ofSeconds(5)).build();
+            for (String cut : new String[] {"/big", "/stall"}) {
+                @SuppressWarnings("unchecked")
+                HttpResponse<String> warm = (HttpResponse<String>) send.invoke(null, http, small);
+                check("ok".equals(warm.body()), "warm-up answer: " + warm.body());
+                int before = device.connections.get();
+                HttpRequest bad = HttpRequest.newBuilder(base.resolve(cut)).timeout(TIMEOUT).build();
+                try {
+                    send.invoke(null, http, bad);
+                    throw new AssertionError(cut + " was read whole");
+                } catch (InvocationTargetException expected) {
+                    check(expected.getCause() instanceof IOException, cut + ": " + expected.getCause());
+                }
+                @SuppressWarnings("unchecked")
+                HttpResponse<String> after = (HttpResponse<String>) send.invoke(null, http, small);
+                check(after.statusCode() == 200 && "ok".equals(after.body()), "after " + cut + ": HTTP " + after.statusCode() + " " + after.body());
+                check(device.connections.get() > before, "after " + cut + " the next request reused the connection that was cut");
+            }
         }
     }
 

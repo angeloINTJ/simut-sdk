@@ -146,6 +146,15 @@ public final class SimutClientRegistry implements AutoCloseable {
     /**
      * Creates the client for {@code uid} on the shared {@link HttpClient}, replacing (and closing) a previous one.
      *
+     * <p>{@code uid} is the device's serial, the value of {@code X-SIMUT-Uid} and of {@code sys.uid} (16 hex digits on a
+     * real board). The client checks it against the {@code serial} that {@code /api/login_init} announces and refuses
+     * to send the password hash to a board that says another one (letter case aside): an address that moved to another
+     * board fails with {@link SimutException} instead of mixing two devices. A device that announces no serial is not
+     * checked.
+     *
+     * @param uid the device's serial, as it arrives in {@code X-SIMUT-Uid}
+     * @param config how to reach the device and with which service account
+     * @return the new client, already in the registry
      * @throws IllegalStateException if the registry was closed: its HttpClient may be closed, and so would the client
      */
     public SimutClient register(String uid, SimutConfig config) {
@@ -361,13 +370,6 @@ public final class SimutClientRegistry implements AutoCloseable {
     }
 
     /**
-     * Fails the queued synchronizations, closes every registered client (each logs out of its device) and shuts down
-     * the executor if the registry created it. On Java 21 and newer it then closes the {@link HttpClient} the registry
-     * created, after the logouts, so that its selector thread does not outlive a Tomcat undeploy. An executor or an
-     * {@code HttpClient} passed to a constructor stays open: it belongs to the caller, who shuts it down. A closed
-     * registry is not reused: {@link #register(String, SimutConfig)} then throws {@link IllegalStateException}.
-     */
-    /**
      * Closes the clients in parallel and waits for them at most {@link SimutClient#LOGOUT_TIMEOUT} plus a margin,
      * whatever their number. One at a time, each device that went off the network while holding a session cost a whole
      * logout timeout: 50 such devices made close() take 500 s with the default 10 s timeout, and 1000 healthy devices at
@@ -414,6 +416,13 @@ public final class SimutClientRegistry implements AutoCloseable {
     /** What {@link #closeAll} allows beyond one logout timeout: a call holding a device lock may finish its exchange. */
     private static final Duration CLOSE_MARGIN = Duration.ofSeconds(2);
 
+    /**
+     * Fails the queued synchronizations, closes every registered client (each logs out of its device) and shuts down
+     * the executor if the registry created it. On Java 21 and newer it then closes the {@link HttpClient} the registry
+     * created, after the logouts, so that its selector thread does not outlive a Tomcat undeploy. An executor or an
+     * {@code HttpClient} passed to a constructor stays open: it belongs to the caller, who shuts it down. A closed
+     * registry is not reused: {@link #register(String, SimutConfig)} then throws {@link IllegalStateException}.
+     */
     @Override
     public void close() {
         closed = true;
@@ -428,7 +437,9 @@ public final class SimutClientRegistry implements AutoCloseable {
             executor.shutdown();
         }
         if (ownsHttpClient) {
-            SimutClient.closeOwnedHttpClient(sharedHttpClient);
+            // closeAll() waited its budget: a logout still on its way is abandoned (shutdownNow) rather than awaited
+            // (HttpClient.close() waits for every exchange in flight), so close() stays within that budget.
+            SimutClient.abortOwnedHttpClient(sharedHttpClient);
         }
     }
 }

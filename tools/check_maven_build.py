@@ -10,6 +10,8 @@ What it proves, in order:
    example's README tells a developer testing an unpublished change, and the WAR is built in a copy of the example. No other
    gate compiles the example, which is the code a developer copies.
 
+Side effect on a developer machine: the SDK installed in ~/.m2 is resolved before Maven Central's copy of the same
+version (delete ~/.m2/repository/io/github/angelointj/simut-sdk/ to go back to the published one).
 `--print-version` prints the SDK version of java/pom.xml and exits (the release workflow compares it with the tag).
 Maven is looked for in MAVEN_CMD, on the PATH and in ~/.local/opt/apache-maven-*/bin. The JDK is the one in JAVA_HOME
 (tools/ci_local.py points it at a JDK 21). Exit codes: 0 every check passed; 1 a check failed; 2 the gate could not run
@@ -24,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
@@ -71,6 +74,28 @@ def compare_builds(first: Path, second: Path, names: Sequence[str]) -> list[str]
             findings.append(f"{name}: missing from {'the first' if not a.is_file() else 'the second'} build")
         elif sha256(a) != sha256(b):
             findings.append(f"{name}: the two builds differ ({sha256(a)[:16]} vs {sha256(b)[:16]})")
+    return findings
+
+
+# One entry each artifact must hold: two builds that are empty or wrong in the same way would still be byte-identical.
+EXPECTED_ENTRY = {
+    "": "io/github/angelointj/simut/SimutClient.class",
+    "-sources": "io/github/angelointj/simut/SimutClient.java",
+    "-javadoc": "io/github/angelointj/simut/SimutClient.html",
+}
+
+
+def missing_content(build: Path, version: str) -> list[str]:
+    """One finding per artifact of `build` that lacks the entry that shows it holds what its name says."""
+    findings: list[str] = []
+    for suffix, entry in EXPECTED_ENTRY.items():
+        jar = build / f"simut-sdk-{version}{suffix}.jar"
+        try:
+            with zipfile.ZipFile(jar) as archive:
+                if entry not in archive.namelist():
+                    findings.append(f"{jar.name}: no {entry} inside")
+        except (OSError, zipfile.BadZipFile) as exc:
+            findings.append(f"{jar.name}: not a readable JAR ({exc})")
     return findings
 
 
@@ -123,7 +148,7 @@ def main(argv: Sequence[str] = ()) -> int:
             if done.returncode != 0:
                 return broke(f"the {label} release build of java/pom.xml", done)
             builds.append(copy / "target")
-        findings = compare_builds(builds[0], builds[1], names)
+        findings = compare_builds(builds[0], builds[1], names) + missing_content(builds[0], version)
 
         installed = mvn(maven, builds[0].parent / "pom.xml", "-DskipTests", "install")
         if installed.returncode != 0:
