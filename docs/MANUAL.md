@@ -92,6 +92,14 @@ Nunca reutilize a conta pessoal de um técnico nem a conta `admin` compartilhada
 | **Conta de serviço completa (recomendada)** | `SimutPermissions.SERVICE_ACCOUNT_WITH_CALIB` | `7945` (`0x1F09`) | Integração completa, **incluindo renomeação ao vivo de sensores DS18B20 pareados** via `POST /api/calib` sem reboot |
 | Conta de serviço sem calibração | `SimutPermissions.RECOMMENDED_SERVICE_ACCOUNT` | `7433` (`0x1D09`) | Mesmo conjunto de leitura, usuários, alarmes e manutenção, sem `CALIB` (não permite `renameSensorsLive`) |
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/login.svg">
+  <img src="images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+O login do `SimutClient` no aparelho: o `nonce` e o serial, o SHA-256 da senha, a sessão `SIMUTSESS` e o logout. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 A máscara `7945` (`SERVICE_ACCOUNT_WITH_CALIB`) combina exatamente os bits necessários ao servidor:
 
 - `DASHBOARD` (`0x0001`) + `SYS_CONFIG` (`0x0008`) — leitura de `/api/status`, `/api/sensors`, `/api/config`
@@ -742,6 +750,14 @@ docker compose -f simulator/docker-compose.yml up -d
 
 ### Contas padrão do simulador
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/login.svg">
+  <img src="images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+O login do `SimutClient` no aparelho: o `nonce` e o serial, o SHA-256 da senha, a sessão `SIMUTSESS` e o logout. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 | Usuário | Senha inicial | Permissões | Observação |
 |---|---|---|---|
 | `admin` | `admin1234` | `65535` (`FULL_ADMIN`) | Administrador completo; o PIN do painel, `1234`, pede troca |
@@ -818,6 +834,14 @@ O ambiente que o checklist confere, de ponta a ponta: o front, o backend no Tomc
 - [ ] Endpoint receptor de telemetria/alarme lendo `X-SIMUT-Cfg` e chamando `syncIfConfigChangedAsync(...)` para equalizar o PostgreSQL.
 - [ ] Relógio NTP habilitado nos aparelhos para garantir funcionamento de `renameSensorsLive(...)`.
 - [ ] Comunicação em HTTPS (`SimutConfig.https(...)`) ou em VLAN/rede isolada dedicada à instrumentação.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/login.svg">
+  <img src="images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+O login do `SimutClient` no aparelho: o `nonce` e o serial, o SHA-256 da senha, a sessão `SIMUTSESS` e o logout. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/chamada-dark.svg">

@@ -116,12 +116,22 @@ LUGARES_ARQ = (
 LUGARES_LOGIN = (
     ("README.md", "## Foco da integração", "docs/images/"),
     (MANUAL, "## 1. Visão geral e arquitetura de integração", "images/"),
+    (MANUAL, "### Criando a conta de serviço dedicada no SIMUT", "images/"),
     (MANUAL, "### O que o `SimutClient` e o `SimutClientRegistry` fazem internamente por você", "images/"),
     (MANUAL, "### Fluxo de equalização via `X-SIMUT-Cfg`", "images/"),
     (MANUAL, "### 6.1 Autenticação e troca de senha", "images/"),
     (MANUAL, "## 7. Tratamento de erros e mapeamento para a API do React", "images/"),
+    (MANUAL, "### Contas padrão do simulador", "images/"),
+    (MANUAL, "### Checklist antes de ir para produção", "images/"),
     (EXEMPLO, "### 6. Cadastre os aparelhos e publique", "../../docs/images/"),
+    (EXEMPLO, "## Experimentar sem placa", "../../docs/images/"),
+    (EXEMPLO, "### Respostas", "../../docs/images/"),
     (EXEMPLO, "## Problemas comuns", "../../docs/images/"),
+    ("java/README.md", "## O que ela resolve", "../docs/images/"),
+    ("SECURITY.md", "## Modelo de ameaça e boas práticas de integração", "docs/images/"),
+    ("openapi/README.md", "## Cuidados essenciais na implementação", "../docs/images/"),
+    ("simulator/README.md", "## Contas padrão", "../docs/images/"),
+    ("simulator/README.md", "## Comportamento que imita a placa", "../docs/images/"),
 )
 LUGARES_CHAMADA = (
     ("README.md", "## Foco da integração", "docs/images/"),
@@ -395,8 +405,8 @@ class CleanTests(Base):
         for fig, (slug, _, lugares) in zip(dg.FIGURAS, FIGURAS_ESPERADAS, strict=True):
             self.assertEqual(fig.slug, slug)
             self.assertEqual([(lugar.documento, lugar.secao) for lugar in fig.lugares], [(d, s) for d, s, _ in lugares], slug)
-        self.assertEqual((len(LUGARES_ARQ), len(LUGARES_LOGIN), len(LUGARES_CHAMADA), len(COMPARTILHADAS)), (16, 8, 19, 10))
-        self.assertEqual(sorted(len(slugs) for _, _, _, slugs in COMPARTILHADAS), [2] * 5 + [3] * 5)
+        self.assertEqual((len(LUGARES_ARQ), len(LUGARES_LOGIN), len(LUGARES_CHAMADA), len(COMPARTILHADAS)), (16, 18, 19, 13))
+        self.assertEqual(sorted(len(slugs) for _, _, _, slugs in COMPARTILHADAS), [2] * 6 + [3] * 7)
         self.assertEqual(sorted(p.name for p in (ROOT / "docs" / "images").glob("*.svg")), sorted(SVGS))
 
     def test_each_place_of_the_documents_carries_the_picture_and_its_caption(self) -> None:
@@ -1010,7 +1020,7 @@ class OrderTests(Base):
     def test_in_a_section_of_three_the_first_and_the_last_swapped_give_two_findings(self) -> None:
         raiz = self.rascunho()
         de_tres = [s for s in COMPARTILHADAS if len(s[3]) == 3]
-        self.assertEqual(len(de_tres), 5)
+        self.assertEqual(len(de_tres), 7)
         for doc, secao, p, slugs in de_tres:
             with self.subTest(doc=doc, secao=secao):
                 a = self.com_defeito(raiz, doc, secao, troca_unidades(bloco(p, slugs[0]), bloco(p, slugs[2])))

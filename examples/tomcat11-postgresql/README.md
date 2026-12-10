@@ -231,6 +231,14 @@ python3 simulator/simut_sim.py --port 18081 --uid SIMU000000000001 \
   --webhook-url http://127.0.0.1:8080/simut/webhook/simut/alarm
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/login.svg">
+  <img src="../../docs/images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+O login do `SimutClient` no aparelho: o `nonce` e o serial, o SHA-256 da senha, a sessão `SIMUTSESS` e o logout. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 Cadastre-o com `('SIMU000000000001', '127.0.0.1', 18081, false)`, publique de novo e mande um lote como o aparelho faria (o simulador não envia telemetria sozinho):
 
 ```bash
@@ -266,6 +274,14 @@ Nos dois, decida também quem pode mexer em qual aparelho: o `uid` e o `slot` v�
 ### Respostas
 
 Toda resposta da aplicação é JSON, com `X-Content-Type-Options: nosniff`. Um erro sempre tem `error`, um código estável para o código do front decidir, e `message`, um texto para mostrar ao operador. A exceção é o pedido que falha antes de a aplicação poder responder, como um corpo que para no meio até o conector desistir: ele recebe a página de erro do Tomcat, que a `ErrorReportValve` de [O que fica por sua conta](#o-que-fica-por-sua-conta) deixa sem stack trace e sem versão. O `run_e2e.py` lê os tipos TypeScript abaixo deste README e confere que as respostas da API têm exatamente essas chaves; ele também provoca e confere os erros `400`, `404`, `413`, `415`, `502` e `503`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/login.svg">
+  <img src="../../docs/images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+O login do `SimutClient` no aparelho: o `nonce` e o serial, o SHA-256 da senha, a sessão `SIMUTSESS` e o logout. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/chamada-dark.svg">

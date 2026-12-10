@@ -20,6 +20,14 @@ Sobe `simut-1` em `http://localhost:18081` (`SIMU000000000001`) e `simut-2` em `
 
 ## Contas padrão
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../docs/images/login.svg">
+  <img src="../docs/images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+O login do `SimutClient` no aparelho: o `nonce` e o serial, o SHA-256 da senha, a sessão `SIMUTSESS` e o logout. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 | Usuário | Senha padrão | Permissões | Observação |
 |---|---|---|---|
 | `admin` | `admin1234` | `65535` (`0xFFFF`) | PIN inicial `1234` |
@@ -87,6 +95,14 @@ O que um cliente vê, e que já vale na placa de bancada (firmware `v3.0.4-pro`)
 - **Nonce presente e vazio.** `nonce=` com valor vazio é um campo presente: `hasArg()` é verdadeiro (`WebManager_Auth.cpp`) e o `_parseArguments` do framework mantém a chave sem valor (`Parsing.cpp`; sem o `=` ela é descartada, e o simulador também a descarta). Toda recusa esvazia os buffers `nonce` e `prevNonce` do slot e deixa os carimbos de criação, e "vencido" se julga pelo carimbo, diferente de zero e com 60 s ou mais, haja ou não texto no buffer. Como `String::equals("")` é verdadeiro para uma String vazia (ArduinoCore-API, `api/String.cpp:465-467`), o campo vazio é igual ao buffer esvaziado: com o carimbo do nonce atual **ou** do anterior vencido, a placa o trata como nonce vencido que estava certo, com penalidade e `401 {"ok":false,"err":2,"lockSec":N}`, em `/api/login` e em `/api/login_chpass`. Campo ausente, carimbo recente, valor errado que não é vazio e slot que nunca emitiu nonce (carimbo zero) seguem sendo `401 {"ok":false,"err":1}` sem penalidade.
 - **Limites de alarme pelo texto do número.** A placa lê cada limite de `alarms.sensors[]` (`temp`, `hum`, `press`, `lux`, `tmin`, `tmax`, `hmin`, `hmax`), de `slots[].lim` e o `maint` pelo token cru, com ou sem aspas (`jsonLimitValue`, `WebJsonSlice.h`), e o entrega a `parseFloatStrict` (`SystemDefs_Validate.h`): sinal opcional, dígitos e no máximo um ponto, até 15 dígitos (`PARSE_FLOAT_EXACT_DIGITS`, `ParseFloat.h`). O simulador guarda o texto de cada número com fração ou expoente do `_payload` e o julga pela mesma regra: `5.0E-4`, `0.30000000000000004` e o inteiro `1234567890123456` são `400 Alarm limit is not a number` em `alarms.sensors[]` e `rejected` com `slots.lim` em `slots[].lim`, e o `maint` `6.0E1` é ignorado com `200`, como na placa. O `maint` é julgado como `float`, não como o inteiro que sobra dele: `-0.5` é `rejected` e a janela fica como estava, e `0.5` abre uma janela de 0 s a partir de agora (`(uint32_t)maintF`), que termina na hora e não é o 0 de uma janela fechada.
 - **Slots de IP no login.** Das rotas que o simulador tem, só `/api/login_init` aloca slot de IP (`ensureLoginStateSlot`, `WebManager_Auth.cpp`; a placa também o chama quando o Basic auth de `/metrics` falha, `WebManager_Metrics.cpp`, rota que o simulador não tem). `/api/login` e `/api/login_chpass` apenas procuram o slot do endereço (`findLoginStateForIp`): não alocam e não renovam o carimbo de atividade, que a placa escreve num lugar só, no `login_init`. Um IP sem slot (nunca fez `login_init`, ou perdeu o slot para outro) recebe `401 {"ok":false,"err":1}` com o nonce que for, inclusive o que está pendente no slot de outro IP (`validateNonceAndRespond(-1)`): não aparece em `/api/sec_status`, não leva penalidade e não leva `429`, nem com os 8 slots bloqueados. No `login_init`, com os 8 slots ocupados, o IP novo fica com o slot sem bloqueio ativo (ou de bloqueio já cumprido) e de atividade **mais antiga**, não com o primeiro da tabela; com todos bloqueados, `429` com `err 3`. O slot reaproveitado só tem IP, contagem de falhas e bloqueio zerados: os nonces do dono anterior ficam, e o `login_init` do IP novo move o que estava lá para `prevNonce`, então o nonce do dono anterior abre o login do IP novo até 60 s depois de emitido, mas só do IP que fez o `login_init`. Um slot que estava livre não tem dono anterior.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../docs/images/login.svg">
+  <img src="../docs/images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+O login do `SimutClient` no aparelho: o `nonce` e o serial, o SHA-256 da senha, a sessão `SIMUTSESS` e o logout. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 ## Divergências conhecidas do firmware
 
