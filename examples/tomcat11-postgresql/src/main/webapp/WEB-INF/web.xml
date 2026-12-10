@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Only the error pages are declared here. Servlets, filters and the listener are declared by annotations, which is why
+  metadata-complete is false: with true the container would stop reading them.
+
+  Without these entries, whatever the application does not answer itself (a route nobody maps, a method the default
+  servlet refuses, an exception that escapes a servlet) gets Tomcat's HTML page, which names the server and its version
+  and, for an exception, prints the stack trace. Every error below goes to ErrorServlet instead, which answers
+  {"error":"<code>","message":"<text>"} and nothing else.
+
+  The entry without error-code and exception-type is the default page: it takes every other status the container
+  reports (403, 408, 413, 414, 431, 501, 503 ...). What never reaches the application (a malformed request line, a
+  request for a context that is not deployed) is answered by Tomcat's host, outside this file: see its
+  ErrorReportValve (showServerInfo, showReport) in server.xml.
+-->
+<web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="https://jakarta.ee/xml/ns/jakartaee https://jakarta.ee/xml/ns/jakartaee/web-app_6_1.xsd"
+         version="6.1"
+         metadata-complete="false">
+
+    <error-page>
+        <error-code>400</error-code>
+        <location>/errors</location>
+    </error-page>
+    <error-page>
+        <error-code>404</error-code>
+        <location>/errors</location>
+    </error-page>
+    <error-page>
+        <error-code>405</error-code>
+        <location>/errors</location>
+    </error-page>
+    <error-page>
+        <error-code>500</error-code>
+        <location>/errors</location>
+    </error-page>
+    <error-page>
+        <exception-type>java.lang.Throwable</exception-type>
+        <location>/errors</location>
+    </error-page>
+    <error-page>
+        <location>/errors</location>
+    </error-page>
+</web-app>

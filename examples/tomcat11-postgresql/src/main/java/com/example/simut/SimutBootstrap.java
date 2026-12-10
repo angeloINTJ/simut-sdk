@@ -157,7 +157,8 @@ public final class SimutBootstrap implements ServletContextListener {
         }
     }
 
-    private static String env(String name) {
+    /** A setting of the Tomcat process's environment; {@code null} when it is missing or blank. Also read by {@link ApiAccessFilter}. */
+    static String env(String name) {
         String value = System.getenv(name);
         return value == null || value.isBlank() ? null : value;
     }

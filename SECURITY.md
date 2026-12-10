@@ -32,6 +32,24 @@
    - **O portão acusa** chave privada (PEM, OpenSSH, PGP) e as extensões acima; token do GitHub (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`); chave de acesso AWS (`AKIA`, `ASIA`); token do Slack (`xoxb-` e afins) e webhook do Slack (`hooks.slack.com/services/...`); chave do Google (`AIza`); JWT (`eyJ`); chave da Anthropic (`sk-ant-`); chave da OpenAI (`sk-proj-`, `sk-svcacct-`, `sk-admin-` e a legada, `sk-` com 48 alfanuméricos); chave Stripe de produção (`sk_live_`, `rk_live_`); token do npm (`npm_`); token do GitLab (`glpat-`); chave do SendGrid (`SG.`); token de bot do Telegram (id numérico, dois-pontos e 35 caracteres).
    - **O portão não acusa** (limite de propósito; o `--selftest` tem um caso para cada item): senha em atribuição (`password = "..."`) e credencial em URL (`https://usuario:senha@host`), porque os testes e a documentação usam senhas de exemplo; segredo AWS sem o id da chave (a chave secreta de 40 caracteres, sozinha); chave de teste ou publicável da Stripe (`sk_test_`, `pk_live_`); e qualquer fornecedor fora da lista acima. Esses casos dependem da revisão humana: confira à mão antes de versionar.
 
+## O exemplo Tomcat (`examples/tomcat11-postgresql/`)
+
+O exemplo é feito para ser copiado, então vem fechado por padrão. Ele:
+
+- só abre a API do front com `Authorization: Bearer <SIMUT_API_TOKEN>` (32 caracteres ou mais, comparado em tempo constante); sem o token configurado, a API responde `503` e o webhook segue funcionando;
+- grava no log uma linha por `PUT` que chega ao aparelho (origem, uid, slot, limites e resultado) e responde `429` a um segundo `PUT` para o mesmo aparelho enquanto o primeiro não terminou;
+- responde todo erro em JSON, sem stack trace nem versão do Tomcat, com `X-Content-Type-Options: nosniff`;
+- no webhook, recusa pedido com `Origin`, uid fora de `simut_devices`, IP de origem diferente do cadastrado, corpo acima de 256 KiB e `Content-Type` ou JSON inválidos, e relê cada aparelho no máximo a cada 5 s;
+- recebe senhas e token por variáveis de ambiente, num arquivo `0600` do root entregue pelo systemd, nunca pela linha de comando.
+
+Fica com quem o adota, e o [README dele](examples/tomcat11-postgresql/README.md#o-que-fica-por-sua-conta) diz como:
+
+- o login dos usuários do front e a decisão de quem muda qual aparelho (o token é de serviço e nunca vai para o navegador);
+- TLS entre o navegador e o backend, no proxy;
+- o firewall e o endereço do conector, a `ErrorReportValve` sem versão no `server.xml` e um limite para o volume do log;
+- o `RemoteIpValve` confiando só no IP do proxy (o padrão confia em todas as redes privadas e anula a checagem de IP do webhook);
+- um papel do PostgreSQL só com `SELECT`, `INSERT`, `UPDATE` e `DELETE` para a aplicação (o passo 3 cria o dono do banco), e uma instância do Tomcat só dela: outro aplicativo na mesma JVM lê as variáveis de ambiente.
+
 ## Versões suportadas
 
 Só a versão mais recente do `simut-sdk` recebe correções de segurança (hoje, a 0.1.x), dentro do [escopo de suporte](README.md#escopo-de-suporte): firmware simut-pro v3.0.4-pro ou mais novo e o ambiente Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL.

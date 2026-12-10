@@ -24,6 +24,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
@@ -55,9 +57,48 @@ public final class SimutWebhookServlet extends HttpServlet {
     private static final int MAX_CHANNEL_LENGTH = 80;
     /** 9999-12-31T23:59:59Z: beyond it a timestamptz insert fails with "out of range" instead of a clean 400. */
     private static final long MAX_EPOCH_SECONDS = 253_402_300_799L;
+    /**
+     * How far ahead of this server's clock a record may be dated. The first copy of (device, ts, channel) wins, so that a
+     * resend is not stored twice: a record dated in the future, from a device whose clock ran ahead or from a forged POST,
+     * would take the place of the real reading when that instant comes, and the device, answered 200, drops its copy
+     * (reproduced in the 2026-12-10 review). Old records are kept: a device resends what it held during an outage.
+     */
+    private static final long FUTURE_TOLERANCE_SECONDS = 300;
 
     private transient SimutClientRegistry registry;
     private transient DeviceRepository repository;
+    private final transient RejectionLog rejections = new RejectionLog();
+
+    /**
+     * A refused webhook is logged at most once a minute per source and reason, with the count of the ones left out. Every
+     * refusal used to be a WARNING line, and a machine on the LAN posting random uids wrote 27 MB of log in 8 s in the
+     * 2026-12-10 review. The first refusal of a source still shows at once, with its uid: step 6 of the README relies on
+     * it to find the serial of a new device. At most 1024 sources are kept; past that the memory starts over.
+     */
+    static final class RejectionLog {
+        private static final long INTERVAL_NANOS = TimeUnit.MINUTES.toNanos(1);
+        private static final int MAX_KEYS = 1024;
+        private final Map<String, long[]> seen = new ConcurrentHashMap<>();
+
+        /** The line to log now, with the count of the ones left out since the last; null to leave this one out. */
+        String admit(String key, String line, long nowNanos) {
+            if (seen.size() >= MAX_KEYS && !seen.containsKey(key)) {
+                seen.clear();
+            }
+            long[] state = seen.computeIfAbsent(key, k -> new long[] {nowNanos - INTERVAL_NANOS, 0});
+            synchronized (state) {
+                if (nowNanos - state[0] < INTERVAL_NANOS) {
+                    state[1]++;
+                    return null;
+                }
+                long leftOut = state[1];
+                state[0] = nowNanos;
+                state[1] = 0;
+                return leftOut == 0 ? line
+                    : line + " (e mais " + leftOut + " recusa(s) igual(is) desta origem no último minuto, fora do log)";
+            }
+        }
+    }
 
     /** What a batch turned into: the items to store, and how many were skipped, with the first reason. */
     private record Parsed<T>(List<T> items, int skipped, String firstProblem) {
@@ -93,6 +134,9 @@ public final class SimutWebhookServlet extends HttpServlet {
             receive(req, resp);
         } catch (SQLException e) {
             Http.sqlFailure(resp, e);
+        } catch (IOException e) {
+            // A body that stalls or is cut off: answered in JSON like every other refusal, never with Tomcat's own page.
+            Http.ioFailure(resp, e);
         } catch (RuntimeException e) {
             Http.internalError(resp, e);
         }
@@ -134,16 +178,23 @@ public final class SimutWebhookServlet extends HttpServlet {
 
         Optional<DeviceRow> found = repository.findDevice(uid);
         if (found.isEmpty()) {
-            LOG.log(Level.WARNING, "Webhook recusado: uid desconhecido " + Http.safe(uid) + " vindo de "
-                + Http.safe(req.getRemoteAddr()));
+            String line = rejections.admit("uid-desconhecido " + req.getRemoteAddr(), "Webhook recusado: uid desconhecido "
+                + Http.safe(uid) + " vindo de " + Http.safe(req.getRemoteAddr()), System.nanoTime());
+            if (line != null) {
+                LOG.log(Level.WARNING, line);
+            }
             Http.error(resp, 404, "device_not_found", "O aparelho " + Http.safe(uid) + " não está em "
                 + "simut_devices. Cadastre a linha e reinicie o Tomcat para o servidor passar a atendê-lo.");
             return;
         }
         DeviceRow device = found.get();
         if (!sourceMatches(req.getRemoteAddr(), device.host())) {
-            LOG.log(Level.WARNING, "Webhook recusado: " + Http.safe(uid) + " veio de "
-                + Http.safe(req.getRemoteAddr()) + ", que não é o host cadastrado (" + Http.safe(device.host()) + ")");
+            String line = rejections.admit("origem-errada " + req.getRemoteAddr(), "Webhook recusado: " + Http.safe(uid)
+                + " veio de " + Http.safe(req.getRemoteAddr()) + ", que não é o host cadastrado (" + Http.safe(device.host())
+                + ")", System.nanoTime());
+            if (line != null) {
+                LOG.log(Level.WARNING, line);
+            }
             Http.error(resp, 403, "forbidden_source", "O endereço de origem não é o host cadastrado para este "
                 + "aparelho. Se o IP do aparelho mudou, corrija o host em simut_devices e reinicie o Tomcat.");
             return;
@@ -276,7 +327,7 @@ public final class SimutWebhookServlet extends HttpServlet {
             throw new InvalidBody("O item " + i + " do array não é um objeto. Cada registro tem a forma "
                 + "{\"ts\":<epoch>,\"t<id>\":<número>,...}.");
         }
-        long ts = epochSeconds(item.get("ts"), "ts", i);
+        long ts = recordTime(item.get("ts"), i);
         List<Reading> readings = new ArrayList<>();
         for (Map.Entry<String, JsonNode> field : item.properties()) {
             String key = field.getKey();
@@ -317,7 +368,7 @@ public final class SimutWebhookServlet extends HttpServlet {
             throw new InvalidBody("O item " + i + " do array não é um objeto. Cada evento segue o schema "
                 + "AlarmLineEvent do contrato (ts, id, seq).");
         }
-        long ts = epochSeconds(item.get("ts"), "ts", i);
+        long ts = recordTime(item.get("ts"), i);
         String id = text(item.get("id"), "id", i, MAX_CHANNEL_LENGTH, true);
         JsonNode seqNode = item.get("seq");
         if (seqNode == null || !seqNode.isIntegralNumber() || !seqNode.canConvertToInt() || seqNode.intValue() < 1) {
@@ -351,6 +402,16 @@ public final class SimutWebhookServlet extends HttpServlet {
         } catch (JsonProcessingException e) {
             throw new InvalidBody("O item " + index + " não pôde ser escrito de volta como JSON.");
         }
+    }
+
+    /** The instant of a record: an epoch no more than {@link #FUTURE_TOLERANCE_SECONDS} ahead of this server's clock. */
+    private static long recordTime(JsonNode node, int index) throws InvalidBody {
+        long ts = epochSeconds(node, "ts", index);
+        if (ts > System.currentTimeMillis() / 1000 + FUTURE_TOLERANCE_SECONDS) {
+            throw new InvalidBody("O ts do item " + index + " está mais de " + FUTURE_TOLERANCE_SECONDS / 60 + " minutos à "
+                + "frente do relógio do servidor (relógio do aparelho adiantado ou envio forjado).");
+        }
+        return ts;
     }
 
     private static long epochSeconds(JsonNode node, String field, int index) throws InvalidBody {

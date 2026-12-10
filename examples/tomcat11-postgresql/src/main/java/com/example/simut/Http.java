@@ -62,6 +62,9 @@ final class Http {
         resp.setCharacterEncoding("UTF-8");
         // Device state changes under the client's feet; a cached answer would show limits that are already gone.
         resp.setHeader("Cache-Control", "no-store");
+        // NosniffFilter adds this to every response; it is set here as well because ApiAccessFilter answers before the
+        // chain reaches that filter, and the order of annotated filters is not defined.
+        resp.setHeader("X-Content-Type-Options", "nosniff");
         resp.setContentLength(bytes.length);
         resp.getOutputStream().write(bytes);
     }
@@ -75,6 +78,27 @@ final class Http {
 
     static void error(HttpServletResponse resp, int status, String code, String message) throws IOException {
         json(resp, status, errorBody(code, message));
+    }
+
+    /**
+     * The client stopped sending (a body that stalls until the connector's timeout) or is gone. An {@code IOException}
+     * that escapes {@code service()} makes Tomcat answer with its own HTML page, which carries a stack trace and the
+     * server version; answered here, the client gets a JSON 400 and the log one line without the stack. Once the
+     * response is committed nothing can be answered, and the exception goes on to the container.
+     *
+     * <p>The answer is flushed on purpose. A failed read leaves the request in error, and Tomcat's ErrorReportValve then
+     * replaces whatever is still in the response buffer with its own page; it leaves alone only a response that already
+     * wrote bytes. Without the flush the JSON is built and never sent (found with the stalled-body check of run_e2e.py).
+     */
+    static void ioFailure(HttpServletResponse resp, IOException failure) throws IOException {
+        LOG.log(Level.WARNING, "Falha de E/S com o cliente: " + safe(describe(failure)));
+        if (resp.isCommitted()) {
+            throw failure;
+        }
+        resp.resetBuffer();
+        error(resp, 400, "invalid_body", "O corpo do pedido não chegou inteiro ou a conexão caiu. Envie o corpo "
+            + "completo de uma vez e tente de novo.");
+        resp.flushBuffer();
     }
 
     /** Only the media type counts: {@code application/json; charset=utf-8} is JSON too. */

@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.angelointj.simut.SimutClient;
 import io.github.angelointj.simut.SimutClientRegistry;
 import io.github.angelointj.simut.SimutException;
+import io.github.angelointj.simut.SimutException.SimutRejectedException;
 import io.github.angelointj.simut.model.AlarmLimitsUpdate;
 import io.github.angelointj.simut.model.ChannelLimit;
 import io.github.angelointj.simut.model.CommitResult;
@@ -18,11 +19,14 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.lang.System.Logger.Level;
 import java.sql.SQLException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.StringJoiner;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 /**
@@ -35,8 +39,14 @@ import java.util.regex.Pattern;
  * PUT /api/devices/{uid}/sensors/{slot}/alarms   {"tempMin":2.5,"tempMax":8.0}   (also hum*, press*, lux*)
  * </pre>
  *
- * <p>There is NO authentication here: the front's login is yours to add (a servlet Filter, container security, or the
- * reverse proxy in front of Tomcat). Anyone who can reach these URLs can change alarm limits on the devices.
+ * <p>{@link ApiAccessFilter} closes every {@code /api/*} request that does not carry {@code Authorization: Bearer
+ * <token>} (the value of {@code SIMUT_API_TOKEN}); without that variable the API answers 503 to everything. The token is
+ * one secret shared by whoever calls, so it does not tell the front's users apart: their login is still yours to add (a
+ * servlet Filter, container security, or the reverse proxy in front of Tomcat).
+ *
+ * <p>A PUT changes limits on a physical device, so two things are done about it here. Only one runs per device at a time:
+ * the others are answered {@code 429} at once. And each one that reaches the device leaves one INFO line in the log, with
+ * the caller's address, the device, the slot, the limits and the outcome.
  *
  * <p>After a successful PUT the database still shows the old limits until the device's next POST announces its new
  * {@code X-SIMUT-Cfg} (the webhook then reads the device back). For read-your-writes, call
@@ -46,8 +56,11 @@ import java.util.regex.Pattern;
 public final class DevicesApiServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
+    private static final System.Logger LOG = System.getLogger(DevicesApiServlet.class.getName());
     private static final int MAX_BODY_BYTES = 4096;
     private static final Pattern SLOT = Pattern.compile("[0-9]{1,2}");
+    /** What a 429 tells the caller to wait: the firmware's usual {@code Retry-After} for "display in use". */
+    private static final int BUSY_RETRY_AFTER_SEC = 5;
 
     /** The firmware's accepted range for each channel's limits (docs/MANUAL.md, "Faixas aceitas pelo firmware"). */
     private record Channel(String name, double lowest, double highest) {
@@ -59,12 +72,23 @@ public final class DevicesApiServlet extends HttpServlet {
         new Channel("press", 0.0, 1638.3),
         new Channel("lux", 0.0, 167772.15));
 
-    /** The update to send, or the reason the body cannot be turned into one. */
-    private record Parsed(AlarmLimitsUpdate update, String problem) {
+    /**
+     * The update to send and the limits it carries as text for the log, or the reason the body cannot be turned into
+     * one ({@code problem}, with the other two {@code null}).
+     */
+    private record Parsed(AlarmLimitsUpdate update, String problem, String limits) {
+        Parsed(AlarmLimitsUpdate update, String problem) {
+            this(update, problem, null);
+        }
     }
 
     private transient SimutClientRegistry registry;
     private transient DeviceRepository repository;
+    /**
+     * The uids with a PUT in flight. A uid is added only after {@code simut_devices} has it, and removed in a
+     * {@code finally}, so the set never holds more than one entry per registered device.
+     */
+    private final transient Set<String> updating = ConcurrentHashMap.newKeySet();
 
     @Override
     public void init() throws ServletException {
@@ -82,6 +106,9 @@ public final class DevicesApiServlet extends HttpServlet {
             route(req, resp);
         } catch (SQLException e) {
             Http.sqlFailure(resp, e);
+        } catch (IOException e) {
+            // Reading the body of a request that stalls or is cut off throws here; see Http.ioFailure.
+            Http.ioFailure(resp, e);
         } catch (RuntimeException e) {
             Http.fail(resp, e);
         }
@@ -165,6 +192,25 @@ public final class DevicesApiServlet extends HttpServlet {
             deviceNotFound(resp, uid);
             return;
         }
+        // The SDK already runs one request at a time per device, but it makes the others wait for the lock, asleep
+        // between the retries of a busy display: each waiting PUT would hold a Tomcat thread, the same threads the
+        // webhook needs (the security review of 2026-12-10 measured 45.5 s for a webhook behind 260 parallel PUTs).
+        // So a PUT that finds another one running for the device is turned away at once, without a thread to wait.
+        if (!updating.add(uid)) {
+            resp.setHeader("Retry-After", Integer.toString(BUSY_RETRY_AFTER_SEC));
+            Http.error(resp, 429, "device_busy", "Outra alteração de limites deste aparelho está em andamento. "
+                + "Tente de novo em " + BUSY_RETRY_AFTER_SEC + " s.");
+            return;
+        }
+        try {
+            updateAlarms(req, resp, uid, slotText);
+        } finally {
+            updating.remove(uid);
+        }
+    }
+
+    private void updateAlarms(HttpServletRequest req, HttpServletResponse resp, String uid, String slotText)
+        throws IOException, SQLException {
         if (!Http.isJson(req.getContentType())) {
             Http.error(resp, 415, "unsupported_media_type", "Envie o corpo como JSON (Content-Type: "
                 + "application/json).");
@@ -219,8 +265,16 @@ public final class DevicesApiServlet extends HttpServlet {
                 + "quando o Tomcat iniciou. Reinicie o Tomcat.");
             return;
         }
-        // Any SDK exception thrown here is turned into a status by Http.fail (see the table there).
-        CommitResult result = client.updateAlarms(List.of(parsed.update()));
+        // From here the device is asked. The audit line is written before the answer to the caller, so that a caller
+        // that is gone by then (and an exception below) cannot leave a change without its line.
+        CommitResult result;
+        try {
+            result = client.updateAlarms(List.of(parsed.update()));
+        } catch (RuntimeException e) {
+            audit(req, uid, slot, parsed.limits(), outcomeOf(e));
+            throw e; // service() turns any SDK exception into a status with Http.fail (see the table there)
+        }
+        audit(req, uid, slot, parsed.limits(), "aplicado");
 
         ObjectNode answer = Http.MAPPER.createObjectNode();
         answer.put("status", result.status());
@@ -231,6 +285,25 @@ public final class DevicesApiServlet extends HttpServlet {
         }
         // creds is left out on purpose: it carries one-time passwords and has no place in an answer to a browser.
         Http.json(resp, 200, answer);
+    }
+
+    /**
+     * One INFO line for each PUT that reached a device: who (the TCP peer, which behind a reverse proxy is the proxy
+     * unless Tomcat's {@code RemoteIpValve} is configured), which device and slot, the limits asked and what happened.
+     * What came from the request goes through {@link Http#safe}: a line break in a path segment or in a forwarded
+     * address must not write a fake line in the log.
+     */
+    private static void audit(HttpServletRequest req, String uid, int slot, String limits, String outcome) {
+        LOG.log(Level.INFO, "PUT de limites de alarme: origem=" + Http.safe(req.getRemoteAddr()) + " uid=" + Http.safe(uid)
+            + " slot=" + slot + " limites=" + limits + " resultado=" + outcome);
+    }
+
+    private static String outcomeOf(RuntimeException failure) {
+        if (failure instanceof SimutRejectedException rejected) {
+            // 200 from the device with fields in "rejected": what it accepted WAS applied (see Http.fail).
+            return "aplicado em parte, recusados " + Http.safe(String.join(",", rejected.getRejectedFields()));
+        }
+        return "falhou: " + failure.getClass().getSimpleName();
     }
 
     /**
@@ -255,6 +328,7 @@ public final class DevicesApiServlet extends HttpServlet {
             }
         }
         AlarmLimitsUpdate.Builder update = AlarmLimitsUpdate.forSlot(slot);
+        StringJoiner limitsText = new StringJoiner(",");
         int channels = 0;
         for (Channel c : CHANNELS) {
             JsonNode min = body.get(c.name() + "Min");
@@ -280,12 +354,19 @@ public final class DevicesApiServlet extends HttpServlet {
                 case "press" -> update.press(limit);
                 default -> update.lux(limit);
             }
+            // Numbers the checks above accepted, written back as text for the audit line (safe() is belt and braces).
+            if (min != null) {
+                limitsText.add(c.name() + "Min=" + Http.safe(Double.toString(min.doubleValue())));
+            }
+            if (max != null) {
+                limitsText.add(c.name() + "Max=" + Http.safe(Double.toString(max.doubleValue())));
+            }
             channels++;
         }
         if (channels == 0) {
             return new Parsed(null, "Informe ao menos um limite. Exemplo: {\"tempMin\":2.5,\"tempMax\":8.0}.");
         }
-        return new Parsed(update.build(), null);
+        return new Parsed(update.build(), null, limitsText.toString());
     }
 
     private static void deviceNotFound(HttpServletResponse resp, String uid) throws IOException {

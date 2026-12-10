@@ -70,10 +70,9 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-war-plugin</artifactId>
                 <version>3.4.0</version>
-                <configuration>
-                    <!-- Servlet 6: servlets and the listener are declared by annotations, there is no web.xml. -->
-                    <failOnMissingWebXml>false</failOnMissingWebXml>
-                </configuration>
+                <!-- Servlet 6: servlets, filters and the listener are declared by annotations. src/main/webapp/WEB-INF/web.xml
+                     carries only the error pages, and the build fails without it (failOnMissingWebXml is left at its default)
+                     instead of quietly shipping a WAR whose errors are Tomcat's HTML pages. -->
             </plugin>
         </plugins>
     </build>

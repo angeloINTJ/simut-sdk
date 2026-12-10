@@ -16,6 +16,8 @@ Requer aparelhos com o firmware simut-pro **v3.0.4-pro ou mais novo**; o ambient
 | `GET /simut/api/devices/{uid}/sensors` | O front | Sensores, nomes e limites, lidos do banco: o aparelho não é consultado |
 | `PUT /simut/api/devices/{uid}/sensors/{slot}/alarms` | O front | Muda limites de alarme no aparelho pelo SDK; corpo como `{"tempMin":2.5,"tempMax":8.0}` |
 
+As rotas `/api/*` exigem `Authorization: Bearer <SIMUT_API_TOKEN>` (veja [Acesso à API do front](#acesso-à-api-do-front)); o webhook não exige, porque o aparelho não autentica o que envia.
+
 O aparelho não assina o que envia, então o webhook confere cada pedido antes de acreditar nele. Ele recusa:
 
 - pedido com `Origin` (vem de navegador);
@@ -23,16 +25,26 @@ O aparelho não assina o que envia, então o webhook confere cada pedido antes d
 - IP de origem diferente do host cadastrado para aquele uid;
 - corpo acima de 256 KiB, `Content-Type` que não é JSON e JSON malformado.
 
+Dentro de um lote aceito, um registro inválido é pulado e contado em `skipped`, e o resto é gravado. Isso vale também para o registro datado mais de 5 minutos à frente do relógio do servidor: a primeira cópia de cada leitura vence, para um reenvio não entrar duas vezes, e uma leitura com data no futuro, de um aparelho com o relógio adiantado ou de um envio forjado, tomaria o lugar da verdadeira. Registros antigos entram normalmente, porque o aparelho reenvia o que guardou durante uma queda. Cada leitura guarda em `received_at` quando chegou.
+
+Cada recusa vai para o log, uma linha por minuto para cada origem e motivo; as recusas seguintes da mesma origem só são contadas, e a próxima linha diz quantas ficaram de fora. A primeira sempre aparece na hora, com o uid, o que serve para achar o serial de um aparelho novo (passo 6).
+
 A resposta ao aparelho não espera a releitura: contra um aparelho falso que leva 6 s para responder, o POST que dispara a releitura foi respondido em 4 ms. Depois de cada releitura, o registry segura a próxima do mesmo aparelho por 5 s; mudanças que chegam durante uma releitura viram uma só releitura em seguida.
 
 ## O que fica por sua conta
 
-- **Login e CORS da API do front.** As rotas `/api/devices` não têm autenticação: quem alcança a URL muda limites nos aparelhos. Ponha um `Filter`, a segurança do contêiner ou o proxy reverso na frente.
+- **Login dos usuários do front.** O exemplo fecha a API com um token de serviço ([Acesso à API do front](#acesso-à-api-do-front)); quem é cada usuário, e quais aparelhos ele pode mudar, é decisão da sua aplicação.
 - **Aparelho novo sem reiniciar.** A lista vem de `simut_devices` quando a aplicação sobe. Uma linha nova só vale depois de publicar o WAR de novo (ou de reiniciar o Tomcat), a menos que você chame `registry.register(...)` num endpoint de administração seu.
 - **Retenção das leituras.** `simut_readings` cresce sem limite.
 - **HTTPS com CA própria.** Passe ao registry um `HttpClient` com o seu `SSLContext` ([MANUAL §4](../../docs/MANUAL.md#o-que-o-simutclient-e-o-simutclientregistry-fazem-internamente-por-você)) e feche-o você mesmo no undeploy.
-- **Proxy reverso.** Atrás dele, o IP de origem do webhook é o do proxy: configure o `RemoteIpValve` do Tomcat para os proxies em que você confia.
-- **Pedidos lentos de propósito.** Um `PUT` para um aparelho com o display em uso segura uma thread do Tomcat enquanto o SDK espera e repete: 15,0 s na verificação, com o `Retry-After` de 5 s do simulador. Sem login na API, uma rajada desses pedidos ocupa as threads que o webhook também usa: limite a taxa no proxy.
+- **Proxy reverso.** O IP de origem é o único autenticador do webhook. Deixe os aparelhos falarem direto com o Tomcat e passe só `/simut/api/*` pelo proxy. Se o webhook também passar por ele, configure o `RemoteIpValve` confiando **só** no IP do proxy: o padrão dele confia em todas as redes privadas (10/8, 172.16/12, 192.168/16 e outras), e qualquer máquina da LAN mandaria `X-Forwarded-For: <IP do aparelho>` e gravaria leituras em nome dele (reproduzido na revisão de 2026-12-10). No `server.xml`, dentro do `<Host>`, com o IP do seu proxy:
+  ```xml
+  <Valve className="org.apache.catalina.valves.RemoteIpValve" internalProxies="10\.0\.0\.5" />
+  ```
+- **Quem alcança o Tomcat.** O conector padrão escuta em todas as interfaces, e o Ubuntu Server vem com o `ufw` desligado. Deixe a porta só para a VLAN dos aparelhos e para o proxy: `sudo ufw allow from <rede dos aparelhos> to any port 8080 proto tcp`, a mesma regra para o IP do proxy, e `sudo ufw enable`.
+- **Páginas de erro fora da aplicação.** Um pedido que nunca chega ao WAR (outro contexto, linha de pedido malformada) recebe a página HTML do Tomcat, com a versão dele. No `server.xml`, dentro do `<Host>`: `<Valve className="org.apache.catalina.valves.ErrorReportValve" showReport="false" showServerInfo="false" />`. No tarball, apague também os aplicativos de exemplo do `webapps` (`docs`, `examples`, `manager`, `host-manager` e `ROOT`).
+- **Volume do log.** As recusas do webhook já saem limitadas a uma linha por minuto por origem, mas o resto do log do Tomcat cresce com o uso: limite-o (`SystemMaxUse=` do journald e o `logrotate` do `catalina.out`) e filtre no firewall quem pode falar com o webhook.
+- **Pedidos lentos.** Um `PUT` para um aparelho com o display em uso segura uma thread do Tomcat enquanto o SDK espera e repete (15,0 s na verificação, com o `Retry-After` de 5 s do simulador). Um segundo `PUT` para o mesmo aparelho recebe `429` com `Retry-After: 5` na hora, sem segurar thread.
 - **Quais aparelhos existem.** Para ajudar no cadastro, o webhook responde `404` a um uid desconhecido e `403` a um uid conhecido vindo de outro endereço, o que deixa quem alcança a URL descobrir quais uids estão cadastrados. Numa rede em que isso importa, responda `403` aos dois.
 
 ## Passo a passo no Ubuntu Server
@@ -106,7 +118,7 @@ sudo nano /etc/simut/simut.env
 sudo systemctl edit tomcat11
 ```
 
-No arquivo, preencha as cinco variáveis (o [`simut.env.example`](simut.env.example) explica cada uma). No editor do `systemctl edit`, acrescente:
+No arquivo, preencha as seis variáveis (o [`simut.env.example`](simut.env.example) explica cada uma). No editor do `systemctl edit`, acrescente:
 
 ```ini
 [Service]
@@ -119,8 +131,9 @@ EnvironmentFile=/etc/simut/simut.env
 | `SIMUT_DB_URL` | `context.xml` | `jdbc:postgresql://127.0.0.1:5432/simut` |
 | `SIMUT_DB_USER` e `SIMUT_DB_PASSWORD` | `context.xml` | O papel do passo 3 |
 | `SIMUT_SERVICE_USER` e `SIMUT_SERVICE_PASSWORD` | `SimutBootstrap` | A conta de serviço criada nos aparelhos, com a máscara `7945` ([MANUAL §2](../../docs/MANUAL.md#criando-a-conta-de-serviço-dedicada-no-simut)) |
+| `SIMUT_API_TOKEN` | `ApiAccessFilter` | O segredo que abre a API do front, com 32 caracteres ou mais: gere com `openssl rand -hex 32`. Sem ele, a API responde `503` e o webhook segue funcionando |
 
-As senhas chegam ao Tomcat pelo ambiente, nunca pela linha de comando que o `ps` mostra (o `run_e2e.py` confere isso). Faltando uma das cinco, o deploy falha com `Configuração ausente: defina ...`, dizendo quais.
+As senhas e o token chegam ao Tomcat pelo ambiente, nunca pela linha de comando que o `ps` mostra (o `run_e2e.py` confere isso). Faltando uma das cinco primeiras, o deploy falha com `Configuração ausente: defina ...`, dizendo quais; faltando o token, a aplicação sobe com a API do front fechada e avisa no log.
 
 ### 6. Cadastre os aparelhos e publique
 
@@ -152,7 +165,8 @@ alarm set on
 ### 8. Confira
 
 ```bash
-curl -s http://127.0.0.1:8080/simut/api/devices
+TOKEN="$(sudo sed -n 's/^SIMUT_API_TOKEN=//p' /etc/simut/simut.env)"
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/simut/api/devices
 ```
 
 Depois do primeiro envio do aparelho, `cfgCrc` e `lastSyncAt` deixam de ser `null`, e `GET /simut/api/devices/<uid>/sensors` mostra os sensores.
@@ -179,19 +193,35 @@ A conta de serviço do simulador é `servidor` / `servidor1234`: ponha esses val
 
 ## A API para o front React
 
-Toda resposta é JSON. Um erro sempre tem `error`, um código estável para o código do front decidir, e `message`, um texto para mostrar ao operador. O `run_e2e.py` lê os tipos TypeScript abaixo deste README e confere que as respostas da API têm exatamente essas chaves; ele também provoca e confere os erros `400`, `404`, `413`, `415`, `502` e `503`.
+### Acesso à API do front
+
+As rotas `/api/*` mudam limites de alarme nos aparelhos, então o exemplo as fecha por padrão. O `ApiAccessFilter` só deixa passar o pedido com `Authorization: Bearer <SIMUT_API_TOKEN>` (comparado em tempo constante); sem o token, ou com outro, a resposta é `401 unauthorized`. Sem `SIMUT_API_TOKEN` configurado, ou com menos de 32 caracteres, toda rota `/api/*` responde `503 api_auth_not_configured`, e o log avisa uma vez na subida, sem nunca mostrar o token.
+
+O token é uma credencial de serviço, não o login de um usuário: **nunca o ponha no JavaScript do navegador**, onde qualquer usuário do front o leria. Escolha um dos dois caminhos:
+
+1. A autenticação dos usuários (sessão, OIDC) fica no backend da sua aplicação ou num proxy autenticado, que chama esta API acrescentando o token.
+2. Troque o `ApiAccessFilter` pela segurança da sua própria aplicação, se este exemplo virar parte dela.
+
+Nos dois, decida também quem pode mexer em qual aparelho: o `uid` e o `slot` vêm da URL. Cada `PUT` que chega ao aparelho grava no log uma linha `INFO` com a origem, o uid, o slot, os limites e o resultado.
+
+### Respostas
+
+Toda resposta da aplicação é JSON, com `X-Content-Type-Options: nosniff`. Um erro sempre tem `error`, um código estável para o código do front decidir, e `message`, um texto para mostrar ao operador. A exceção é o pedido que falha antes de a aplicação poder responder, como um corpo que para no meio até o conector desistir: ele recebe a página de erro do Tomcat, que a `ErrorReportValve` de [O que fica por sua conta](#o-que-fica-por-sua-conta) deixa sem stack trace e sem versão. O `run_e2e.py` lê os tipos TypeScript abaixo deste README e confere que as respostas da API têm exatamente essas chaves; ele também provoca e confere os erros `400`, `404`, `413`, `415`, `502` e `503`.
 
 | Status | `error` | Quando | O que o front faz |
 |---|---|---|---|
-| `400` | `invalid_body`, `invalid_slot`, `invalid_value` | Dado inválido, recusado antes de chegar ao aparelho | Mostra `message` e deixa corrigir |
+| `400` | `invalid_body`, `invalid_slot`, `invalid_value`, `bad_request` | Dado inválido, recusado antes de chegar ao aparelho | Mostra `message` e deixa corrigir |
+| `401` | `unauthorized` | Pedido sem o token da API, ou com outro | Quem chama a API (seu backend ou proxy) confere o token |
 | `404` | `device_not_found`, `sensor_not_found`, `not_found` | Aparelho fora de `simut_devices`, slot sem sensor ativo, rota errada | Mostra `message` |
 | `405` | `method_not_allowed` | Método errado numa rota que existe (o cabeçalho `Allow` diz o certo) | Corrija a chamada |
 | `413` | `payload_too_large` | Corpo acima de 4 KiB | Corrija a chamada |
 | `415` | `unsupported_media_type` | Corpo sem `Content-Type: application/json` | Corrija a chamada |
 | `422` | `rejected` | O aparelho aplicou parte e recusou os campos em `rejected` | Destaca esses campos |
 | `400`, `404`, `422` ou `429` | `device_refused` | O próprio aparelho recusou o pedido, com esse status | Mostra `message`; no `429`, tenta de novo mais tarde |
+| `429` | `device_busy` | Já há um `PUT` em andamento para esse aparelho | Tenta de novo depois de `Retry-After` segundos |
 | `502` | `device_auth_failed`, `device_password_change_required`, `device_api_error`, `device_unreachable` | Problema do servidor com o aparelho: senha da conta de serviço, permissão, rede | Avisa o operador; **não** o manda ao login |
 | `503` | `device_busy`, `database_unavailable`, `device_not_registered` | Alguém usa o display do aparelho, o banco não respondeu, o aparelho entrou depois da subida | Tenta de novo depois de `Retry-After` segundos, quando vier |
+| `503` | `api_auth_not_configured` | O servidor está sem `SIMUT_API_TOKEN` | Avisa o administrador: é configuração, não falha do usuário |
 | `504` | `device_timeout` | O aparelho não respondeu a tempo | Tenta de novo |
 | `500` | `internal_error` | Defeito no servidor | Mostra `message`; o detalhe está no log do Tomcat |
 
@@ -248,6 +278,8 @@ export class SimutRequestError extends Error {
 
 const BASE = "/simut/api";
 
+// No navegador, este código não conhece o token da API: o pedido passa pelo backend da sua aplicação, ou por um proxy
+// autenticado, que confere o usuário e acrescenta "Authorization: Bearer <SIMUT_API_TOKEN>" (veja "Acesso à API do front").
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(BASE + path, init);
   if (res.ok) return (await res.json()) as T;
@@ -285,6 +317,8 @@ Depois de um `PUT` bem-sucedido, o banco mostra os limites novos quando o aparel
 | Webhook `404` `device_not_found` | O uid não está em `simut_devices` | Passo 6; o log mostra o uid recusado |
 | Webhook `415` | O aparelho está em modo CSV ou personalizado | `conf tel mode json`; o aparelho guarda o que não entregou e reenvia |
 | A API responde `502` `device_auth_failed` | O aparelho recusou a conta de serviço | Confira `SIMUT_SERVICE_USER`, `SIMUT_SERVICE_PASSWORD` e as permissões da conta |
+| A API responde `503` `api_auth_not_configured` | `SIMUT_API_TOKEN` ausente ou com menos de 32 caracteres | Gere um com `openssl rand -hex 32`, ponha no `/etc/simut/simut.env` e reinicie o Tomcat |
+| A API responde `401` `unauthorized` | O pedido chegou sem `Authorization: Bearer <token>`, ou com outro token | Confira o que o seu backend ou proxy acrescenta |
 | Uma edição feita no display demora a chegar ao banco | A releitura tem intervalo mínimo de 5 s por aparelho | Ela chega no primeiro envio do aparelho depois da janela |
 
 ## A prova ponta a ponta

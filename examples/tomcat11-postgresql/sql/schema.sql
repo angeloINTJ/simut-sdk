@@ -44,6 +44,7 @@ CREATE TABLE simut_readings (
     ts                TIMESTAMPTZ NOT NULL,      -- "ts" do registro (epoch do aparelho)
     channel           VARCHAR(80) NOT NULL,      -- prefixo (t, u, p, l) + hwId do sensor, ou + slot sem hwId
     value             DOUBLE PRECISION NOT NULL,
+    received_at       TIMESTAMPTZ NOT NULL DEFAULT now(),  -- quando chegou: o que veio de onde, numa auditoria
     PRIMARY KEY (device_uid, ts, channel)
 );
 

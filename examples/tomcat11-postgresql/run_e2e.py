@@ -9,17 +9,26 @@ For each PostgreSQL major, on 127.0.0.1 and on ports the kernel hands out:
      (never printed, never on a command line) and applies `sql/schema.sql`;
   3. starts the simulator and registers it in `simut_devices`, with two more devices: a decoy whose host is
      127.0.0.2, from which no webhook may come, and a device of this script that takes 6 s to answer anything;
-  4. builds a private Tomcat instance (a CATALINA_BASE in a temporary directory over the Tomcat 11 of CATALINA_HOME),
-     deploys the WAR and checks the webhooks, the equalization through X-SIMUT-Cfg, the refusals (status, error code
-     and that nothing was stored), the REST API against the types the README declares, and its error codes;
+  4. builds a private Tomcat instance (a CATALINA_BASE in a temporary directory over the Tomcat 11 of CATALINA_HOME,
+     with a random SIMUT_API_TOKEN), deploys the WAR and checks the webhooks, the equalization through X-SIMUT-Cfg, the
+     refusals (status, error code and that nothing was stored), the REST API against the types the README declares,
+     and its error codes;
+  4b. checks that the front API is closed: no token or a wrong one gives 401 and leaves the device as it was; a second
+     PUT to a device whose first PUT is retrying, and a burst of them, get 429 at once and cost the webhook nothing;
+     every PUT that reached the device left one audit line and no other request left one; the errors the container
+     makes (an unknown route, a body that stalls) are JSON without the server's name or a stack trace; nosniff is on;
+  4c. starts two more Tomcats, one without SIMUT_API_TOKEN and one with 31 characters of it, and checks that the front
+     API answers 503 api_auth_not_configured to everything, that the webhook still answers, and that the log carries
+     one WARNING about it and never the token;
   5. undeploys and redeploys the WAR three times; after each undeploy the application must have logged out of the
      device and left no SDK thread and no class loader behind (a thread dump and a class histogram of the JVM, each
      first shown to see them with the application up), and Tomcat must have logged no leak warning;
   6. stops the simulator and checks that the API reports the device as unreachable;
-  7. stops and removes what it started: its Tomcat, its simulator, its container, its fake device, its directory.
+  7. stops and removes what it started: its Tomcats, its simulator, its container, its fake device, its directory.
 
 It never stops a process or a container it did not start. The exit status is 0 only when every check passed; every
-check runs even after one fails, and the summary lists them all. tools/test_example_e2e.py tests the parsers below.
+check runs even after one fails, and the summary lists them all. tools/test_example_e2e.py tests the parsers and the
+request helpers below.
 """
 
 from __future__ import annotations
@@ -40,8 +49,10 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -59,6 +70,12 @@ SERVICE_PASSWORD = "servidor1234"  # noqa: S105 - the simulator's documented def
 DB_ROLE = "simut"  # as in simut.env.example
 WEBHOOK_DEADLINE_S = 4.0  # the board gives up on a POST after 4 s and sends the batch again
 FAST_ANSWER_S = 1.0  # what "the answer does not wait for the reading of the device" is held to
+API_TOKEN_MIN_LENGTH = 32  # the example refuses a shorter SIMUT_API_TOKEN as "not configured"
+# Tomcat's stock HTTP connector waits 20 s on a stalled body, which would cost 20 s per PostgreSQL major here. The code
+# path is the same (the body read throws a SocketTimeoutException), so this script's Tomcats wait less.
+CONNECTION_TIMEOUT_MS = 8000
+BURST = 260  # parallel PUTs of the security review's reproduction (Tomcat's connector has 200 threads)
+BURST_DEADLINE_S = 5.0  # a burst of refused PUTs is answered within this, instead of holding threads for the device
 TABLES = "simut_alarm_events,simut_devices,simut_readings,simut_sensors,simut_users"
 # Tomcat's own words for a leak it finds when an application stops (catalina.jar, org/apache/catalina/loader/
 # LocalStrings.properties in 11.0.30: webappClassLoader.stackTrace, warnTimerThread, checkThreadLocalsForLeaks and
@@ -69,6 +86,10 @@ LIMITS = "SELECT limits_json::text FROM simut_sensors WHERE device_uid = :'uid' 
 READINGS = "SELECT count(*) FROM simut_readings WHERE device_uid = :'uid';"
 ROWS_AT = "SELECT count(*) FROM simut_readings WHERE ts = to_timestamp(:ts);"
 EVENTS = "SELECT count(*) FROM simut_alarm_events WHERE device_uid = :'uid' AND code = :'code';"
+KNOWN_CFG = "SELECT upper(cfg_crc) FROM simut_devices WHERE uid = :'uid';"
+
+JSON = {"Content-Type": "application/json"}
+Answer = tuple[int, dict[str, str], bytes]  # status, headers, body
 
 
 @dataclass
@@ -148,6 +169,63 @@ def json_error(body: bytes) -> str | None:
     return None
 
 
+def header(headers: dict[str, str], name: str) -> str | None:
+    """A response header by name, whatever its case: HTTP header names are case-insensitive."""
+    wanted = name.lower()
+    for key, value in headers.items():
+        if key.lower() == wanted:
+            return value
+    return None
+
+
+# What an error body must not give away to whoever reads it: the container's name (its version comes right after it),
+# a stack frame, or the name of a class of the application or of the JDK.
+INTERNALS_PATTERN = re.compile(r"(?i:tomcat)|Exception|\bat [\w.$]+\([\w.]*(?::\d+)?\)|\.java:\d+|\borg\.apache\.|\bjakarta\.|\bcom\.example\.|\bjava\.[a-z]+\.")
+
+
+def leaks_internals(body: bytes) -> list[str]:
+    """The pieces of `body` that name the server or show where the code failed; empty for a clean error body."""
+    return sorted({match.group(0) for match in INTERNALS_PATTERN.finditer(body.decode("utf-8", "replace"))})
+
+
+@dataclass(frozen=True)
+class Audit:
+    """One INFO line of the application about a PUT that reached a device."""
+
+    origin: str
+    uid: str
+    slot: int
+    limits: str
+    outcome: str
+
+
+# `10-Dec-2026 12:00:00.000 INFO [http-nio-127.0.0.1-8080-exec-1] <class and method> <message>`: what stands before the
+# message depends on Tomcat's formatter, so only the level and the thread are anchored.
+AUDIT_PATTERN = re.compile(r" INFO \[[^\]]*\] .*?PUT de limites de alarme: origem=(\S+) uid=(\S+) slot=(\d+) limites=(\S+) resultado=(.+?)\s*$")
+TOKEN_WARNING_PATTERN = re.compile(r" WARNING \[[^\]]*\] .*SIMUT_API_TOKEN")
+SIM_REQUEST_PATTERN = re.compile(r'"[A-Z]+ \S+ HTTP/\d\.\d" (\d{3}) ')  # the simulator's request log, one line per answer
+
+
+def audit_lines(lines: list[str]) -> list[Audit]:
+    """The audit lines among `lines`, in order."""
+    found: list[Audit] = []
+    for line in lines:
+        match = AUDIT_PATTERN.search(line)
+        if match:
+            found.append(Audit(match[1], match[2], int(match[3]), match[4], match[5]))
+    return found
+
+
+def token_warnings(lines: list[str]) -> list[str]:
+    """The WARNING lines that name SIMUT_API_TOKEN."""
+    return [line for line in lines if TOKEN_WARNING_PATTERN.search(line)]
+
+
+def simulator_refusals(log: str) -> int:
+    """How many requests the simulator's request log shows answered 503 (display in use)."""
+    return sum(1 for match in SIM_REQUEST_PATTERN.finditer(log) if match[1] == "503")
+
+
 # ---- plumbing ------------------------------------------------------------------------------------------------
 
 
@@ -181,13 +259,14 @@ def write_private(path: Path, text: str) -> None:
 
 def http(
     method: str, url: str, body: bytes | None = None, headers: dict[str, str] | None = None, timeout: float = 60.0
-) -> tuple[int, dict[str, str], bytes]:
+) -> Answer:
     req = urllib.request.Request(url, data=body, method=method, headers=headers or {})  # noqa: S310 - http://127.0.0.1 only
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - http://127.0.0.1 only
             return int(resp.status), dict(resp.headers), resp.read()
     except urllib.error.HTTPError as err:
-        return int(err.code), dict(err.headers), err.read()
+        with err:  # an HTTPError holds the connection open until it is closed
+            return int(err.code), dict(err.headers), err.read()
 
 
 def docker(*args: str, stdin: str | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -247,10 +326,11 @@ class Simulator:
         self.proc: subprocess.Popen[bytes] | None = None
 
     def start(self) -> None:
+        # Not --quiet: its request log is how a check sees that a request reached the device (see refusals()).
         with self.log.open("ab") as out:
             self.proc = subprocess.Popen(
                 [sys.executable, str(REPO / "simulator" / "simut_sim.py"), "--port", str(self.port), "--uid", self.uid,
-                 "--webhook-url", self.webhook_url, "--quiet"],
+                 "--webhook-url", self.webhook_url],
                 stdout=out, stderr=subprocess.STDOUT,
             )
         wait_for("simulator answering", lambda: self.state().get("uid") == self.uid, 20)
@@ -265,6 +345,10 @@ class Simulator:
         if status != 200:
             raise RuntimeError(f"/_sim/{path} answered {status}: {body[:200]!r}")
         return dict(json.loads(body))
+
+    def refusals(self) -> int:
+        """The 503s ("display in use") the simulator has answered so far, from its request log."""
+        return simulator_refusals(self.log.read_text(encoding="utf-8", errors="replace"))
 
     def stop(self) -> None:
         if self.proc and self.proc.poll() is None:
@@ -311,8 +395,9 @@ class SlowDevice:
 
 
 class Tomcat:
-    def __init__(self, home: Path, base: Path, jdk: Path, port: int) -> None:
+    def __init__(self, home: Path, base: Path, jdk: Path, port: int, api_token: str | None = None) -> None:
         self.home, self.base, self.jdk, self.port = home, base, jdk, port
+        self.api_token = api_token  # what the front sends; the same value reaches the JVM as SIMUT_API_TOKEN
         self.proc: subprocess.Popen[bytes] | None = None
         self.console = base / "logs" / "console.log"
 
@@ -324,6 +409,19 @@ class Tomcat:
     def log_dir(self) -> Path:
         return self.base / "logs"
 
+    def api_headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.api_token}"} if self.api_token else {}
+
+    def console_size(self) -> int:
+        return self.console.stat().st_size
+
+    def console_lines_since(self, offset: int) -> list[str]:
+        """What the JVM wrote to its console after `offset` bytes. The console handler writes at once, while the file
+        handlers of catalina.*.log are asynchronous and repeat the same lines: counting is done on this one."""
+        with self.console.open("rb") as f:
+            f.seek(offset)
+            return f.read().decode("utf-8", "replace").splitlines()
+
     def prepare(self, driver_jar: Path) -> None:
         for sub in ("logs", "temp", "webapps", "work", "lib"):
             (self.base / sub).mkdir(parents=True, exist_ok=True)
@@ -334,7 +432,11 @@ class Tomcat:
         server = server.replace('<Server port="8005"', '<Server port="-1"', 1)
         server = server.replace('<Connector port="8080" protocol="HTTP/1.1"', f'<Connector port="{self.port}" address="127.0.0.1" protocol="HTTP/1.1"', 1)
         server = server.replace('<Engine name="Catalina" defaultHost="localhost">', '<Engine name="Catalina" defaultHost="localhost" backgroundProcessorDelay="1">', 1)
-        for needle in (f'port="{self.port}" address="127.0.0.1"', 'port="-1"', 'backgroundProcessorDelay="1"'):
+        server = server.replace('connectionTimeout="20000"', f'connectionTimeout="{CONNECTION_TIMEOUT_MS}"', 1)
+        # As the README tells the adopter: a request that fails before the application can answer (a body that stalls
+        # until the connector gives up) gets Tomcat's page, and this valve keeps the stack trace and the version off it.
+        server = re.sub(r'(<Host name="localhost"[^>]*>)', r'\1\n        <Valve className="org.apache.catalina.valves.ErrorReportValve" showReport="false" showServerInfo="false" />', server, count=1)
+        for needle in (f'port="{self.port}" address="127.0.0.1"', 'port="-1"', 'backgroundProcessorDelay="1"', f'connectionTimeout="{CONNECTION_TIMEOUT_MS}"', 'showServerInfo="false"'):
             if needle not in server:
                 raise RuntimeError(f"server.xml of {self.home} has an unexpected shape: could not set {needle}")
         (self.base / "conf" / "server.xml").write_text(server, encoding="utf-8")
@@ -387,12 +489,21 @@ class Tomcat:
                 self.proc.wait(10)
 
 
-def tomcat_app_env(pg: Postgres) -> dict[str, str]:
+def new_api_token() -> str:
+    """A random SIMUT_API_TOKEN of exactly the shortest length the example accepts (24 bytes are 32 base64 characters)."""
+    token = secrets.token_urlsafe(24)
+    assert len(token) == API_TOKEN_MIN_LENGTH
+    return token
+
+
+def tomcat_app_env(pg: Postgres, api_token: str | None) -> dict[str, str]:
     """The variables of simut.env.example, as the EnvironmentFile= of a systemd unit would give them to Tomcat.
 
     They reach the JVM through its environment, never its command line: the check after start looks for the
-    password in /proc/<pid>/cmdline."""
+    password and the API token in /proc/<pid>/cmdline. With `api_token` None, SIMUT_API_TOKEN is not set at all."""
+    extra = {"SIMUT_API_TOKEN": api_token} if api_token is not None else {}
     return {
+        **extra,
         "CATALINA_OPTS": "-Dorg.apache.tomcat.util.digester.PROPERTY_SOURCE=org.apache.tomcat.util.digester.EnvironmentPropertySource",
         "SIMUT_DB_URL": f"jdbc:postgresql://127.0.0.1:{pg.port}/simut",
         "SIMUT_DB_USER": DB_ROLE,
@@ -444,6 +555,69 @@ def postgres_driver(example_pom: Path) -> Path:
     return jar
 
 
+def api(tomcat: Tomcat, method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None,
+        authorized: bool = True, timeout: float = 60.0) -> Answer:
+    """A call to /api<path>: with the instance's token when `authorized`, otherwise with exactly the headers given."""
+    merged = {**(tomcat.api_headers() if authorized else {}), **(headers or {})}
+    return http(method, f"{tomcat.url}/api{path}", body, merged, timeout)
+
+
+def put_alarms(tomcat: Tomcat, uid: str, slot: int, limits: dict[str, float] | bytes,
+               headers: dict[str, str] | None = None, authorized: bool = True) -> Answer:
+    body = limits if isinstance(limits, bytes) else json.dumps(limits).encode()
+    return api(tomcat, "PUT", f"/devices/{uid}/sensors/{slot}/alarms", body, {**JSON, **(headers or {})}, authorized)
+
+
+def attempt(call: Callable[[], Answer]) -> Answer:
+    """The answer of `call`, or status 0 with the reason when there was none: a burst reports a refused or a lost
+    connection as a result, it does not die of it."""
+    try:
+        return call()
+    except (OSError, HTTPException) as exc:
+        return 0, {}, f"{type(exc).__name__}: {exc}".encode()
+
+
+def stalled_put(tomcat: Tomcat, uid: str, announced: int, sent: bytes, timeout: float) -> tuple[Answer, float]:
+    """A PUT whose body stops short: it announces `announced` bytes, sends `sent` and then goes quiet, as a client on a
+    dead link does. Returns the answer (status 0 if there was none within `timeout`) and the seconds it took."""
+    conn = HTTPConnection("127.0.0.1", tomcat.port, timeout=timeout)
+    t0 = time.monotonic()
+    try:
+        conn.putrequest("PUT", f"/{CONTEXT}/api/devices/{uid}/sensors/0/alarms")
+        for key, value in {**tomcat.api_headers(), **JSON, "Content-Length": str(announced)}.items():
+            conn.putheader(key, value)
+        conn.endheaders()
+        conn.send(sent)
+        resp = conn.getresponse()
+        return (resp.status, dict(resp.getheaders()), resp.read()), time.monotonic() - t0
+    except (OSError, HTTPException) as exc:
+        return (0, {}, f"{type(exc).__name__}: {exc}".encode()), time.monotonic() - t0
+    finally:
+        conn.close()
+
+
+def burst(tomcat: Tomcat, uid: str, limits: dict[str, float], count: int, meanwhile: Callable[[], Any]) -> tuple[list[tuple[Answer, float]], Any]:
+    """Sends `count` PUTs at the same instant, from as many threads, and runs `meanwhile` here while they are in flight.
+    Returns each answer with the seconds it took, and what `meanwhile` returned."""
+    results: list[tuple[Answer, float] | None] = [None] * count
+    gate = threading.Barrier(count + 1)
+
+    def one(index: int) -> None:
+        gate.wait(30)
+        t0 = time.monotonic()
+        answer = attempt(lambda: put_alarms(tomcat, uid, 0, limits))
+        results[index] = (answer, time.monotonic() - t0)
+
+    threads = [threading.Thread(target=one, args=(i,), daemon=True) for i in range(count)]
+    for thread in threads:
+        thread.start()
+    gate.wait(30)
+    extra = meanwhile()
+    for thread in threads:
+        thread.join(70)
+    return [r for r in results if r is not None], extra
+
+
 def webhook(
     tomcat: Tomcat, path: str, uid: str | None, cfg: str, body: bytes,
     content_type: str = "application/json", extra: dict[str, str] | None = None,
@@ -469,9 +643,13 @@ class Scenario:
         self.slowest_webhook = 0.0
         self.ts = 1765300000
         self.readme = README.read_text(encoding="utf-8")
+        self.responses: list[tuple[str, dict[str, str]]] = []  # one sample of each kind of answer, for the nosniff check
 
     def check(self, name: str, ok: bool, detail: str = "") -> bool:
         return self.report.check(f"{self.label} {name}", ok, detail)
+
+    def seen(self, kind: str, headers: dict[str, str]) -> None:
+        self.responses.append((kind, headers))
 
     def next_ts(self) -> int:
         """A record instant no other POST of this scenario used, so that a row with it shows who stored it."""
@@ -483,6 +661,11 @@ class Scenario:
         self.slowest_webhook = max(self.slowest_webhook, elapsed)
         return status, elapsed, data
 
+    def audits_since(self, mark: int) -> list[Audit]:
+        """The audit lines the application wrote after `mark` (a console size taken before the request). The line is
+        written before the answer leaves, and the console handler writes at once, so there is nothing to wait for."""
+        return audit_lines(self.tomcat.console_lines_since(mark))
+
     def limits_are(self, slot: int, low: float, high: float) -> bool:
         return limits_equal(self.pg.query(LIMITS, slot=slot), "temp", low, high)
 
@@ -493,20 +676,23 @@ class Scenario:
         window brings the change, which is why its periodic posts are what this loop imitates."""
         ts = self.next_ts()
 
-        def attempt() -> bool:
+        def attempt_once() -> bool:
             self.post("/webhook/simut", DEVICE_UID, self.sim.state()["cfg"], readings_body(ts))
             return done()
         try:
-            wait_for(what, attempt, timeout, 1.0)
+            wait_for(what, attempt_once, timeout, 1.0)
             return True
         except TimeoutError:
             return False
 
     def run(self) -> None:
         tomcat, sim, pg = self.tomcat, self.sim, self.pg
-        status, _, body = http("GET", tomcat.url + "/api/devices")
+        status, headers, body = api(tomcat, "GET", "/devices")
+        self.seen("200 of the API", headers)
         devices: list[dict[str, Any]] = json.loads(body) if status == 200 else []
         self.check("GET /api/devices lists the devices", {d.get("uid") for d in devices} == {DEVICE_UID, DECOY_UID, SLOW_UID}, f"HTTP {status}")
+        self.check("an API response carries X-Content-Type-Options: nosniff", header(headers, "X-Content-Type-Options") == "nosniff",
+                   f"HTTP {status}, header {header(headers, 'X-Content-Type-Options')}")
         declared = ts_interface_keys(self.readme, "DeviceSummary")
         self.check("devices have the keys of the README's DeviceSummary", bool(devices) and all(set(d) == declared for d in devices),
                    f"declared {sorted(declared)}")
@@ -543,7 +729,7 @@ class Scenario:
         event = pg.query("SELECT code || ' ' || lo || ' ' || hi || ' ' || username FROM simut_alarm_events WHERE device_uid = :'uid' AND code = 'alarm_lim';")
         self.check("the display's alarm_lim event is stored as posted", bool(posted) and event == "alarm_lim 3 7 operador", event or "no row")
 
-        status, _, body = http("GET", f"{tomcat.url}/api/devices/{DEVICE_UID}/sensors")
+        status, _, body = api(tomcat, "GET", f"/devices/{DEVICE_UID}/sensors")
         listed: list[dict[str, Any]] = json.loads(body) if status == 200 else []
         slot0: dict[str, Any] = next((s for s in listed if s.get("slot") == 0), {})
         temp = slot0.get("limits", {}).get("temp")
@@ -556,10 +742,13 @@ class Scenario:
         self.check("sensors have the keys of the README's Sensor and ChannelLimit", shapes_ok, f"{len(listed)} sensors")
 
         before = sim.state()["cfg"]
-        status, _, body = http("PUT", f"{tomcat.url}/api/devices/{DEVICE_UID}/sensors/0/alarms",
-                               json.dumps({"tempMin": 2.5, "tempMax": 8.0}).encode(), {"Content-Type": "application/json"})
+        mark = tomcat.console_size()
+        status, _, body = put_alarms(tomcat, DEVICE_UID, 0, {"tempMin": 2.5, "tempMax": 8.0})
         after = sim.state()["cfg"]
         self.check("PUT alarms changes the device", status == 200 and after != before, f"HTTP {status}, device CRC {'changed' if after != before else 'unchanged'}")
+        audits = self.audits_since(mark)
+        self.check("that PUT left one audit line: who, which device and slot, the new limits, the outcome",
+                   len(audits) == 1 and audits[0] == Audit("127.0.0.1", DEVICE_UID, 0, "tempMin=2.5,tempMax=8.0", "aplicado"), str(audits))
         answer = json.loads(body) if status == 200 else {}
         self.check("the PUT answer has the keys the README declares", set(answer) == ts_put_answer_keys(self.readme), str(sorted(answer)))
         ok = self.equalize_until("new limits reach the database", lambda: self.limits_are(0, 2.5, 8.0))
@@ -573,10 +762,15 @@ class Scenario:
         self.check("a resent alarm line is not stored twice", 200 <= status < 300 and count == "1", f"HTTP {status}, {count} stored")
 
         self.refusals()
+        self.access()
+        self.error_pages()
         self.slow_device()
         self.busy()
         self.check(f"every webhook answered within {WEBHOOK_DEADLINE_S:.0f} s", self.slowest_webhook < WEBHOOK_DEADLINE_S,
                    f"slowest {self.slowest_webhook * 1000:.0f} ms")
+        missing = sorted({kind for kind, headers in self.responses if header(headers, "X-Content-Type-Options") != "nosniff"})
+        self.check(f"nosniff is on every kind of answer the run saw ({len(self.responses)} samples)", bool(self.responses) and not missing,
+                   ", ".join(missing) or "all")
 
     def refusals(self) -> None:
         """Each refusal: the status, the error code, and no row stored with the instant it carried."""
@@ -604,10 +798,98 @@ class Scenario:
         decoy = pg.query("SELECT (SELECT count(*) FROM simut_readings WHERE device_uid = :'decoy') "
                          "+ (SELECT count(*) FROM simut_alarm_events WHERE device_uid = :'decoy');", decoy=DECOY_UID)
         self.check("nothing was ever stored for the decoy", decoy == "0", f"{decoy} rows")
-        status, _, body = http("GET", f"{tomcat.url}/api/devices/SIMU-NOT-REGISTERED/sensors")
+
+        # The first copy of (device, ts, channel) wins: a record dated in the future would take the real reading's place.
+        future = int(time.time()) + 3600
+        batch = json.dumps([{"ts": future, "tSTM0001": 99.0}, {"ts": self.next_ts(), "tSTM0001": 21.5}]).encode()
+        status, _, answer = self.post(hook, DEVICE_UID, cfg, batch)
+        counted = json.loads(answer) if status == 200 else {}
+        ahead = pg.query("SELECT count(*) FROM simut_readings WHERE device_uid = :'uid' AND ts > now() + interval '10 minutes';")
+        self.check("a record dated over 5 minutes ahead is skipped and counted, and the rest of its batch is stored",
+                   status == 200 and counted.get("stored") == 1 and counted.get("skipped") == 1 and ahead == "0",
+                   f"HTTP {status} {counted}, {ahead} row(s) ahead of now")
+
+        # Every refusal was a WARNING line: a flood of unknown uids filled the disk in the review.
+        sizes = log_sizes(tomcat.log_dir)
+        statuses = {self.post(hook, f"SIMU-FLOOD-{i:04d}", cfg, readings_body(self.next_ts()))[0] for i in range(100)}
+        time.sleep(1.5)  # Tomcat's log handler writes asynchronously
+        # Distinct messages, not lines: the tarball's logging writes each line to two files.
+        messages = {line.split(" WARNING ", 1)[-1] for line in new_log_lines(tomcat.log_dir, sizes) if "uid desconhecido" in line}
+        self.check("100 webhooks with unknown uids from one address leave at most one log message (one a minute per source)",
+                   statuses == {404} and len(messages) <= 1, f"{len(messages)} message(s), statuses {sorted(statuses)}")
+        status, _, body = api(tomcat, "GET", "/devices/SIMU-NOT-REGISTERED/sensors")
         self.check("API with an unknown uid gives 404 device_not_found", status == 404 and json_error(body) == "device_not_found", f"HTTP {status}")
-        status, _, body = http("PUT", f"{tomcat.url}/api/devices/{DEVICE_UID}/sensors/0/alarms", b'{"tempMin":"cold"}', {"Content-Type": "application/json"})
+        mark = tomcat.console_size()
+        status, _, body = put_alarms(tomcat, DEVICE_UID, 0, b'{"tempMin":"cold"}')
         self.check("API with an invalid body gives 400 invalid_body", status == 400 and json_error(body) == "invalid_body", f"HTTP {status}")
+        audits = self.audits_since(mark)
+        self.check("a PUT refused before it reaches the device leaves no audit line", not audits, f"{len(audits)} line(s)")
+
+    def access(self) -> None:
+        """The front API is closed to a caller without the token. For the PUT the proof is the effect (the device keeps
+        its limits), not the status: the security review changed a device's limits with no credential at all."""
+        tomcat, sim = self.tomcat, self.sim
+        token = tomcat.api_token or ""
+        status, headers, body = api(tomcat, "GET", "/devices", authorized=False)
+        self.seen("401 without a token", headers)
+        challenge = header(headers, "WWW-Authenticate")
+        self.check("GET /api/devices without a token gives 401 unauthorized and WWW-Authenticate: Bearer",
+                   status == 401 and json_error(body) == "unauthorized" and challenge == "Bearer" and DEVICE_UID.encode() not in body,
+                   f"HTTP {status} {json_error(body)}, WWW-Authenticate {challenge}")
+        status, _, body = api(tomcat, "GET", "/devicesX", authorized=False)
+        self.check("an unknown /api route without a token gives 401 too, not a 404 that maps the routes",
+                   status == 401 and json_error(body) == "unauthorized", f"HTTP {status} {json_error(body)}")
+        flipped = f"{token[:-1]}{'B' if token.endswith('A') else 'A'}"
+        variants = {
+            "the right length, last character changed": f"Bearer {flipped}",
+            "one character added": f"Bearer {token}x",
+            "one character missing": f"Bearer {token[:-1]}",
+            "an empty token": "Bearer ",
+            "the right token under another scheme": f"Basic {token}",
+            "the right token with no scheme": token,
+        }
+        wrong: list[str] = []
+        for name, value in variants.items():
+            status, _, body = api(tomcat, "GET", "/devices", headers={"Authorization": value}, authorized=False)
+            if status != 401 or json_error(body) != "unauthorized":
+                wrong.append(f"{name}: HTTP {status}")
+        self.check("a wrong token gives 401, however close it is to the right one", not wrong, "; ".join(wrong) or f"{len(variants)} variants")
+
+        mark = tomcat.console_size()
+        cfg_before = sim.state()["cfg"]
+        limits = {"tempMin": 1.5, "tempMax": 9.5}  # not what the device has now: if it got through, its CRC changes
+        no_token = put_alarms(tomcat, DEVICE_UID, 0, limits, authorized=False)
+        wrong_token = put_alarms(tomcat, DEVICE_UID, 0, limits, headers={"Authorization": f"Bearer {flipped}"}, authorized=False)
+        cfg_after = sim.state()["cfg"]
+        audits = self.audits_since(mark)
+        self.check("a PUT without the token, or with a wrong one, gives 401 and the device keeps its limits",
+                   no_token[0] == 401 and wrong_token[0] == 401 and cfg_after == cfg_before and not audits,
+                   f"HTTP {no_token[0]} and {wrong_token[0]}, device CRC {'unchanged' if cfg_after == cfg_before else 'CHANGED'}, {len(audits)} audit line(s)")
+
+    def error_pages(self) -> None:
+        """What the container answers for itself is JSON too, and says nothing about the server."""
+        tomcat = self.tomcat
+        status, headers, body = api(tomcat, "GET", "/devicesX")
+        self.seen("404 of the container", headers)
+        leaks = leaks_internals(body)
+        kind = header(headers, "Content-Type") or ""
+        self.check("GET /api/devicesX gives a JSON 404 not_found, with no mention of the server",
+                   status == 404 and json_error(body) == "not_found" and kind.startswith("application/json") and not leaks,
+                   f"HTTP {status} {json_error(body)}, {kind or 'no content type'}, leaks {leaks[:6] or 'none'}, body {body[:80]!r}")
+        status, headers, body = http("PUT", f"{tomcat.url}/nothing", b"x", {})
+        self.seen("405 of the container", headers)
+        leaks = leaks_internals(body)
+        self.check("a method the container refuses (PUT where no servlet is mapped) gives a JSON 405 method_not_allowed, with no mention of the server",
+                   status == 405 and json_error(body) == "method_not_allowed" and not leaks,
+                   f"HTTP {status} {json_error(body)}, leaks {leaks[:6] or 'none'}, body {body[:80]!r}")
+
+        patience = CONNECTION_TIMEOUT_MS / 1000
+        (status, headers, body), took = stalled_put(tomcat, DEVICE_UID, 60, b'{"te', patience + 30)
+        self.seen("400 of a stalled body", headers)
+        leaks = leaks_internals(body)
+        self.check(f"a PUT whose body stalls gets a 400 without stack trace or server version when the connector gives up ({patience:.0f} s)",
+                   status == 400 and not leaks and took >= 0.8 * patience,
+                   f"HTTP {status} {json_error(body)} after {took:.1f} s, leaks {leaks[:6] or 'none'}, body {body[:80]!r}")
 
     def slow_device(self) -> None:
         """The answer to the device does not wait for the reading of the device: against one that takes 6 s to
@@ -621,17 +903,61 @@ class Scenario:
                    f"HTTP {status} in {elapsed * 1000:.0f} ms, the device was asked: {asked}, {stored} readings stored")
 
     def busy(self) -> None:
-        """A display in use outlasting the SDK's retries is a 503 with Retry-After for the front, not an error page."""
+        """A display in use outlasts the SDK's retries. The first PUT sleeps in the SDK, holding the device's one slot and
+        a Tomcat thread, and answers 503 with Retry-After after 15 s. Every other PUT to that device is turned away at
+        once with 429, so a burst of them cannot hold the threads the webhook also needs."""
+        tomcat, sim, pg = self.tomcat, self.sim, self.pg
+        limits = {"tempMin": 3.0, "tempMax": 9.0}
+        mark = tomcat.console_size()
+        refused = sim.refusals()
         # The duration goes in the query string; the simulator ignores a JSON body here.
-        self.sim.sim("touch?sec=25", {})
+        sim.sim("touch?sec=25", {})
+        first: list[tuple[Answer, float]] = []
+
+        def first_put() -> None:
+            t0 = time.monotonic()
+            first.append((attempt(lambda: put_alarms(tomcat, DEVICE_UID, 0, limits)), time.monotonic() - t0))
+
+        holder = threading.Thread(target=first_put, daemon=True)
+        holder.start()
+        try:
+            # The device's own answer is the evidence that the first PUT is inside the SDK, asleep between two tries.
+            wait_for("the device refuses the first PUT", lambda: sim.refusals() > refused, 20, 0.1)
+            retrying = True
+        except TimeoutError:
+            retrying = False
+
         t0 = time.monotonic()
-        status, headers, body = http("PUT", f"{self.tomcat.url}/api/devices/{DEVICE_UID}/sensors/0/alarms",
-                                     json.dumps({"tempMin": 3.0, "tempMax": 9.0}).encode(), {"Content-Type": "application/json"})
+        status, headers, body = put_alarms(tomcat, DEVICE_UID, 0, limits)
         took = time.monotonic() - t0
-        retry = {k.lower(): v for k, v in headers.items()}.get("retry-after", "")
+        retry = header(headers, "Retry-After")
+        self.seen("429 of a second PUT", headers)
+        self.check("a second PUT to a device whose first PUT is retrying gets 429 device_busy with Retry-After: 5 at once",
+                   retrying and status == 429 and retry == "5" and json_error(body) == "device_busy" and took < FAST_ANSWER_S,
+                   f"the device had refused the first PUT: {retrying}; HTTP {status} {json_error(body)}, Retry-After {retry or 'absent'}, answered in {took * 1000:.0f} ms")
+
+        known_cfg = pg.query(KNOWN_CFG) or sim.state()["cfg"]  # the CRC the database has: this POST starts no reading of the device
+        results, probe = burst(tomcat, DEVICE_UID, limits, BURST, lambda: self.post("/webhook/simut", DEVICE_UID, known_cfg, readings_body(self.next_ts())))
+        statuses = Counter(answer[0] for answer, _ in results)
+        slowest = max((secs for _, secs in results), default=0.0)
+        self.check(f"{BURST} PUTs at the same instant to that device are all answered 429 within {BURST_DEADLINE_S:.0f} s",
+                   statuses == Counter({429: BURST}) and slowest < BURST_DEADLINE_S, f"statuses {dict(statuses)}, slowest {slowest:.1f} s")
+        if results:
+            self.seen("429 of a burst", results[0][0][1])
+        probe_status, probe_s, _ = probe
+        self.check(f"a webhook sent during the burst is answered in under {FAST_ANSWER_S:.0f} s",
+                   200 <= probe_status < 300 and probe_s < FAST_ANSWER_S, f"HTTP {probe_status} in {probe_s * 1000:.0f} ms")
+
+        holder.join(60)
+        (status, headers, body), held = first[0] if first else ((0, {}, b"no answer"), 0.0)
+        retry = header(headers, "Retry-After") or ""
         self.check("a display in use gives 503 device_busy with Retry-After",
                    status == 503 and retry.isdigit() and json_error(body) == "device_busy",
-                   f"HTTP {status}, Retry-After {retry or 'absent'}, the PUT held its thread {took:.1f} s")
+                   f"HTTP {status}, Retry-After {retry or 'absent'}, the PUT held its thread {held:.1f} s")
+        audits = self.audits_since(mark)
+        self.check("of all those PUTs only the one that reached the device left an audit line, with the outcome",
+                   len(audits) == 1 and audits[0].origin == "127.0.0.1" and audits[0].uid == DEVICE_UID and audits[0].slot == 0
+                   and audits[0].limits == "tempMin=3.0,tempMax=9.0" and "SimutBusyException" in audits[0].outcome, f"{len(audits)} line(s): {audits}")
         wait_for("display released", lambda: not self.sim.state()["touch_active"], 40, 0.5)
 
 
@@ -652,7 +978,7 @@ def lifecycle(report: Report, label: str, tomcat: Tomcat, sim: Simulator, pg: Po
                      f"{sessions_up} session(s), threads {', '.join(threads_up) or 'none'}, {loaders_up} loader(s)")
         sizes = log_sizes(tomcat.log_dir)
         tomcat.undeploy()
-        wait_for("application undeployed", lambda: http("GET", tomcat.url + "/api/devices")[0] == 404, 60)
+        wait_for("application undeployed", lambda: api(tomcat, "GET", "/devices")[0] == 404, 60)
         try:
             wait_for("sessions closed", lambda: int(sim.state()["sessions"]) == 0, 15)
             logged_out = True
@@ -675,7 +1001,7 @@ def lifecycle(report: Report, label: str, tomcat: Tomcat, sim: Simulator, pg: Po
         report.check(f"{tag}: no leak warning from Tomcat", not warnings, (warnings[0][:220] if warnings else "none"))
 
         tomcat.deploy(war)
-        wait_for("application redeployed", lambda: http("GET", tomcat.url + "/api/devices")[0] == 200, 120)
+        wait_for("application redeployed", lambda: api(tomcat, "GET", "/devices")[0] == 200, 120)
         low, high = 10.0 + cycle, 20.0 + cycle
         sim.sim("panel_edit", {"slot": 2, "temp": [low, high], "user": "operador"})
         scenario = Scenario(report, label, tomcat, sim, pg)
@@ -687,20 +1013,69 @@ def lifecycle(report: Report, label: str, tomcat: Tomcat, sim: Simulator, pg: Po
         report.check(f"{label} redeploy {cycle}/{cycles}: the application works again", ok, pg.query(LIMITS, slot=2)[:120])
 
 
+def closed_instance(report: Report, label: str, name: str, token: str | None, args: argparse.Namespace, jdk: Path, war: Path,
+                    driver: Path, pg: Postgres, sim: Simulator, workdir: Path) -> None:
+    """One more Tomcat, with SIMUT_API_TOKEN absent (`token` None) or too short: the front API stays closed."""
+    tag = f"{label} SIMUT_API_TOKEN {name}"
+    tomcat = Tomcat(Path(args.catalina_home), workdir / f"tomcat-{name.replace(' ', '-')}", jdk, free_port(), token)
+    try:
+        tomcat.prepare(driver)
+        tomcat.start(tomcat_app_env(pg, token))
+        tomcat.deploy(war)
+        # Not "== 503": until the application is up, Tomcat itself answers 404.
+        wait_for("application up", lambda: api(tomcat, "GET", "/devices", authorized=False)[0] != 404, 120)
+        cfg_before = sim.state()["cfg"]
+        # A well-formed token in every case: the short one itself, or a random one when the variable is absent.
+        presented = tomcat.api_headers() or {"Authorization": f"Bearer {new_api_token()}"}
+        answers = {
+            "GET with no token": api(tomcat, "GET", "/devices", authorized=False),
+            "GET with a token": api(tomcat, "GET", "/devices", headers=presented, authorized=False),
+            "PUT with a token": put_alarms(tomcat, DEVICE_UID, 0, {"tempMin": 1.0, "tempMax": 9.0}, headers=presented, authorized=False),
+        }
+        cfg_after = sim.state()["cfg"]
+        closed = all(status == 503 and json_error(body) == "api_auth_not_configured" and DEVICE_UID.encode() not in body
+                     for status, _, body in answers.values())
+        report.check(f"{tag}: every /api request gets 503 api_auth_not_configured and the device is untouched",
+                     closed and cfg_after == cfg_before,
+                     ", ".join(f"{k} HTTP {v[0]} {json_error(v[2])}" for k, v in answers.items()) + f"; device CRC {'unchanged' if cfg_after == cfg_before else 'CHANGED'}")
+        status, _, body = webhook(tomcat, "/webhook/simut", "SIMU-NOT-REGISTERED", "00000000", readings_body(1765300000))
+        report.check(f"{tag}: the webhook is not behind it (it answers its own 404 for an unknown uid)",
+                     status == 404 and json_error(body) == "device_not_found", f"HTTP {status} {json_error(body)}")
+        warnings = token_warnings(tomcat.console_lines_since(0))
+        logs = tomcat.logs()
+        report.check(f"{tag}: one WARNING at startup names SIMUT_API_TOKEN, and no log holds the token",
+                     len(warnings) == 1 and "SIMUT backend pronto" in logs and (token is None or token not in logs),
+                     f"{len(warnings)} warning(s): {(warnings[0][:200] if warnings else 'none')}")
+    finally:
+        tomcat.stop()
+
+
+def fail_closed(report: Report, label: str, args: argparse.Namespace, jdk: Path, war: Path, driver: Path, pg: Postgres,
+                sim: Simulator, workdir: Path) -> None:
+    """The front API stays closed while SIMUT_API_TOKEN is missing or shorter than API_TOKEN_MIN_LENGTH characters."""
+    closed_instance(report, label, "absent", None, args, jdk, war, driver, pg, sim, workdir)
+    closed_instance(report, label, "one character short", new_api_token()[:-1], args, jdk, war, driver, pg, sim, workdir)
+
+
 def device_offline(report: Report, label: str, tomcat: Tomcat, sim: Simulator) -> None:
     """With the device gone, the front gets 502 device_unreachable, never a 401 or an error page."""
     sim.stop()
-    status, _, body = http("PUT", f"{tomcat.url}/api/devices/{DEVICE_UID}/sensors/0/alarms",
-                           json.dumps({"tempMin": 4.0, "tempMax": 6.0}).encode(), {"Content-Type": "application/json"})
+    mark = tomcat.console_size()
+    status, _, body = put_alarms(tomcat, DEVICE_UID, 0, {"tempMin": 4.0, "tempMax": 6.0})
     report.check(f"{label} a device that is gone gives 502 device_unreachable", status == 502 and json_error(body) == "device_unreachable",
                  f"HTTP {status} {json_error(body)}")
+    audits = audit_lines(tomcat.console_lines_since(mark))
+    report.check(f"{label} that PUT left one audit line with its outcome",
+                 len(audits) == 1 and audits[0].uid == DEVICE_UID and audits[0].limits == "tempMin=4.0,tempMax=6.0" and audits[0].outcome.startswith("falhou"),
+                 str(audits))
 
 
 def run_major(report: Report, major: int, args: argparse.Namespace, jdk: Path, war: Path, driver: Path) -> None:
     label = f"pg{major}"
     workdir = Path(tempfile.mkdtemp(prefix=f"simut-e2e-{label}-"))
     pg = Postgres(major, workdir)
-    tomcat = Tomcat(Path(args.catalina_home), workdir / "tomcat", jdk, free_port())
+    api_token = new_api_token()
+    tomcat = Tomcat(Path(args.catalina_home), workdir / "tomcat", jdk, free_port(), api_token)
     sim = Simulator(DEVICE_UID, free_port(), f"{tomcat.url}/webhook/simut/alarm", workdir / "simulator.log")
     slow = SlowDevice()
     try:
@@ -715,19 +1090,27 @@ def run_major(report: Report, major: int, args: argparse.Namespace, jdk: Path, w
                  "(:'decoy', '127.0.0.2', 9, false), (:'slow', '127.0.0.1', :slow_port, false);",
                  port=sim.port, decoy=DECOY_UID, slow=SLOW_UID, slow_port=slow.port)
         tomcat.prepare(driver)
-        tomcat.start(tomcat_app_env(pg))
+        tomcat.start(tomcat_app_env(pg, api_token))
         assert tomcat.proc is not None
         cmdline = Path(f"/proc/{tomcat.proc.pid}/cmdline").read_bytes()
-        report.check(f"{label} the database password is not on Tomcat's command line", pg.app_password.encode() not in cmdline,
+        report.check(f"{label} the database password and the API token are not on Tomcat's command line",
+                     pg.app_password.encode() not in cmdline and api_token.encode() not in cmdline and b"org.apache.catalina.startup.Bootstrap" in cmdline,
                      f"{len(cmdline)} bytes of cmdline checked")
         tomcat.deploy(war)
-        wait_for("application deployed", lambda: http("GET", tomcat.url + "/api/devices")[0] == 200, 120)
+        wait_for("application deployed", lambda: api(tomcat, "GET", "/devices")[0] == 200, 120)
         report.check(f"{label} WAR deployed on Tomcat", True, f"http://127.0.0.1:{tomcat.port}/{CONTEXT}")
         Scenario(report, label, tomcat, sim, pg, slow).run()
         lifecycle(report, label, tomcat, sim, pg, war, args.cycles)
+        # After the lifecycle: the lifecycle's positive control wants the main application's session at the device, and an
+        # instance that wrongly let a request through would log in with the same account and take that session over.
+        fail_closed(report, label, args, jdk, war, driver, pg, sim, workdir)
         device_offline(report, label, tomcat, sim)
-        severe = [line for line in tomcat.logs().splitlines() if "SEVERE" in line]
+        logs = tomcat.logs()
+        severe = [line for line in logs.splitlines() if "SEVERE" in line]
         report.check(f"{label} no SEVERE line in Tomcat's logs", not severe, severe[0][:220] if severe else "none")
+        report.check(f"{label} with SIMUT_API_TOKEN set, no log holds the token and none warns about it",
+                     "SIMUT backend pronto" in logs and api_token not in logs and not token_warnings(tomcat.console_lines_since(0)),
+                     f"{len(logs)} characters of logs read")
     except Exception as exc:  # one failed step fails the run, and cleanup must still happen
         report.check(f"{label} run", False, f"{type(exc).__name__}: {exc}")
         tail = tomcat.logs().splitlines()[-25:] if tomcat.log_dir.exists() else []
