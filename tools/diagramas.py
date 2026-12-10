@@ -8,8 +8,8 @@ cannot see the page's CSS, so each file carries the rules it uses in a <style>, 
 prefers-color-scheme (an SVG that switched by a media query of its own would follow the operating system, not GitHub's theme). The drawing is 832 px wide because GitHub's
 README column is 838 px wide (measured by the simut on 2026-11-07, Chrome, signed out), so its 13 px text is shown at 13 px there.
 
-The figures: `arquitetura` (boxes in boxes: the supported environment from end to end, the front, the backend on Tomcat, the devices and the PostgreSQL, with the arrows of
-each direction), `login` (a sequence: the login, the calls after it, the logout), `chamada` (a flow: the path of one call of the SimutClient, from the lock of the device to
+The figures: `arquitetura` (boxes in boxes: the supported environment from end to end, the browser, the server of the front or reverse proxy that holds the token, the backend on Tomcat,
+the devices and the PostgreSQL, with the arrows of each direction), `login` (a sequence: the login, the calls after it, the logout), `chamada` (a flow: the path of one call of the SimutClient, from the lock of the device to
 the result or the exception) and `equalizacao` (a sequence of three lanes, the device, the backend and the PostgreSQL: the webhook's POST with its refusals, the storing, the
 answer, the comparison of X-SIMUT-Cfg, the re-read by the SDK and the state written in one transaction).
 
@@ -143,7 +143,7 @@ TEXTOS = {
     "init_pedido": "`{metodo_init} {rota_init}`",
     "init_prazo": "prazo de `{prazo_nome}`, {prazo} s por padrão",
     "init_resposta": "`{ok_init}` com `{nonce}`, `{serial}` e `{locked}`",
-    "nota_serial": "`{serial}` diferente do esperado: `{exc_serial}`, e nenhuma senha sai.\n`{locked}`: `{exc_auth}` com o tempo de bloqueio.",
+    "nota_serial": "`{serial}` diferente do uid registrado: `{exc_serial}`, e nenhuma senha sai.\n`{locked}`: `{exc_auth}` com o tempo de bloqueio.",
     "nota_hash": "`{campo_pass}` é o {hash} da senha, em hexadecimal, dos bytes Latin-1.",
     "login_pedido": "`{metodo_login} {rota_login}` com `{campo_user}`, `{campo_pass}` e `{campo_nonce}`",
     "login_resposta": "`{ok_login} {cabecalho_cookie}: {cookie}=…`",
@@ -155,7 +155,7 @@ TEXTOS = {
     "logout_pedido": "`{metodo_logout} {rota_logout}`",
     "logout_prazo": "em `{fechar}()`, com prazo de até `{logout_nome}`: {logout_s} s",
     "nota_fechar": "`{fechar}()` ignora a falha do logout.",
-    "rodape": "Por HTTPS o login é o mesmo. A troca de senha vai em texto dentro do {tls}, e por HTTP vai como {hash}.\nFixe o certificado do aparelho.",
+    "rodape": "Por HTTPS o login é o mesmo. A troca de senha vai em texto claro dentro do {tls}, e por HTTP vai como {hash}.\nFixe o certificado do aparelho.",
 }
 
 
@@ -553,26 +553,30 @@ def desenhar_chamada(fonte: sa.Fonte, tema_css: TemaCss) -> str:
 # Visible text: Portuguese, sentence case, no file name of the firmware, no title (the title lives in the <title> and in the Markdown).
 TEXTOS_ARQUITETURA = {
     "front": "Navegador do operador",
-    "front_nota": "front {front_a} / {front_b}, com {node_nome}\u00a0{node}+",
+    "front_nota": "front {front_a} / {front_b}",
     "aviso": "O front nunca fala com o aparelho.",
     "aviso_2": "Ele só fala com o backend.",
+    "front_seta": "sem o token",
+    "proxy": "Servidor do front ou proxy reverso",
+    "proxy_nota": "com {node_nome}\u00a0{node}+",
+    "proxy_nota_2": "guarda o token e o acrescenta ao pedido",
     "api_rota": "`/{contexto}{rota_api}`",
     "api_cabecalho": "`{cabecalho_api}: {esquema_api} <{token_nome}>`",
-    "api_nota": "o token é do servidor do front ou do proxy reverso, nunca do JavaScript do navegador",
+    "api_nota": "o token nunca vai ao JavaScript do navegador",
     "servidor": "Backend no {so}: {tomcat_nome}\u00a0{tomcat} e {java_nome}\u00a0{java}",
     "servidor_nota": "o `{war}` do exemplo",
     "filtro": "`{filtro}`",
-    "filtro_nota": "na frente de `{rota_api}`: só passa com o token de `{token_nome}`, de {token_minimo} caracteres ou mais",
+    "filtro_nota": "na frente de `/{contexto}{rota_api}`: só passa com o token de `{token_nome}`, de {token_minimo} caracteres ou mais",
     "devices": "`{servlet_devices}`",
-    "devices_nota": "`{rota_devices}`",
+    "devices_nota": "`/{contexto}{rota_devices}`",
     "webhook": "`{servlet_webhook}`",
-    "webhook_nota": "`{rota_webhook}`",
-    "webhook_nota_2": "`{rota_alarme}`",
+    "webhook_nota": "`/{contexto}{rota_webhook}`",
+    "webhook_nota_2": "`/{contexto}{rota_alarme}`",
     "sdk": "{sdk_nome} {sdk_versao}",
     "registro": "`{registro}`",
     "registro_nota": "um `{cliente}` por aparelho, criado pelo `{bootstrap}`",
     "registro_nota_2": "com um executor de threads virtuais",
-    "registro_nota_3": "e um intervalo de {intervalo}\u00a0s depois de cada releitura do mesmo aparelho",
+    "registro_nota_3": "e um intervalo de {intervalo}\u00a0s: nesse tempo, depois de uma releitura, um CRC novo do mesmo aparelho é descartado",
     "sdk_seta_1": "pelo SDK, em {http} ou {https}",
     "sdk_seta_2": "uma chamada por vez por aparelho",
     "sdk_seta_3": "`{cabecalho_auth}: {esquema}` da sessão",
@@ -583,7 +587,7 @@ TEXTOS_ARQUITETURA = {
     "aparelhos_nota": "mais de um aparelho",
     "aparelhos_nota_2": "firmware {firmware_nome}\u00a0{firmware} ou mais novo",
     "banco": "{banco}",
-    "titulo": "Ambiente suportado de ponta a ponta: o front, o backend no Tomcat, os aparelhos SIMUT e o PostgreSQL",
+    "titulo": "Ambiente suportado de ponta a ponta: o front, o servidor do front ou proxy reverso, o backend no Tomcat, os aparelhos SIMUT e o PostgreSQL",
 }
 
 
@@ -653,14 +657,14 @@ def fatos_arquitetura(fonte: sa.Fonte) -> dict[str, str]:
 
 # ---- the arquitetura figure ----------------------------------------------------------------------------------------------------------------------------------
 def desenhar_arquitetura(fonte: sa.Fonte, tema_css: TemaCss) -> str:
-    """The SVG of the arquitetura figure, its <style> being `tema_css(the classes it uses)`. Boxes in boxes: the front above, the backend (Tomcat) in a frame with the filter,
-    the servlet, the SDK with its registry and the webhook, and below it the devices and the PostgreSQL. The accent is for the two directions between the backend and the
-    devices; the front's call and the JDBC line are neutral."""
+    """The SVG of the arquitetura figure, its <style> being `tema_css(the classes it uses)`. Boxes in boxes: the browser above, under it the server of the front or reverse proxy
+    (which holds the token and makes the call to the backend), the backend (Tomcat) in a frame with the filter, the servlet, the SDK with its registry and the webhook, and below
+    it the devices and the PostgreSQL. The accent is for the two directions between the backend and the devices; the front's calls and the JDBC line are neutral."""
     f = fatos_arquitetura(fonte)
     t = {chave: texto.format(**f) for chave, texto in TEXTOS_ARQUITETURA.items()}
     s = sa.SvgReadme("arquitetura")
     acento, neutro = ("dg-fio-acento", "dg-ponta-acento"), ("dg-fio", "dg-ponta")
-    x_f, w_f, x_aviso, w_aviso = 16, 392, 440, 376  # row 1: the front, and the note beside it
+    x_f, w_f, x_aviso, w_aviso = 16, 392, 440, 376  # row 1: the browser, and the note beside it; under the browser, as wide, the server of the front
     x_c, w_c = 16, 800  # the backend's frame
     x_a, w_a, x_b, w_b = 32, 288, 352, 200  # row A of the frame: the filter, and the servlet it stands in front of
     x_s, w_s, x_w, w_w = 32, 480, 544, 256  # row B of the frame: the SDK (with its registry), and the webhook
@@ -685,6 +689,8 @@ def desenhar_arquitetura(fonte: sa.Fonte, tema_css: TemaCss) -> str:
     front = itens(w_f, t["front"], t["front_nota"])
     aviso = [(sa.runs_de(t["aviso"]), "dg-n"), (sa.runs_de(t["aviso_2"]), "dg-n dg-c2")]
     h_front = max(altura(front), altura(aviso))
+    proxy = itens(w_f, t["proxy"], t["proxy_nota"], t["proxy_nota_2"])
+    h_proxy = altura(proxy)
     filtro = itens(w_a, nome("filtro"), t["filtro_nota"])
     devices = itens(w_b, nome("devices"), t["devices_nota"])
     h_a = max(altura(filtro), altura(devices))
@@ -694,17 +700,21 @@ def desenhar_arquitetura(fonte: sa.Fonte, tema_css: TemaCss) -> str:
     aparelhos = itens(w_d, t["aparelhos"], t["aparelhos_nota"], t["aparelhos_nota_2"])
     banco = itens(w_p, t["banco"], *[f"`{tabela}`" for tabela in tabelas])
     y_f = 16
-    y_c = y_f + h_front + 64  # the front's call and its labels stand in the 64 px between the front and the frame
+    y_p = y_f + h_front + 40  # the browser's call to the server of the front, and its label, stand in the 40 px between them
+    y_c = y_p + h_proxy + 64  # the server's call and its labels stand in the 64 px between the server and the frame
     y_a = y_c + 52  # under the frame's title and its note
     y_s = y_a + h_a + 24
     y_cb = y_s + h_s + 16  # the frame's bottom
     y_d = y_cb + 80  # the two arrows and the line between the frame and the last row carry their labels in these 80 px
 
-    # ---- the front, its note, and the front's call
+    # ---- the browser and its note; its call to the server of the front (no token); the server, which holds the token, and its call to the backend
     sa.bloco(s, x_f, y_f, w_f, front, "dg-caixa", 6, None, h_front)
     sa.bloco(s, x_aviso, y_f, w_aviso, aviso, "dg-caixa-2", 6, None, h_front)
-    sa.rotulo(s, x_api + 16, y_f + h_front + 20, [sa.runs_de(t["api_rota"]), sa.runs_de(t["api_cabecalho"])], 816)
-    s.texto(x_api + 16, y_f + h_front + 52, sa.runs_de(t["api_nota"]), "dg-n dg-c2")
+    s.texto(x_api + 16, y_f + h_front + 24, sa.runs_de(t["front_seta"]), "dg-n dg-c2")
+    sa.bloco(s, x_f, y_p, w_f, proxy, "dg-caixa", 6)
+    s.seta([(x_api, y_f + h_front), (x_api, y_p)], *neutro)
+    sa.rotulo(s, x_api + 16, y_p + h_proxy + 20, [sa.runs_de(t["api_rota"]), sa.runs_de(t["api_cabecalho"])], 816)
+    s.texto(x_api + 16, y_p + h_proxy + 52, sa.runs_de(t["api_nota"]), "dg-n dg-c2")
 
     # ---- the backend's frame, and what is in it
     s.caixa(x_c, y_c, w_c, y_cb - y_c, "dg-caixa-2", 12)
@@ -722,8 +732,8 @@ def desenhar_arquitetura(fonte: sa.Fonte, tema_css: TemaCss) -> str:
     sa.bloco(s, x_d, y_d, w_d, aparelhos, "dg-caixa", 6)
     sa.bloco(s, x_p, y_d, w_p, banco, "dg-caixa", 6)
 
-    # ---- the arrows: the front's call into the filter, the SDK's call to the devices, the devices' POST to the webhook, and the JDBC line
-    s.seta([(x_api, y_f + h_front), (x_api, y_a)], *neutro)
+    # ---- the arrows: the server's call into the filter (the browser's, above, is drawn with the server), the SDK's call to the devices, the devices' POST to the webhook, and the JDBC line
+    s.seta([(x_api, y_p + h_proxy), (x_api, y_a)], *neutro)
     s.seta([(x_sdk, y_s + h_s), (x_sdk, y_d)], *acento)
     sa.rotulo(s, x_sdk + 16, y_cb + 20, [sa.runs_de(t["sdk_seta_1"]), sa.runs_de(t["sdk_seta_2"]), sa.runs_de(t["sdk_seta_3"])], x_web)
     s.seta([(x_web, y_d), (x_web, y_s + h_s)], *acento)
@@ -749,12 +759,12 @@ TEXTOS_EQUALIZACAO = {
     "post_3": "com `{cab_uid}` e `{cab_cfg}`",
     "post_4": "e um array JSON no corpo",
     "nota_recusas": (
-        "O backend recusa antes de gravar, na ordem em que confere:\n"
+        "O backend recusa antes de gravar:\n"
         "{st_origem} `{cod_origem}`: o pedido traz `{cab_origem}`\n"
         "{st_tipo} `{cod_tipo}`: o `{cab_tipo}` não é JSON\n"
         "{st_uid} `{cod_uid}`: falta `{cab_uid}`\n"
         "{st_cfg} `{cod_cfg}`: `{cab_cfg}` sem {cfg_digitos} dígitos hexadecimais\n"
-        "{st_corpo} `{cod_corpo}`: o corpo passa de {corpo_kib} KiB\n"
+        "{st_corpo} `{cod_corpo}`: o corpo passa de {corpo_kib} KiB (pelo `Content-Length`; sem ele, ao ler o corpo)\n"
         "{st_aparelho} `{cod_aparelho}`: o uid não está em `{tabela_aparelhos}`\n"
         "{st_fonte} `{cod_fonte}`: o IP de origem não é o host cadastrado; só vale o endereço TCP, nunca um cabeçalho\n"
         "{st_json} `{cod_json}`: o corpo não é um JSON válido\n"
@@ -770,10 +780,11 @@ TEXTOS_EQUALIZACAO = {
     ),
     "resposta": "`{st_ok} {{{campo_status}, {campo_recebido}, {campo_gravado}, {campo_pulado}}}`",
     "nota_cfg": (
-        "A resposta sai antes da releitura: grava primeiro, equaliza depois.\n"
+        "A resposta não espera a releitura, que roda em outra thread: grava primeiro, equaliza depois.\n"
         "O `{cab_cfg}` é igual ao CRC guardado? Se for igual, nada mais acontece.\n"
-        "Se for diferente, o `{registro}` chama `{metodo_sync}` fora da thread do pedido, no executor de threads virtuais. "
-        "Depois de uma releitura, um CRC novo da mesma placa espera {intervalo} s para disparar outra. Um CRC novo que chega durante a releitura entra numa única releitura seguinte, que não espera.\n"
+        "Se for diferente, o webhook chama `{metodo_sync}`, e o `{registro}` lê o aparelho fora da thread do pedido, no executor de threads virtuais. "
+        "Nos {intervalo}\u00a0s depois de uma releitura, um CRC novo é descartado, e o próximo `{metodo_webhook}` depois disso dispara outra. "
+        "Um CRC diferente que chega durante uma releitura, fora desses {intervalo}\u00a0s, vira uma única releitura seguinte, que não espera.\n"
         "Sem sessão, a releitura começa pelo login: `{metodo_init} {rota_init}` e `{metodo_login} {rota_login}`."
     ),
     "snapshot_1": "`{metodo_snapshot}()` sob a trava do aparelho",
@@ -788,7 +799,7 @@ TEXTOS_EQUALIZACAO = {
         "O `UPDATE` grava `{col_crc}`, `{col_versao}` e `{col_sync}`.\n"
         "As linhas de `{tabela_sensores}` e `{tabela_usuarios}` são apagadas e regravadas."
     ),
-    "nota_falha": "Se a releitura falha, o erro só vai para o log: o aparelho já recebeu o `{st_ok}`.",
+    "nota_falha": "Se a releitura falha, o erro só vai para o log: a resposta `{st_ok}` não muda.",
     "titulo": "Equalização por {cab_cfg}: o POST do aparelho, a gravação, a resposta e a releitura que atualiza o {banco}",
 }
 
@@ -944,8 +955,8 @@ class SequenciaEqualizacao:
 
 
 def desenhar_equalizacao(fonte: sa.Fonte, tema_css: TemaCss) -> str:
-    """The SVG of the equalizacao figure, its <style> being `tema_css(the classes it uses)`. The path of one POST of a device: the refusals, the storing, the answer that comes
-    before the re-read, the comparison of the CRC, the SDK reading the device and the state written in one transaction."""
+    """The SVG of the equalizacao figure, its <style> being `tema_css(the classes it uses)`. The path of one POST of a device: the refusals, the storing, the answer that does
+    not wait for the re-read, the comparison of the CRC, the SDK reading the device and the state written in one transaction."""
     f = fatos_equalizacao(fonte)
     t = {chave: texto.format(**f) for chave, texto in TEXTOS_EQUALIZACAO.items()}
     s = sa.SvgReadme("equalizacao")
@@ -995,7 +1006,7 @@ FIGURAS: tuple[Figura, ...] = (
             Lugar("SECURITY.md", "## Modelo de ameaça e boas práticas de integração"),
             Lugar("lab/README.md", "## O que está rodando e como isso equivale à produção"),
         ),
-        "Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho.",
+        "Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama o servidor do front ou proxy reverso, sem o token; esse servidor, com Node.js, guarda o token da API e chama o backend em /simut/api/* com Authorization: Bearer e o token; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho.",
         desenhar_arquitetura,
     ),
     Figura(
@@ -1074,8 +1085,8 @@ FIGURAS: tuple[Figura, ...] = (
             Lugar("lab/README.md", "## Experimentos recomendados na tela"),
         ),
         "Sequência da equalização por X-SIMUT-Cfg entre o aparelho SIMUT, o backend no Tomcat e o PostgreSQL: o aparelho envia o POST da telemetria ou da segunda linha de alarmes ao webhook, "
-        "com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho antes de reler; "
-        "se o X-SIMUT-Cfg difere do CRC guardado, o SimutClientRegistry chama syncIfConfigChangedAsync fora da thread do pedido e o SimutClient lê o aparelho com fetchSnapshot, "
+        "com X-SIMUT-Uid e X-SIMUT-Cfg e um array JSON; o backend recusa o que não confere, grava as leituras ou os eventos com ON CONFLICT DO NOTHING e responde ao aparelho sem esperar a releitura; "
+        "se o X-SIMUT-Cfg difere do CRC guardado, o webhook chama syncIfConfigChangedAsync e o SimutClientRegistry lê o aparelho fora da thread do pedido, com o SimutClient e fetchSnapshot, "
         "em GET /api/status, /api/config, /api/sensors, /api/alarms e /api/users; por fim o backend grava o estado no PostgreSQL, numa transação.",
         desenhar_equalizacao,
     ),

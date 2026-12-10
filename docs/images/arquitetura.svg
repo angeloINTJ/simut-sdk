@@ -1,65 +1,71 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="832" height="652" viewBox="0 0 832 652" role="img" class="dg">
-<title>Ambiente suportado de ponta a ponta: o front, o backend no Tomcat, os aparelhos SIMUT e o PostgreSQL</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="832" height="756" viewBox="0 0 832 756" role="img" class="dg">
+<title>Ambiente suportado de ponta a ponta: o front, o servidor do front ou proxy reverso, o backend no Tomcat, os aparelhos SIMUT e o PostgreSQL</title>
 <style>svg.dg text{fill:#201e1a;font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}svg.dg .dg-t{font-size:13px}svg.dg .dg-n{font-size:13px}svg.dg .dg-m{font-family:ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace}svg.dg .dg-b{font-weight:600}svg.dg .dg-c2{fill:#5f5b54}svg.dg .dg-caixa,svg.dg .dg-caixa-2{stroke-width:1;vector-effect:non-scaling-stroke}svg.dg .dg-caixa{fill:#ffffff;stroke:#827e76}svg.dg .dg-caixa-2{fill:#ecebe6;stroke:#827e76}svg.dg .dg-fio,svg.dg .dg-fio-acento{fill:none;stroke-linejoin:round}svg.dg .dg-fio{stroke:#5f5b54;stroke-width:2}svg.dg .dg-fio-acento{stroke:#1f6355;stroke-width:2}svg.dg .dg-ponta{fill:#5f5b54}svg.dg .dg-ponta-acento{fill:#1f6355}svg.dg .dg-quadro{fill:#ffffff;stroke:#dcdad3;stroke-width:1}</style>
-<rect class="dg-quadro" x=".5" y=".5" width="831" height="651" rx="12"/>
+<rect class="dg-quadro" x=".5" y=".5" width="831" height="755" rx="12"/>
 <defs>
 <marker id="arquitetura-ponta" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="dg-ponta" d="M0 0L8 4L0 8z"/></marker>
 <marker id="arquitetura-ponta-acento" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="dg-ponta-acento" d="M0 0L8 4L0 8z"/></marker>
 </defs>
 <rect class="dg-caixa" x="16.5" y="16.5" width="391" height="47" rx="6"/>
 <text class="dg-t dg-b" x="28" y="36">Navegador do operador</text>
-<text class="dg-n dg-c2" x="28" y="52">front React / TypeScript, com Node.js 20+</text>
+<text class="dg-n dg-c2" x="28" y="52">front React / TypeScript</text>
 <rect class="dg-caixa-2" x="440.5" y="16.5" width="375" height="47" rx="6"/>
 <text class="dg-n" x="452" y="36">O front nunca fala com o aparelho.</text>
 <text class="dg-n dg-c2" x="452" y="52">Ele só fala com o backend.</text>
-<text class="dg-n" x="80" y="84"><tspan class="dg-m">/simut/api/*</tspan></text>
-<text class="dg-n" x="80" y="100"><tspan class="dg-m">Authorization: Bearer &lt;SIMUT_API_TOKEN&gt;</tspan></text>
-<text class="dg-n dg-c2" x="80" y="116">o token é do servidor do front ou do proxy reverso, nunca do JavaScript do navegador</text>
-<rect class="dg-caixa-2" x="16.5" y="128.5" width="799" height="315" rx="12"/>
-<text class="dg-t dg-b" x="112" y="148">Backend no Ubuntu Server: Tomcat 11 e Java 21</text>
-<text class="dg-n dg-c2" x="112" y="164">o <tspan class="dg-m">simut.war</tspan> do exemplo</text>
-<rect class="dg-caixa" x="32.5" y="180.5" width="287" height="79" rx="6"/>
-<text class="dg-t dg-b" x="44" y="200"><tspan class="dg-m">ApiAccessFilter</tspan></text>
-<text class="dg-n dg-c2" x="44" y="216">na frente de <tspan class="dg-m">/api/*</tspan>: só passa com o</text>
-<text class="dg-n dg-c2" x="44" y="232">token de <tspan class="dg-m">SIMUT_API_TOKEN</tspan>, de 32</text>
-<text class="dg-n dg-c2" x="44" y="248">caracteres ou mais</text>
-<rect class="dg-caixa" x="352.5" y="180.5" width="199" height="79" rx="6"/>
-<text class="dg-t dg-b" x="364" y="200"><tspan class="dg-m">DevicesApiServlet</tspan></text>
-<text class="dg-n dg-c2" x="364" y="216"><tspan class="dg-m">/api/devices/*</tspan></text>
-<polyline class="dg-fio" points="320,220 352,220" marker-end="url(#arquitetura-ponta)"/>
-<rect class="dg-caixa" x="32.5" y="284.5" width="479" height="143" rx="6"/>
-<text class="dg-t dg-b" x="44" y="304">simut-sdk 0.1.0</text>
-<rect class="dg-caixa-2" x="48.5" y="316.5" width="447" height="95" rx="6"/>
-<text class="dg-t dg-b" x="60" y="336"><tspan class="dg-m">SimutClientRegistry</tspan></text>
-<text class="dg-n dg-c2" x="60" y="352">um <tspan class="dg-m">SimutClient</tspan> por aparelho, criado pelo <tspan class="dg-m">SimutBootstrap</tspan></text>
-<text class="dg-n dg-c2" x="60" y="368">com um executor de threads virtuais</text>
-<text class="dg-n dg-c2" x="60" y="384">e um intervalo de 5 s depois de cada releitura do mesmo</text>
-<text class="dg-n dg-c2" x="60" y="400">aparelho</text>
-<rect class="dg-caixa" x="544.5" y="284.5" width="255" height="143" rx="6"/>
-<text class="dg-t dg-b" x="556" y="304"><tspan class="dg-m">SimutWebhookServlet</tspan></text>
-<text class="dg-n dg-c2" x="556" y="320"><tspan class="dg-m">/webhook/simut</tspan></text>
-<text class="dg-n dg-c2" x="556" y="336"><tspan class="dg-m">/webhook/simut/alarm</tspan></text>
-<rect class="dg-caixa" x="16.5" y="524.5" width="599" height="63" rx="6"/>
-<text class="dg-t dg-b" x="28" y="544">Aparelhos SIMUT</text>
-<text class="dg-n dg-c2" x="28" y="560">mais de um aparelho</text>
-<text class="dg-n dg-c2" x="28" y="576">firmware simut-pro v3.0.4-pro ou mais novo</text>
-<rect class="dg-caixa" x="640.5" y="524.5" width="175" height="111" rx="6"/>
-<text class="dg-t dg-b" x="652" y="544">PostgreSQL</text>
-<text class="dg-n dg-c2" x="652" y="560"><tspan class="dg-m">simut_devices</tspan></text>
-<text class="dg-n dg-c2" x="652" y="576"><tspan class="dg-m">simut_sensors</tspan></text>
-<text class="dg-n dg-c2" x="652" y="592"><tspan class="dg-m">simut_users</tspan></text>
-<text class="dg-n dg-c2" x="652" y="608"><tspan class="dg-m">simut_readings</tspan></text>
-<text class="dg-n dg-c2" x="652" y="624"><tspan class="dg-m">simut_alarm_events</tspan></text>
-<polyline class="dg-fio" points="64,64 64,180" marker-end="url(#arquitetura-ponta)"/>
-<polyline class="dg-fio-acento" points="96,428 96,524" marker-end="url(#arquitetura-ponta-acento)"/>
-<text class="dg-n" x="112" y="464">pelo SDK, em HTTP ou HTTPS</text>
-<text class="dg-n" x="112" y="480">uma chamada por vez por aparelho</text>
-<text class="dg-n" x="112" y="496"><tspan class="dg-m">Authorization: Bearer</tspan> da sessão</text>
-<polyline class="dg-fio-acento" points="560,524 560,428" marker-end="url(#arquitetura-ponta-acento)"/>
-<text class="dg-n" x="576" y="464"><tspan class="dg-m">POST</tspan> da telemetria e da</text>
-<text class="dg-n" x="576" y="480">2ª linha de alarmes</text>
-<text class="dg-n" x="576" y="496">com <tspan class="dg-m">X-SIMUT-Uid</tspan> e</text>
-<text class="dg-n" x="576" y="512"><tspan class="dg-m">X-SIMUT-Cfg</tspan></text>
-<polyline class="dg-fio" points="752,444 752,524"/>
-<text class="dg-n" x="764" y="488">JDBC</text>
+<text class="dg-n dg-c2" x="80" y="88">sem o token</text>
+<rect class="dg-caixa" x="16.5" y="104.5" width="391" height="63" rx="6"/>
+<text class="dg-t dg-b" x="28" y="124">Servidor do front ou proxy reverso</text>
+<text class="dg-n dg-c2" x="28" y="140">com Node.js 20+</text>
+<text class="dg-n dg-c2" x="28" y="156">guarda o token e o acrescenta ao pedido</text>
+<polyline class="dg-fio" points="64,64 64,104" marker-end="url(#arquitetura-ponta)"/>
+<text class="dg-n" x="80" y="188"><tspan class="dg-m">/simut/api/*</tspan></text>
+<text class="dg-n" x="80" y="204"><tspan class="dg-m">Authorization: Bearer &lt;SIMUT_API_TOKEN&gt;</tspan></text>
+<text class="dg-n dg-c2" x="80" y="220">o token nunca vai ao JavaScript do navegador</text>
+<rect class="dg-caixa-2" x="16.5" y="232.5" width="799" height="315" rx="12"/>
+<text class="dg-t dg-b" x="112" y="252">Backend no Ubuntu Server: Tomcat 11 e Java 21</text>
+<text class="dg-n dg-c2" x="112" y="268">o <tspan class="dg-m">simut.war</tspan> do exemplo</text>
+<rect class="dg-caixa" x="32.5" y="284.5" width="287" height="79" rx="6"/>
+<text class="dg-t dg-b" x="44" y="304"><tspan class="dg-m">ApiAccessFilter</tspan></text>
+<text class="dg-n dg-c2" x="44" y="320">na frente de <tspan class="dg-m">/simut/api/*</tspan>: só passa</text>
+<text class="dg-n dg-c2" x="44" y="336">com o token de <tspan class="dg-m">SIMUT_API_TOKEN</tspan>, de</text>
+<text class="dg-n dg-c2" x="44" y="352">32 caracteres ou mais</text>
+<rect class="dg-caixa" x="352.5" y="284.5" width="199" height="79" rx="6"/>
+<text class="dg-t dg-b" x="364" y="304"><tspan class="dg-m">DevicesApiServlet</tspan></text>
+<text class="dg-n dg-c2" x="364" y="320"><tspan class="dg-m">/simut/api/devices/*</tspan></text>
+<polyline class="dg-fio" points="320,324 352,324" marker-end="url(#arquitetura-ponta)"/>
+<rect class="dg-caixa" x="32.5" y="388.5" width="479" height="143" rx="6"/>
+<text class="dg-t dg-b" x="44" y="408">simut-sdk 0.1.0</text>
+<rect class="dg-caixa-2" x="48.5" y="420.5" width="447" height="95" rx="6"/>
+<text class="dg-t dg-b" x="60" y="440"><tspan class="dg-m">SimutClientRegistry</tspan></text>
+<text class="dg-n dg-c2" x="60" y="456">um <tspan class="dg-m">SimutClient</tspan> por aparelho, criado pelo <tspan class="dg-m">SimutBootstrap</tspan></text>
+<text class="dg-n dg-c2" x="60" y="472">com um executor de threads virtuais</text>
+<text class="dg-n dg-c2" x="60" y="488">e um intervalo de 5 s: nesse tempo, depois de uma releitura,</text>
+<text class="dg-n dg-c2" x="60" y="504">um CRC novo do mesmo aparelho é descartado</text>
+<rect class="dg-caixa" x="544.5" y="388.5" width="255" height="143" rx="6"/>
+<text class="dg-t dg-b" x="556" y="408"><tspan class="dg-m">SimutWebhookServlet</tspan></text>
+<text class="dg-n dg-c2" x="556" y="424"><tspan class="dg-m">/simut/webhook/simut</tspan></text>
+<text class="dg-n dg-c2" x="556" y="440"><tspan class="dg-m">/simut/webhook/simut/alarm</tspan></text>
+<rect class="dg-caixa" x="16.5" y="628.5" width="599" height="63" rx="6"/>
+<text class="dg-t dg-b" x="28" y="648">Aparelhos SIMUT</text>
+<text class="dg-n dg-c2" x="28" y="664">mais de um aparelho</text>
+<text class="dg-n dg-c2" x="28" y="680">firmware simut-pro v3.0.4-pro ou mais novo</text>
+<rect class="dg-caixa" x="640.5" y="628.5" width="175" height="111" rx="6"/>
+<text class="dg-t dg-b" x="652" y="648">PostgreSQL</text>
+<text class="dg-n dg-c2" x="652" y="664"><tspan class="dg-m">simut_devices</tspan></text>
+<text class="dg-n dg-c2" x="652" y="680"><tspan class="dg-m">simut_sensors</tspan></text>
+<text class="dg-n dg-c2" x="652" y="696"><tspan class="dg-m">simut_users</tspan></text>
+<text class="dg-n dg-c2" x="652" y="712"><tspan class="dg-m">simut_readings</tspan></text>
+<text class="dg-n dg-c2" x="652" y="728"><tspan class="dg-m">simut_alarm_events</tspan></text>
+<polyline class="dg-fio" points="64,168 64,284" marker-end="url(#arquitetura-ponta)"/>
+<polyline class="dg-fio-acento" points="96,532 96,628" marker-end="url(#arquitetura-ponta-acento)"/>
+<text class="dg-n" x="112" y="568">pelo SDK, em HTTP ou HTTPS</text>
+<text class="dg-n" x="112" y="584">uma chamada por vez por aparelho</text>
+<text class="dg-n" x="112" y="600"><tspan class="dg-m">Authorization: Bearer</tspan> da sessão</text>
+<polyline class="dg-fio-acento" points="560,628 560,532" marker-end="url(#arquitetura-ponta-acento)"/>
+<text class="dg-n" x="576" y="568"><tspan class="dg-m">POST</tspan> da telemetria e da</text>
+<text class="dg-n" x="576" y="584">2ª linha de alarmes</text>
+<text class="dg-n" x="576" y="600">com <tspan class="dg-m">X-SIMUT-Uid</tspan> e</text>
+<text class="dg-n" x="576" y="616"><tspan class="dg-m">X-SIMUT-Cfg</tspan></text>
+<polyline class="dg-fio" points="752,548 752,628"/>
+<text class="dg-n" x="764" y="592">JDBC</text>
 </svg>

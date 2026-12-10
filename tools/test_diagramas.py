@@ -41,7 +41,10 @@ figure reads its facts from (never into the tree) and requires exactly the findi
   unfit text       a label swapped, by a monkeypatch, for a word wider than its box: exit 2 naming the slug, and --write writes nothing
   determinism      two draws give the same bytes; two --write in two processes with the hash seeds 1 and 2 give the same files, and the committed ones
   content          the visible text has no .cpp, no .h, no symbol (category So: an emoji) and no title; every number in it is one of the sources' (read here); every colour is a
-                   token; every exception `chamada` names is declared in SimutException.java
+                   token; every exception `chamada` names is declared in SimutException.java; the sentences of the clean-context review of 2026-12-10 hold: the `equalizacao` says no more
+                   than the code guarantees (the answer does not wait for the re-read, the webhook is the caller, a CRC inside the interval is dropped, the 413 by the Content-Length),
+                   the `arquitetura` has the server of the front between the browser and the backend with the token on its call, every route under the context, and the login says the
+                   serial is the registered uid's and the change of a password goes in plain text inside the TLS
   budget           each SVG stays under a watermark of bytes, measured on the first --write
   command line     0 clean, 1 with a finding, 2 when it cannot draw; --write then --check; --preview writes one page for each figure and theme, on GitHub's background
   the tree         the files the tests copy are the same bytes at the end as at the start (tearDownModule)
@@ -194,7 +197,7 @@ for _slug, _, _lugares in FIGURAS_ESPERADAS:
 COMPARTILHADAS = tuple((doc, secao, prefixo, tuple(slugs)) for (doc, secao), (prefixo, slugs) in _SECOES.items() if len(slugs) > 1)
 # The watermark of each file, in bytes: what the first `--write` gave on 2026-12-10, rounded up to the next hundred. It goes down in the change that shrinks a file, and
 # a figure that grows past it says so here, on purpose, and not by surprise.
-MARCA = {AR_CLARO: 6400, AR_ESCURO: 6400, CLARO: 6400, ESCURO: 6400, CH_CLARO: 9900, CH_ESCURO: 9900, EQ_CLARO: 9100, EQ_ESCURO: 9100}  # chamada: 9829 bytes each on its first --write, arquitetura: 6263 bytes each (6272 before the unsourced "no build" left it), 2026-12-10, equalizacao: 8864 bytes each on its first --write, 2026-12-10; raised on 2026-12-10 when the cooldown text was made to match the code (the follow-up a burst queues does not wait): arquitetura 6313, equalizacao 9033 bytes each
+MARCA = {AR_CLARO: 6900, AR_ESCURO: 6900, CLARO: 6400, ESCURO: 6400, CH_CLARO: 9900, CH_ESCURO: 9900, EQ_CLARO: 9400, EQ_ESCURO: 9400}  # chamada: 9829 bytes each on its first --write, arquitetura: 6263 bytes each (6272 before the unsourced "no build" left it), 2026-12-10, equalizacao: 8864 bytes each on its first --write, 2026-12-10; raised on 2026-12-10 when the cooldown text was made to match the code (the follow-up a burst queues does not wait): arquitetura 6313, equalizacao 9033 bytes each; raised again on 2026-12-10 when the corrections of the clean-context review were drawn: the arquitetura gained the box of the server of the front between the browser and the backend, the context on every route and the rule of the CRC dropped inside the interval (6809 bytes each), the equalizacao the 413 by the Content-Length, the webhook as the caller and the CRC dropped inside the interval (9336 bytes each); rounded up to the next hundred
 RESUMO = re.compile(r"diagramas: (\d+) files drawn again from the sources and compared as text, (\d+) places read in the documents, (\d+) finding\(s\)")
 
 BASE = Path(".")
@@ -687,6 +690,18 @@ def le_arquivo(rel: str, padrao: str) -> str:
     m = re.search(padrao, (ROOT / rel).read_text(encoding="utf-8"), re.M)
     assert m is not None, f"{rel}: {padrao}"
     return m.group(1)
+
+
+def textos_com_posicao(svg: str) -> list[tuple[int, int, str]]:
+    """(x, y, text) of every <text> of a drawing, in the order they are drawn, the no-break spaces as plain ones: where a text stands, and not just what it says."""
+    return [(int(e.get("x", "0")), int(e.get("y", "0")), "".join(e.itertext()).replace("\u00a0", " ")) for e in ET.fromstring(svg).iter(SVG + "text")]  # noqa: S314 - our own drawing
+
+
+def y_do_texto(textos: list[tuple[int, int, str]], prefixo: str) -> int:
+    """The baseline of the one text that starts with `prefixo`: a text that is missing or stands twice fails here, so that a control that asks where a piece is cannot pass on none."""
+    ys = [y for _, y, texto in textos if texto.startswith(prefixo)]
+    assert len(ys) == 1, f"{prefixo!r} starts {len(ys)} texts, not one"
+    return ys[0]
 
 
 class ArchitectureTests(Base):
@@ -1199,7 +1214,8 @@ class ContentTests(Base):
         tabelas = re.findall(r"^CREATE TABLE (\w+) \(", (ROOT / SCHEMA).read_text(encoding="utf-8"), re.M)
         self.assertEqual(tabelas, ["simut_devices", "simut_sensors", "simut_users", "simut_readings", "simut_alarm_events"])
         esperados = ["ApiAccessFilter", "DevicesApiServlet", "SimutWebhookServlet", "SimutClientRegistry", "SimutClient", "SimutBootstrap", "simut.war",
-                     "/simut/api/*", "/api/*", "/api/devices/*", "/webhook/simut", "/webhook/simut/alarm", "Authorization: Bearer <SIMUT_API_TOKEN>", "Authorization: Bearer",
+                     "/simut/api/*", "/simut/api/devices/*", "/simut/webhook/simut", "/simut/webhook/simut/alarm", "Authorization: Bearer <SIMUT_API_TOKEN>", "Authorization: Bearer",
+                     "Servidor do front ou proxy reverso", "sem o token", "guarda o token", "o token nunca vai ao JavaScript do navegador",  # 2026-12-10: the routes under the context, the server of the front
                      "X-SIMUT-Uid", "X-SIMUT-Cfg", "JDBC", "PostgreSQL", "React", "TypeScript", "Ubuntu Server", "Aparelhos SIMUT",
                      f"Tomcat {tomcat}", f"Java {java}", f"Node.js {node}+", f"simut-sdk {sdk}", f"simut-pro {firmware}", *tabelas]
         for nome in SVGS_ARQ:
@@ -1239,13 +1255,16 @@ class ContentTests(Base):
 
     def test_the_alt_text_of_the_equalizacao_names_the_lanes_and_the_steps_and_has_no_number(self) -> None:
         alt = next(f.alt for f in dg.FIGURAS if f.slug == "equalizacao")
-        for palavra in ("aparelho", "backend", "Tomcat", "PostgreSQL", "webhook", "X-SIMUT-Cfg", "ON CONFLICT DO NOTHING", "syncIfConfigChangedAsync", "fetchSnapshot", "SimutClient", "transação"):
+        for palavra in ("aparelho", "backend", "Tomcat", "PostgreSQL", "webhook", "X-SIMUT-Cfg", "ON CONFLICT DO NOTHING", "syncIfConfigChangedAsync", "fetchSnapshot", "SimutClient", "transação",
+                        "sem esperar a releitura", "o webhook chama syncIfConfigChangedAsync"):  # 2026-12-10: the answer does not wait for the re-read, and the webhook is the caller
             self.assertIn(palavra, alt)
+        self.assertNotIn("antes de reler", alt)
+        self.assertNotIn("o SimutClientRegistry chama", alt)
         self.assertIsNone(re.search(r"\d", alt), "a number in the alt text: numbers are read from the sources, and prose cannot be")
 
     def test_the_alt_text_of_the_arquitetura_names_the_pieces_and_the_arrows_and_has_no_number(self) -> None:
         alt = next(f.alt for f in dg.FIGURAS if f.slug == "arquitetura")
-        for palavra in ("navegador", "React", "backend", "Tomcat", "webhook", "aparelho", "PostgreSQL", "JDBC", "SDK", "HTTP"):
+        for palavra in ("navegador", "React", "backend", "Tomcat", "webhook", "aparelho", "PostgreSQL", "JDBC", "SDK", "HTTP", "servidor do front ou proxy reverso", "Node.js", "sem o token", "guarda o token"):
             self.assertIn(palavra, alt)
         self.assertIsNone(re.search(r"\d", alt), "a number in the alt text: numbers are read from the sources, and prose cannot be")
 
@@ -1256,6 +1275,77 @@ class ContentTests(Base):
             with self.subTest(nome=nome):
                 self.assertEqual(nomeadas, {"SimutException", "SimutAuthException", "SimutPasswordChangeRequiredException", "SimutBusyException", "SimutApiException"})
                 self.assertEqual(nomeadas - declaradas, set())
+
+
+    def test_the_arquitetura_puts_the_server_of_the_front_between_the_browser_and_the_backend_and_the_token_on_its_call(self) -> None:
+        """2026-12-10: the figure drew the Node.js in the browser's box and the token on the browser's arrow, against its own note (the token is never the browser's). Now the server of
+        the front or the reverse proxy stands between the browser and the backend, has the Node.js and holds the token. Top to bottom: the browser, its call without the token, that
+        server, its call with `Authorization: Bearer <token>`, the note that the browser never has it, and the backend's frame."""
+        ordem = ("Navegador do operador", "sem o token", "Servidor do front ou proxy reverso", "com Node.js", "guarda o token", "/simut/api/*", "Authorization: Bearer <SIMUT_API_TOKEN>",
+                 "o token nunca vai ao JavaScript do navegador", "Backend no Ubuntu Server")
+        for nome in SVGS_ARQ:
+            with self.subTest(nome=nome):
+                textos = textos_com_posicao((ROOT / "docs" / "images" / nome).read_text(encoding="utf-8"))
+                ys = [y_do_texto(textos, prefixo) for prefixo in ordem]
+                self.assertEqual(ys, sorted(set(ys)), "the pieces do not stand top to bottom, each lower than the one before")
+                self.assertEqual(sum("Node.js" in texto for _, _, texto in textos), 1, "the Node.js is in one box")
+                self.assertEqual([texto for _, y, texto in textos if "SIMUT_API_TOKEN" in texto and y < ys[2]], [], "the token's name stands above the server that holds it")
+
+    def test_the_arquitetura_draws_every_route_with_the_context_of_the_war(self) -> None:
+        """2026-12-10: the front's route carried the context (/simut/api/*) and the others did not, though the device posts to /simut/webhook/simut: every route is drawn under the
+        context that the pom's finalName gives, and none without it."""
+        contexto = le_arquivo(POM_EXEMPLO, r"<finalName>(\w+)</finalName>")
+        for nome in SVGS_ARQ:
+            visivel = plano((ROOT / "docs" / "images" / nome).read_text(encoding="utf-8"))
+            with self.subTest(nome=nome):
+                for rota in ("/api/*", "/api/devices/*", "/webhook/simut", "/webhook/simut/alarm"):
+                    self.assertIn(f"/{contexto}{rota}", visivel)
+                self.assertEqual(re.findall(rf"(?<!/{contexto})/(?:api|webhook)/", visivel), [], "a route without the context")
+
+    def test_a_new_crc_inside_the_interval_is_dropped_and_the_figures_say_so(self) -> None:
+        """2026-12-10: the figures said the new CRC "waits" the interval out; the registry drops it (the call answers false and nothing is queued), and the next POST after the window starts
+        the re-read. A CRC that comes during a re-read, outside the window, is the one follow-up, which does not wait."""
+        n = le_arquivo(BOOTSTRAP, r"setSyncCooldown\(Duration\.ofSeconds\((\d+)\)\)")
+        for nome in SVGS_ARQ:
+            with self.subTest(nome=nome):
+                visivel = plano((ROOT / "docs" / "images" / nome).read_text(encoding="utf-8"))
+                self.assertIn(f"e um intervalo de {n} s: nesse tempo, depois de uma releitura, um CRC novo do mesmo aparelho é descartado", visivel)
+                self.assertNotIn("depois de cada releitura", visivel)
+        for nome in SVGS_EQ:
+            with self.subTest(nome=nome):
+                visivel = plano((ROOT / "docs" / "images" / nome).read_text(encoding="utf-8"))
+                self.assertIn(f"Nos {n} s depois de uma releitura, um CRC novo é descartado, e o próximo POST depois disso dispara outra.", visivel)
+                self.assertIn(f"Um CRC diferente que chega durante uma releitura, fora desses {n} s, vira uma única releitura seguinte, que não espera.", visivel)
+                self.assertNotIn("para disparar outra", visivel)
+
+    def test_the_equalizacao_says_what_the_code_guarantees_and_no_more(self) -> None:
+        """2026-12-10: four sentences went past the code. The answer "comes before" the re-read: the code only does not make the answer wait for it (equalize( ) runs before the answer is
+        written, and the re-read runs on another thread). The device "has already received" the 200: nothing here knows it. The registry "calls" syncIfConfigChangedAsync: the webhook does, on
+        the thread of the request, and the registry reads the device in its executor. The refusals "in the order it checks": the 413 is checked twice, by the Content-Length and, past the 404
+        and the 403 of the source, by what is read."""
+        deve = (
+            "A resposta não espera a releitura, que roda em outra thread: grava primeiro, equaliza depois.",
+            "o webhook chama syncIfConfigChangedAsync, e o SimutClientRegistry lê o aparelho fora da thread do pedido, no executor de threads virtuais.",
+            "(pelo Content-Length; sem ele, ao ler o corpo)",
+            "O backend recusa antes de gravar:",
+            "Se a releitura falha, o erro só vai para o log: a resposta 200 não muda.",
+        )
+        nao_deve = ("A resposta sai antes", "já recebeu", "o SimutClientRegistry chama", "na ordem em que confere")
+        for nome in SVGS_EQ:
+            visivel = plano((ROOT / "docs" / "images" / nome).read_text(encoding="utf-8"))
+            with self.subTest(nome=nome):
+                self.assertEqual([x for x in deve if x not in visivel], [])
+                self.assertEqual([x for x in nao_deve if x in visivel], [])
+
+    def test_the_login_says_the_serial_is_the_registered_uids_and_the_change_of_a_password_goes_in_plain_text(self) -> None:
+        """2026-12-10: only a SimutClient made by the SimutClientRegistry checks the serial (expectSerial is package-private and only register( ) calls it): the note says "the registered
+        uid", and the footer says "texto claro" for what a change of a password sends inside the TLS."""
+        for nome in SVGS_LOGIN:
+            visivel = plano((ROOT / "docs" / "images" / nome).read_text(encoding="utf-8"))
+            with self.subTest(nome=nome):
+                self.assertIn("serial diferente do uid registrado: SimutException", visivel)
+                self.assertNotIn("diferente do esperado", visivel)
+                self.assertIn("vai em texto claro dentro do TLS", visivel)
 
 
 class BudgetTests(Base):

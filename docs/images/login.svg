@@ -18,8 +18,8 @@
 <text class="dg-n dg-b dg-sobre-acento" x="140" y="108" text-anchor="middle">1</text>
 <text class="dg-n" x="164" y="128"><tspan class="dg-m">200</tspan> com <tspan class="dg-m">nonce</tspan>, <tspan class="dg-m">serial</tspan> e <tspan class="dg-m">locked</tspan></text>
 <polyline class="dg-fio-tracejado" points="720,140 140,140" marker-end="url(#login-ponta)"/>
-<rect class="dg-caixa-2" x="156.5" y="152.5" width="503" height="47" rx="6"/>
-<text class="dg-n" x="168" y="172"><tspan class="dg-m">serial</tspan> diferente do esperado: <tspan class="dg-m">SimutException</tspan>, e nenhuma senha sai.</text>
+<rect class="dg-caixa-2" x="156.5" y="152.5" width="535" height="47" rx="6"/>
+<text class="dg-n" x="168" y="172"><tspan class="dg-m">serial</tspan> diferente do uid registrado: <tspan class="dg-m">SimutException</tspan>, e nenhuma senha sai.</text>
 <text class="dg-n" x="168" y="188"><tspan class="dg-m">locked</tspan>: <tspan class="dg-m">SimutAuthException</tspan> com o tempo de bloqueio.</text>
 <rect class="dg-caixa-2" x="156.5" y="212.5" width="455" height="31" rx="6"/>
 <text class="dg-n" x="168" y="232"><tspan class="dg-m">pass</tspan> é o SHA-256 da senha, em hexadecimal, dos bytes Latin-1.</text>
@@ -51,6 +51,6 @@
 <rect class="dg-caixa-2" x="156.5" y="604.5" width="247" height="31" rx="6"/>
 <text class="dg-n" x="168" y="624"><tspan class="dg-m">close()</tspan> ignora a falha do logout.</text>
 <rect class="dg-caixa-2" x="32.5" y="648.5" width="767" height="47" rx="6"/>
-<text class="dg-n" x="44" y="668">Por HTTPS o login é o mesmo. A troca de senha vai em texto dentro do TLS, e por HTTP vai como SHA-256.</text>
+<text class="dg-n" x="44" y="668">Por HTTPS o login é o mesmo. A troca de senha vai em texto claro dentro do TLS, e por HTTP vai como SHA-256.</text>
 <text class="dg-n" x="44" y="684">Fixe o certificado do aparelho.</text>
 </svg>

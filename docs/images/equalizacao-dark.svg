@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="832" height="1044" viewBox="0 0 832 1044" role="img" class="dg">
+<svg xmlns="http://www.w3.org/2000/svg" width="832" height="1092" viewBox="0 0 832 1092" role="img" class="dg">
 <title>Equalização por X-SIMUT-Cfg: o POST do aparelho, a gravação, a resposta e a releitura que atualiza o PostgreSQL</title>
 <style>svg.dg text{fill:#ebe7df;font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}svg.dg .dg-t{font-size:13px}svg.dg .dg-n{font-size:13px}svg.dg .dg-m{font-family:ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace}svg.dg .dg-b{font-weight:600}svg.dg .dg-sobre-acento{fill:#0e211b}svg.dg .dg-caixa,svg.dg .dg-caixa-2,svg.dg .dg-caixa-acento{stroke-width:1;vector-effect:non-scaling-stroke}svg.dg .dg-caixa{fill:#201e1b;stroke:#78716a}svg.dg .dg-caixa-2{fill:#2a2723;stroke:#78716a}svg.dg .dg-caixa-acento{fill:#5fb39a;stroke:#7cc7b2}svg.dg .dg-fio,svg.dg .dg-fio-fino,svg.dg .dg-fio-tracejado{fill:none;stroke-linejoin:round}svg.dg .dg-fio{stroke:#a39c90;stroke-width:2}svg.dg .dg-fio-fino{stroke:#78716a;stroke-width:1;vector-effect:non-scaling-stroke}svg.dg .dg-fio-tracejado{stroke:#a39c90;stroke-width:2;stroke-dasharray:6 4}svg.dg .dg-ponta{fill:#a39c90}svg.dg .dg-quadro{fill:#201e1b;stroke:#383430;stroke-width:1}</style>
-<rect class="dg-quadro" x=".5" y=".5" width="831" height="1043" rx="12"/>
+<rect class="dg-quadro" x=".5" y=".5" width="831" height="1091" rx="12"/>
 <defs>
 <marker id="equalizacao-ponta" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="dg-ponta" d="M0 0L8 4L0 8z"/></marker>
 </defs>
@@ -12,9 +12,9 @@
 <text class="dg-t dg-b" x="372" y="52">Tomcat)</text>
 <rect class="dg-caixa" x="656.5" y="16.5" width="143" height="47" rx="6"/>
 <text class="dg-t dg-b" x="668" y="36">PostgreSQL</text>
-<polyline class="dg-fio-fino" points="104,64 104,1028"/>
-<polyline class="dg-fio-fino" points="456,64 456,1028"/>
-<polyline class="dg-fio-fino" points="728,64 728,1028"/>
+<polyline class="dg-fio-fino" points="104,64 104,1076"/>
+<polyline class="dg-fio-fino" points="456,64 456,1076"/>
+<polyline class="dg-fio-fino" points="728,64 728,1076"/>
 <text class="dg-n" x="128" y="92"><tspan class="dg-m">POST /simut/webhook/simut</tspan>: telemetria</text>
 <text class="dg-n" x="128" y="108"><tspan class="dg-m">POST /simut/webhook/simut/alarm</tspan>: 2ª linha</text>
 <text class="dg-n" x="128" y="124">com <tspan class="dg-m">X-SIMUT-Uid</tspan> e <tspan class="dg-m">X-SIMUT-Cfg</tspan></text>
@@ -22,59 +22,62 @@
 <polyline class="dg-fio" points="112,152 456,152" marker-end="url(#equalizacao-ponta)"/>
 <rect class="dg-caixa-acento" x="96.5" y="144.5" width="15" height="15" rx="6"/>
 <text class="dg-n dg-b dg-sobre-acento" x="104" y="156" text-anchor="middle">1</text>
-<rect class="dg-caixa-2" x="120.5" y="164.5" width="591" height="191" rx="6"/>
-<text class="dg-n" x="132" y="184">O backend recusa antes de gravar, na ordem em que confere:</text>
+<rect class="dg-caixa-2" x="120.5" y="164.5" width="591" height="207" rx="6"/>
+<text class="dg-n" x="132" y="184">O backend recusa antes de gravar:</text>
 <text class="dg-n" x="132" y="200">403 <tspan class="dg-m">forbidden_origin</tspan>: o pedido traz <tspan class="dg-m">Origin</tspan></text>
 <text class="dg-n" x="132" y="216">415 <tspan class="dg-m">unsupported_media_type</tspan>: o <tspan class="dg-m">Content-Type</tspan> não é JSON</text>
 <text class="dg-n" x="132" y="232">400 <tspan class="dg-m">missing_uid</tspan>: falta <tspan class="dg-m">X-SIMUT-Uid</tspan></text>
 <text class="dg-n" x="132" y="248">400 <tspan class="dg-m">invalid_cfg</tspan>: <tspan class="dg-m">X-SIMUT-Cfg</tspan> sem 8 dígitos hexadecimais</text>
-<text class="dg-n" x="132" y="264">413 <tspan class="dg-m">payload_too_large</tspan>: o corpo passa de 256 KiB</text>
-<text class="dg-n" x="132" y="280">404 <tspan class="dg-m">device_not_found</tspan>: o uid não está em <tspan class="dg-m">simut_devices</tspan></text>
-<text class="dg-n" x="132" y="296">403 <tspan class="dg-m">forbidden_source</tspan>: o IP de origem não é o host cadastrado; só vale o endereço</text>
-<text class="dg-n" x="132" y="312">TCP, nunca um cabeçalho</text>
-<text class="dg-n" x="132" y="328">400 <tspan class="dg-m">invalid_json</tspan>: o corpo não é um JSON válido</text>
-<text class="dg-n" x="132" y="344">400 <tspan class="dg-m">invalid_body</tspan>: o corpo não é um array</text>
-<text class="dg-n" x="480" y="380">grava em <tspan class="dg-m">simut_readings</tspan></text>
-<text class="dg-n" x="480" y="396">ou em <tspan class="dg-m">simut_alarm_events</tspan></text>
-<text class="dg-n" x="480" y="412">com <tspan class="dg-m">ON CONFLICT DO NOTHING</tspan></text>
-<polyline class="dg-fio" points="464,424 728,424" marker-end="url(#equalizacao-ponta)"/>
-<rect class="dg-caixa-acento" x="448.5" y="416.5" width="15" height="15" rx="6"/>
-<text class="dg-n dg-b dg-sobre-acento" x="456" y="428" text-anchor="middle">2</text>
-<rect class="dg-caixa-2" x="120.5" y="436.5" width="591" height="95" rx="6"/>
-<text class="dg-n" x="132" y="456">A primeira cópia de cada leitura vence: um lote reenviado não grava duas vezes.</text>
-<text class="dg-n" x="132" y="472">Um registro inválido, ou datado mais de 5 minutos à frente, é pulado e contado em</text>
-<text class="dg-n" x="132" y="488"><tspan class="dg-m">skipped</tspan>; o lote não é recusado.</text>
-<text class="dg-n" x="132" y="504">Se o banco falha: 503 <tspan class="dg-m">database_unavailable</tspan> com <tspan class="dg-m">Retry-After: 5</tspan>, ou 500</text>
-<text class="dg-n" x="132" y="520"><tspan class="dg-m">internal_error</tspan>.</text>
-<text class="dg-n" x="128" y="556"><tspan class="dg-m">200 {status, received, stored, skipped}</tspan></text>
-<polyline class="dg-fio-tracejado" points="456,568 104,568" marker-end="url(#equalizacao-ponta)"/>
-<rect class="dg-caixa-2" x="120.5" y="580.5" width="591" height="143" rx="6"/>
-<text class="dg-n" x="132" y="600">A resposta sai antes da releitura: grava primeiro, equaliza depois.</text>
-<text class="dg-n" x="132" y="616">O <tspan class="dg-m">X-SIMUT-Cfg</tspan> é igual ao CRC guardado? Se for igual, nada mais acontece.</text>
-<text class="dg-n" x="132" y="632">Se for diferente, o <tspan class="dg-m">SimutClientRegistry</tspan> chama <tspan class="dg-m">syncIfConfigChangedAsync</tspan> fora</text>
-<text class="dg-n" x="132" y="648">da thread do pedido, no executor de threads virtuais. Depois de uma releitura, um</text>
-<text class="dg-n" x="132" y="664">CRC novo da mesma placa espera 5 s para disparar outra. Um CRC novo que chega</text>
-<text class="dg-n" x="132" y="680">durante a releitura entra numa única releitura seguinte, que não espera.</text>
-<text class="dg-n" x="132" y="696">Sem sessão, a releitura começa pelo login: <tspan class="dg-m">GET /api/login_init</tspan> e</text>
-<text class="dg-n" x="132" y="712"><tspan class="dg-m">POST /api/login</tspan>.</text>
-<text class="dg-n" x="128" y="748"><tspan class="dg-m">fetchSnapshot()</tspan> sob a trava do aparelho</text>
-<text class="dg-n" x="128" y="764"><tspan class="dg-m">GET /api/status</tspan> e <tspan class="dg-m">GET /api/config</tspan>,</text>
-<text class="dg-n" x="128" y="780"><tspan class="dg-m">GET /api/sensors</tspan> e <tspan class="dg-m">GET /api/alarms</tspan>,</text>
-<text class="dg-n" x="128" y="796">e <tspan class="dg-m">GET /api/users</tspan></text>
-<polyline class="dg-fio" points="448,808 104,808" marker-end="url(#equalizacao-ponta)"/>
-<rect class="dg-caixa-acento" x="448.5" y="800.5" width="15" height="15" rx="6"/>
-<text class="dg-n dg-b dg-sobre-acento" x="456" y="812" text-anchor="middle">3</text>
-<text class="dg-n" x="128" y="832"><tspan class="dg-m">200</tspan> de cada rota, lidos como <tspan class="dg-m">DeviceSnapshot</tspan></text>
-<polyline class="dg-fio-tracejado" points="104,844 456,844" marker-end="url(#equalizacao-ponta)"/>
-<text class="dg-n" x="480" y="868">numa transação:</text>
-<text class="dg-n" x="480" y="884"><tspan class="dg-m">UPDATE simut_devices</tspan>,</text>
-<text class="dg-n" x="480" y="900"><tspan class="dg-m">simut_sensors</tspan> e <tspan class="dg-m">simut_users</tspan></text>
-<polyline class="dg-fio" points="464,912 728,912" marker-end="url(#equalizacao-ponta)"/>
-<rect class="dg-caixa-acento" x="448.5" y="904.5" width="15" height="15" rx="6"/>
-<text class="dg-n dg-b dg-sobre-acento" x="456" y="916" text-anchor="middle">4</text>
-<rect class="dg-caixa-2" x="120.5" y="924.5" width="591" height="47" rx="6"/>
-<text class="dg-n" x="132" y="944">O <tspan class="dg-m">UPDATE</tspan> grava <tspan class="dg-m">cfg_crc</tspan>, <tspan class="dg-m">firmware_version</tspan> e <tspan class="dg-m">last_sync_at</tspan>.</text>
-<text class="dg-n" x="132" y="960">As linhas de <tspan class="dg-m">simut_sensors</tspan> e <tspan class="dg-m">simut_users</tspan> são apagadas e regravadas.</text>
-<rect class="dg-caixa-2" x="120.5" y="984.5" width="591" height="31" rx="6"/>
-<text class="dg-n" x="132" y="1004">Se a releitura falha, o erro só vai para o log: o aparelho já recebeu o <tspan class="dg-m">200</tspan>.</text>
+<text class="dg-n" x="132" y="264">413 <tspan class="dg-m">payload_too_large</tspan>: o corpo passa de 256 KiB (pelo <tspan class="dg-m">Content-Length</tspan>; sem ele,</text>
+<text class="dg-n" x="132" y="280">ao ler o corpo)</text>
+<text class="dg-n" x="132" y="296">404 <tspan class="dg-m">device_not_found</tspan>: o uid não está em <tspan class="dg-m">simut_devices</tspan></text>
+<text class="dg-n" x="132" y="312">403 <tspan class="dg-m">forbidden_source</tspan>: o IP de origem não é o host cadastrado; só vale o endereço</text>
+<text class="dg-n" x="132" y="328">TCP, nunca um cabeçalho</text>
+<text class="dg-n" x="132" y="344">400 <tspan class="dg-m">invalid_json</tspan>: o corpo não é um JSON válido</text>
+<text class="dg-n" x="132" y="360">400 <tspan class="dg-m">invalid_body</tspan>: o corpo não é um array</text>
+<text class="dg-n" x="480" y="396">grava em <tspan class="dg-m">simut_readings</tspan></text>
+<text class="dg-n" x="480" y="412">ou em <tspan class="dg-m">simut_alarm_events</tspan></text>
+<text class="dg-n" x="480" y="428">com <tspan class="dg-m">ON CONFLICT DO NOTHING</tspan></text>
+<polyline class="dg-fio" points="464,440 728,440" marker-end="url(#equalizacao-ponta)"/>
+<rect class="dg-caixa-acento" x="448.5" y="432.5" width="15" height="15" rx="6"/>
+<text class="dg-n dg-b dg-sobre-acento" x="456" y="444" text-anchor="middle">2</text>
+<rect class="dg-caixa-2" x="120.5" y="452.5" width="591" height="95" rx="6"/>
+<text class="dg-n" x="132" y="472">A primeira cópia de cada leitura vence: um lote reenviado não grava duas vezes.</text>
+<text class="dg-n" x="132" y="488">Um registro inválido, ou datado mais de 5 minutos à frente, é pulado e contado em</text>
+<text class="dg-n" x="132" y="504"><tspan class="dg-m">skipped</tspan>; o lote não é recusado.</text>
+<text class="dg-n" x="132" y="520">Se o banco falha: 503 <tspan class="dg-m">database_unavailable</tspan> com <tspan class="dg-m">Retry-After: 5</tspan>, ou 500</text>
+<text class="dg-n" x="132" y="536"><tspan class="dg-m">internal_error</tspan>.</text>
+<text class="dg-n" x="128" y="572"><tspan class="dg-m">200 {status, received, stored, skipped}</tspan></text>
+<polyline class="dg-fio-tracejado" points="456,584 104,584" marker-end="url(#equalizacao-ponta)"/>
+<rect class="dg-caixa-2" x="120.5" y="596.5" width="591" height="175" rx="6"/>
+<text class="dg-n" x="132" y="616">A resposta não espera a releitura, que roda em outra thread: grava primeiro,</text>
+<text class="dg-n" x="132" y="632">equaliza depois.</text>
+<text class="dg-n" x="132" y="648">O <tspan class="dg-m">X-SIMUT-Cfg</tspan> é igual ao CRC guardado? Se for igual, nada mais acontece.</text>
+<text class="dg-n" x="132" y="664">Se for diferente, o webhook chama <tspan class="dg-m">syncIfConfigChangedAsync</tspan>, e o</text>
+<text class="dg-n" x="132" y="680"><tspan class="dg-m">SimutClientRegistry</tspan> lê o aparelho fora da thread do pedido, no executor de</text>
+<text class="dg-n" x="132" y="696">threads virtuais. Nos 5 s depois de uma releitura, um CRC novo é descartado, e o</text>
+<text class="dg-n" x="132" y="712">próximo <tspan class="dg-m">POST</tspan> depois disso dispara outra. Um CRC diferente que chega durante uma</text>
+<text class="dg-n" x="132" y="728">releitura, fora desses 5 s, vira uma única releitura seguinte, que não espera.</text>
+<text class="dg-n" x="132" y="744">Sem sessão, a releitura começa pelo login: <tspan class="dg-m">GET /api/login_init</tspan> e</text>
+<text class="dg-n" x="132" y="760"><tspan class="dg-m">POST /api/login</tspan>.</text>
+<text class="dg-n" x="128" y="796"><tspan class="dg-m">fetchSnapshot()</tspan> sob a trava do aparelho</text>
+<text class="dg-n" x="128" y="812"><tspan class="dg-m">GET /api/status</tspan> e <tspan class="dg-m">GET /api/config</tspan>,</text>
+<text class="dg-n" x="128" y="828"><tspan class="dg-m">GET /api/sensors</tspan> e <tspan class="dg-m">GET /api/alarms</tspan>,</text>
+<text class="dg-n" x="128" y="844">e <tspan class="dg-m">GET /api/users</tspan></text>
+<polyline class="dg-fio" points="448,856 104,856" marker-end="url(#equalizacao-ponta)"/>
+<rect class="dg-caixa-acento" x="448.5" y="848.5" width="15" height="15" rx="6"/>
+<text class="dg-n dg-b dg-sobre-acento" x="456" y="860" text-anchor="middle">3</text>
+<text class="dg-n" x="128" y="880"><tspan class="dg-m">200</tspan> de cada rota, lidos como <tspan class="dg-m">DeviceSnapshot</tspan></text>
+<polyline class="dg-fio-tracejado" points="104,892 456,892" marker-end="url(#equalizacao-ponta)"/>
+<text class="dg-n" x="480" y="916">numa transação:</text>
+<text class="dg-n" x="480" y="932"><tspan class="dg-m">UPDATE simut_devices</tspan>,</text>
+<text class="dg-n" x="480" y="948"><tspan class="dg-m">simut_sensors</tspan> e <tspan class="dg-m">simut_users</tspan></text>
+<polyline class="dg-fio" points="464,960 728,960" marker-end="url(#equalizacao-ponta)"/>
+<rect class="dg-caixa-acento" x="448.5" y="952.5" width="15" height="15" rx="6"/>
+<text class="dg-n dg-b dg-sobre-acento" x="456" y="964" text-anchor="middle">4</text>
+<rect class="dg-caixa-2" x="120.5" y="972.5" width="591" height="47" rx="6"/>
+<text class="dg-n" x="132" y="992">O <tspan class="dg-m">UPDATE</tspan> grava <tspan class="dg-m">cfg_crc</tspan>, <tspan class="dg-m">firmware_version</tspan> e <tspan class="dg-m">last_sync_at</tspan>.</text>
+<text class="dg-n" x="132" y="1008">As linhas de <tspan class="dg-m">simut_sensors</tspan> e <tspan class="dg-m">simut_users</tspan> são apagadas e regravadas.</text>
+<rect class="dg-caixa-2" x="120.5" y="1032.5" width="591" height="31" rx="6"/>
+<text class="dg-n" x="132" y="1052">Se a releitura falha, o erro só vai para o log: a resposta <tspan class="dg-m">200</tspan> não muda.</text>
 </svg>
