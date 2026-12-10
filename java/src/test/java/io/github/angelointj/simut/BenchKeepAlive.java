@@ -195,8 +195,12 @@ final class BenchKeepAlive {
     }
 
     /**
-     * Delegates everything to a real client and counts the synchronous sends (two for one call is one resend) and the
-     * status of every answer that arrived (a send that threw has none).
+     * Delegates everything to a real client and counts the sends (two for one call is one resend) and the status of
+     * every answer that arrived (a send that threw has none). The SDK sends with {@code sendAsync} since 2026-12-10 (its
+     * deadline covers the whole answer); this client counted only {@code send}, and the bench read "answers were []" and
+     * "resent 0 times" until it counted both. The status is taken when the headers arrive, inside the body handler, so
+     * it is recorded before the caller's {@code get()} returns, and the future handed back is the real one, which the
+     * SDK cancels at its deadline.
      */
     static final class CountingClient extends HttpClient {
         private final HttpClient d;
@@ -263,13 +267,22 @@ final class BenchKeepAlive {
 
         @Override
         public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest req, HttpResponse.BodyHandler<T> handler) {
-            return d.sendAsync(req, handler);
+            sends.incrementAndGet();
+            return d.sendAsync(req, recording(handler));
         }
 
         @Override
         public <T> CompletableFuture<HttpResponse<T>> sendAsync(HttpRequest req, HttpResponse.BodyHandler<T> handler,
             HttpResponse.PushPromiseHandler<T> push) {
-            return d.sendAsync(req, handler, push);
+            sends.incrementAndGet();
+            return d.sendAsync(req, recording(handler), push);
+        }
+
+        private <T> HttpResponse.BodyHandler<T> recording(HttpResponse.BodyHandler<T> handler) {
+            return info -> {
+                statuses.add(info.statusCode());
+                return handler.apply(info);
+            };
         }
     }
 }
