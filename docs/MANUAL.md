@@ -159,6 +159,7 @@ import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletContextEvent;
 import jakarta.servlet.ServletContextListener;
 import jakarta.servlet.annotation.WebListener;
+import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -175,6 +176,8 @@ public class SimutLifecycleListener implements ServletContextListener {
         // Java 21 Virtual Threads: ideal para I/O bloqueante com muitos aparelhos
         executor = Executors.newVirtualThreadPerTaskExecutor();
         SimutClientRegistry registry = new SimutClientRegistry(executor);
+        // O padrão é sem intervalo: sem esta linha, cada POST forjado com um CRC novo vira uma coleta (SECURITY.md, item 4).
+        registry.setSyncCooldown(Duration.ofSeconds(5));
 
         // A conta de serviço criada nos aparelhos (no simulador, servidor / servidor1234), sem valor padrão:
         // faltando uma variável, o deploy falha dizendo qual.
@@ -212,7 +215,7 @@ public class SimutLifecycleListener implements ServletContextListener {
 
 ### O que o `SimutClient` e o `SimutClientRegistry` fazem internamente por você
 
-- **`HttpClient` compartilhado (escala para centenas/milhares de aparelhos):** o `SimutClientRegistry` cria e compartilha **uma única instância de `java.net.http.HttpClient`** entre todos os aparelhos registrados, evitando abrir centenas de threads `SelectorManager`. Para aparelhos HTTPS com CA interna/certificado próprio, passe um `HttpClient` com `SSLContext` customizado:
+- **`HttpClient` compartilhado:** o `SimutClientRegistry` cria e compartilha **uma única instância de `java.net.http.HttpClient`** entre todos os aparelhos registrados, evitando abrir centenas de threads `SelectorManager`. Para aparelhos HTTPS com CA interna/certificado próprio, passe um `HttpClient` com `SSLContext` customizado:
   ```java
   HttpClient customHttp = HttpClient.newBuilder()
       .version(HttpClient.Version.HTTP_1_1)
@@ -245,13 +248,15 @@ public class SimutLifecycleListener implements ServletContextListener {
   }
   ```
   Ponha num mesmo arquivo PEM os certificados de todos os aparelhos. Cada certificado precisa trazer, no `subjectAltName`, o endereço que o servidor usa para falar com a placa (por exemplo `IP:192.168.3.24`): o JDK confere o host contra ele e, sem isso, recusa a conexão com `No subject alternative names`. Foi assim que a bancada de 2026-12-09 rodou por HTTPS ([VERIFICATION, passo 5](VERIFICATION.md#como-repetir-esta-bancada)). Não ligue `followRedirects` nesse `HttpClient`: um redirecionamento levaria o hash da senha a outro host.
-- **Serialização por aparelho:** um `ReentrantLock` interno garante que apenas uma chamada por vez fale com aquele microcontrolador, mesmo que várias virtual threads do Tomcat atendam requisições do React em paralelo.
+- **Serialização por aparelho:** um `ReentrantLock` interno garante que apenas uma chamada por vez fale com aquele microcontrolador, mesmo que várias virtual threads do Tomcat atendam requisições do React em paralelo. As outras chamadas para o mesmo aparelho esperam a vez, e com o aparelho fora do ar cada uma espera o próprio `requestTimeout`: um painel que insiste num aparelho fora do ar ocupa uma thread por pedido enquanto isso. O exemplo Tomcat responde `429` a um segundo `PUT` para o aparelho que já tem um em andamento.
+- **Escala medida (2026-12-10, aparelhos falsos em loopback, 16 núcleos, JDK 21.0.13.1):** 1.000 coletas simultâneas terminaram em 1,55 s com `Executors.newVirtualThreadPerTaskExecutor()`, usando 78 threads do SDK, e em 2,46 s com o executor padrão do construtor sem argumentos, que abre uma thread por coleta (1.551 threads). Um aparelho registrado e parado ocupa cerca de 1 KB, e nenhum aparelho recebeu mais de uma requisição por vez. Não foram medidos a latência de uma placa de verdade, o TLS e o PostgreSQL: o exemplo usa um pool de 8 conexões, que define quantas gravações correm juntas.
 - **Resposta com prazo e tamanho:** o `requestTimeout` vale para a resposta inteira, cabeçalhos e corpo: um aparelho que para no meio da resposta não prende a chamada, nem a fila daquele aparelho, além desse prazo, e a chamada falha com `SimutException` cuja causa é uma `HttpTimeoutException`. Uma resposta acima de 256 KiB é recusada sem ser lida inteira (as respostas reais têm poucos KiB): um aparelho com defeito, ou alguém respondendo no endereço dele, não esgota a memória do Tomcat. As mensagens das exceções trazem no máximo 200 caracteres do que o aparelho mandou, com os caracteres de controle trocados por `?`, porque elas vão para o log; o corpo inteiro fica em `SimutApiException.getResponseBody()`.
 - **Um servidor por conta de serviço:** o aparelho mantém uma sessão por conta, e um login novo derruba a anterior. Dois nós do Tomcat com a mesma conta derrubam a sessão um do outro a cada chamada, e cada relogin custa o hash da senha na placa. Para mais de um nó, crie uma conta de serviço por nó, lembrando o limite de 3 sessões por aparelho, ou deixe um nó só falar com os aparelhos.
 - **Re-login automático:** se a sessão expirar (timeout de 15 minutos de inatividade no aparelho) ou retornar HTTP `401`, o cliente renova o token e repete a operação de forma transparente.
 - **Retry em `503 Display in use`:** se o usuário estiver tocando no display TFT, o cliente lê o cabeçalho `Retry-After` (limitado a 60 s), aguarda segurando o lock daquela placa e tenta novamente até `config.maxBusyRetries()` (padrão: `3`). Um `503` **sem** `Retry-After` é condição duradoura (ex.: `NTP not synced` em `/api/calib`): não é repetido e vira `SimutApiException`.
 - **Autenticação por Bearer pura:** envia exclusivamente `Authorization: Bearer <token>`, evitando cookies (no firmware do SIMUT, um cookie válido tem precedência sobre o cabeçalho `Bearer`).
-- **Undeploy com aparelhos fora do ar (limite conhecido, lido no código e não medido):** `registry.close()` faz o logout de um aparelho por vez. Um aparelho inalcançável que ainda tem sessão aberta custa até o `requestTimeout` (10 s por padrão) nesse logout, então com muitos assim o `contextDestroyed` demora na mesma proporção. Leve isso em conta no `TimeoutStopSec` do serviço (o padrão do systemd é 90 s) ou reduza o `requestTimeout`.
+- **Undeploy com aparelhos fora do ar:** `registry.close()` fecha os clientes em paralelo e espera no máximo um prazo de logout, 3 s (ou o `requestTimeout`, se for menor), mais 2 s, qualquer que seja o número de aparelhos. Medido em 2026-12-10: com 50 aparelhos que não respondiam ao logout, o `close()` levou 3,0 s; um por vez, como antes, levava 500 s. Um logout que não chega custa só a sessão, que o aparelho derruba sozinho depois de 15 minutos parada.
+- **Identidade do aparelho:** o `SimutClientRegistry` registra cada cliente com o uid do aparelho, e o cliente confere o `serial` que o `GET /api/login_init` anuncia antes de mandar o hash da senha. Se o endereço passou a ser de outra placa (um IP do DHCP que mudou de dono, uma placa trocada), o login falha com `SimutException` citando os dois seriais, e nada daquela placa é gravado como se fosse do uid cadastrado. Isso não impede quem responde com o serial esperado de propósito: contra isso, HTTPS com o certificado do aparelho fixado.
 
 ---
 

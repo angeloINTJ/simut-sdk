@@ -88,6 +88,13 @@ public final class SimutClient implements AutoCloseable {
     /** Characters of a device answer that an exception message keeps; the whole text stays in the exception's body. */
     static final int MESSAGE_BODY_CHARS = 200;
 
+    /**
+     * Longest wait for a logout (shorter when {@code requestTimeout} is). A logout that never arrives costs only a session
+     * the device drops by itself after 15 idle minutes; waiting the full request timeout for each device that went off the
+     * network made an undeploy with 50 such devices take 500 s (measured 2026-12-10).
+     */
+    static final Duration LOGOUT_TIMEOUT = Duration.ofSeconds(3);
+
     private final SimutConfig config;
     private final HttpClient http;
     /** Whether {@link #http} was created by this client, which then closes it; a caller-supplied one is the caller's. */
@@ -110,6 +117,14 @@ public final class SimutClient implements AutoCloseable {
      * which would also invalidate the token of a newer client of the same account (one session per account).
      */
     private volatile boolean closed;
+    /**
+     * The serial the device must announce in {@code /api/login_init} before this client sends it the password hash, or
+     * {@code null} to accept any (set by {@link SimutClientRegistry#register}). It catches an address that now belongs to
+     * another board (a DHCP lease that moved, a board swapped), whose data would otherwise be stored under the wrong uid
+     * and whose accounts the server would change. It does not stop someone who answers with the expected serial on
+     * purpose: against that, HTTPS with the device's certificate pinned.
+     */
+    private volatile String expectedSerial;
 
     public SimutClient(SimutConfig config) {
         this(config, HttpClient.newBuilder()
@@ -124,7 +139,26 @@ public final class SimutClient implements AutoCloseable {
      * a custom {@code SSLContext} for internal/self-signed device certificates.
      */
     public SimutClient(SimutConfig config, HttpClient http) {
-        this(config, http, false);
+        this(config, refuseRedirects(http), false);
+    }
+
+    /**
+     * Refuses an {@link HttpClient} that follows redirects: the client posts the password hash (and, over HTTPS, the
+     * passwords of a change) to {@code /api/login}, and a redirect answered by whoever sits at the device's address would
+     * make the JDK post them again to another host. The SDK's own clients never follow redirects.
+     */
+    static HttpClient refuseRedirects(HttpClient http) {
+        Objects.requireNonNull(http, "http is required");
+        if (http.followRedirects() != HttpClient.Redirect.NEVER) {
+            throw new IllegalArgumentException("The HttpClient must not follow redirects (followRedirects is "
+                + http.followRedirects() + "): a redirect would carry the password hash to another host");
+        }
+        return http;
+    }
+
+    /** See {@link #expectedSerial}; package-private for the registry, which knows the uid. */
+    void expectSerial(String serial) {
+        this.expectedSerial = serial;
     }
 
     private SimutClient(SimutConfig config, HttpClient http, boolean ownsHttp) {
@@ -178,8 +212,9 @@ public final class SimutClient implements AutoCloseable {
         lock.lock();
         try {
             if (token == null) return;
+            Duration timeout = config.requestTimeout().compareTo(LOGOUT_TIMEOUT) < 0 ? config.requestTimeout() : LOGOUT_TIMEOUT;
             HttpRequest req = HttpRequest.newBuilder(uri("/logout"))
-                .timeout(config.requestTimeout())
+                .timeout(timeout)
                 .header("Authorization", "Bearer " + token)
                 .GET()
                 .build();
@@ -1029,6 +1064,12 @@ public final class SimutClient implements AutoCloseable {
             Map<String, Object> m = SimutJson.parseObject(resp.body());
             if (asBool(m.get("locked"))) {
                 throw new SimutAuthException(403, 2, asInt(m.get("lockSec")), "Client IP is locked out");
+            }
+            String serial = asStr(m.get("serial"));
+            String expected = expectedSerial;
+            if (expected != null && !serial.isEmpty() && !serial.equalsIgnoreCase(expected)) {
+                throw new SimutException("The device at " + config.baseUri().getAuthority() + " says it is "
+                    + excerpt(serial) + ", not " + excerpt(expected) + ": no password was sent to it");
             }
             return asStr(m.get("nonce"));
         } catch (IOException e) {

@@ -103,6 +103,7 @@ public final class SimutClientBehaviorTest {
         testScanSensorsPollsAtLeastOnceWhateverItsTimeout();
         testCrcThatDiffersOnlyInCaseIsTheCrcAlreadyKnown();
         testNewerCrcDuringASyncQueuesOneFollowUp();
+        testFollowUpCrcThatDiffersOnlyInCaseJoinsTheFollowUp();
         testFollowUpIsNotHeldBackByTheCooldown();
         testQueuedFollowUpFailsWhenTheClientIsDropped();
         testFollowUpThatRunsIsTheCollectionInFlight();
@@ -1455,6 +1456,34 @@ public final class SimutClientBehaviorTest {
                     "control: a different CRC"), "control: a CRC that differs in more than case must start a collection");
             assertTrue(dev.statusReads.get() == 1 && delivered.get() == 1,
                 "control: the different CRC must be read once, status reads=" + dev.statusReads.get() + ", delivered=" + delivered.get());
+        }
+    }
+
+    private static void testFollowUpCrcThatDiffersOnlyInCaseJoinsTheFollowUp() throws Exception {
+        // A call whose CRC is the queued follow-up's in other letter case is the same CRC (the firmware sends it in upper
+        // case; a proxy or a hand-written client may not) and joins that follow-up as it is. Compared with equals, it
+        // looked newer and replaced the follow-up's callback with its own: a mutant that survived every suite.
+        try (FakeDevice dev = new FakeDevice(); SimutClientRegistry reg = new SimutClientRegistry()) {
+            reg.register("SIMU1", dev.config(0));
+            dev.cfgCrc = "CRC00001";
+            List<String> delivered = Collections.synchronizedList(new ArrayList<>());
+            CountDownLatch firstRead = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            CompletableFuture<Boolean> first = reg.syncIfConfigChangedAsync("SIMU1", "CRC00001", "OLD00000", snap -> {
+                firstRead.countDown();
+                awaitQuietly(release);
+            });
+            assertTrue(firstRead.await(5, TimeUnit.SECONDS), "the first collection must have read the device");
+            dev.cfgCrc = "CRC0000A";
+            CompletableFuture<Boolean> followUp = reg.syncIfConfigChangedAsync("SIMU1", "CRC0000A", "CRC00001",
+                snap -> delivered.add("upper"));
+            CompletableFuture<Boolean> sameInLowerCase = reg.syncIfConfigChangedAsync("SIMU1", "crc0000a", "CRC00001",
+                snap -> delivered.add("lower"));
+            assertTrue(sameInLowerCase == followUp, "the same CRC in lower case must join the queued follow-up");
+            release.countDown();
+            assertTrue(first.get(5, TimeUnit.SECONDS) && followUp.get(5, TimeUnit.SECONDS), "both futures must resolve true");
+            assertTrue(delivered.equals(List.of("upper")),
+                "the follow-up keeps the callback of the call that queued it: " + delivered);
         }
     }
 

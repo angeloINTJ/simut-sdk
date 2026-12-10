@@ -24,7 +24,7 @@ A [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o m
 - **Autenticação automática:** 2 passos (`nonce` + SHA-256 em Latin-1), uso exclusivo de `Authorization: Bearer` (sem conflito com `Cookie`), relogin transparente em `401` (e no `403` do `/api/sensors`) e retry automático no `503 Display in use` (o retry dorme segurando o lock daquela placa, então outras threads do mesmo aparelho aguardam; `close()` acorda esse sono e a chamada termina com `SimutException`).
 - **Usuários, PIN e senhas:** criação com entrega única da senha temporária (`CreatedUser`), validação contra a política ativa (`PinPolicy`, normalizando letras do PIN para maiúsculas), atualização de permissões (`del` + `add` pré-validado com `_dry=1` para não perder a conta em caso de rejeição) e troca de senha consciente de HTTP vs. HTTPS.
 - **Segurança:** `toString()` de `SimutConfig`, `CreatedUser` e `IssuedCredential` mascara senhas (`***`); parser JSON estrito (RFC 8259, profundidade máxima 64); validação local da nova senha; `SimutConfig` rejeita esquema, host, path e user-info inválidos.
-- **Sensores, alarmes e equalização:** leitura unificada de slots + manutenção, edição ao vivo de limites/manutenção, renomeação em lote com espera automática de reboot e `SimutClientRegistry` com `HttpClient` compartilhado (suporte a centenas/milhares de aparelhos e `SSLContext` customizado) e sincronização assíncrona por `X-SIMUT-Cfg`: chamadas com o mesmo CRC compartilham a coleta em andamento, e um CRC diferente enfileira **uma** coleta de seguimento (a em andamento pode ter lido a placa antes da mudança).
+- **Sensores, alarmes e equalização:** leitura unificada de slots + manutenção, edição ao vivo de limites/manutenção, renomeação em lote com espera automática de reboot e `SimutClientRegistry` com `HttpClient` compartilhado (testado com até 1.000 aparelhos falsos; números no [MANUAL §4](../docs/MANUAL.md#o-que-o-simutclient-e-o-simutclientregistry-fazem-internamente-por-você)) e `SSLContext` customizado e sincronização assíncrona por `X-SIMUT-Cfg`: chamadas com o mesmo CRC compartilham a coleta em andamento, e um CRC diferente enfileira **uma** coleta de seguimento (a em andamento pode ter lido a placa antes da mudança).
 
 ## Build e testes locais
 
@@ -52,6 +52,7 @@ import io.github.angelointj.simut.model.SimutConfig;
 import jakarta.servlet.ServletContextEvent;
 import jakarta.servlet.ServletContextListener;
 import jakarta.servlet.annotation.WebListener;
+import java.time.Duration;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -64,6 +65,7 @@ public class SimutBootstrap implements ServletContextListener {
     public void contextInitialized(ServletContextEvent sce) {
         executor = Executors.newVirtualThreadPerTaskExecutor();
         registry = new SimutClientRegistry(executor);
+        registry.setSyncCooldown(Duration.ofSeconds(5)); // o padrão é sem intervalo (SECURITY.md, item 4)
         // Registre os aparelhos cadastrados no PostgreSQL:
         // registry.register(uid, SimutConfig.http(ip, "servidor", servicePass));
         sce.getServletContext().setAttribute("simutRegistry", registry);

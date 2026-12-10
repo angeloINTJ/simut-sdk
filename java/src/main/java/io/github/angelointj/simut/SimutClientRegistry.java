@@ -6,11 +6,16 @@ import io.github.angelointj.simut.model.SimutConfig;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -84,7 +89,7 @@ public final class SimutClientRegistry implements AutoCloseable {
      * and a custom shared {@link HttpClient} (for example, with a custom {@code SSLContext}).
      */
     public SimutClientRegistry(ExecutorService executor, HttpClient httpClient) {
-        this(executor, false, httpClient, false, Duration.ZERO);
+        this(executor, false, SimutClient.refuseRedirects(httpClient), false, Duration.ZERO);
     }
 
     /**
@@ -92,7 +97,7 @@ public final class SimutClientRegistry implements AutoCloseable {
      * and a minimum per-UID {@code syncCooldown} to mitigate unauthenticated webhook amplification.
      */
     public SimutClientRegistry(ExecutorService executor, HttpClient httpClient, Duration syncCooldown) {
-        this(executor, false, httpClient, false, syncCooldown);
+        this(executor, false, SimutClient.refuseRedirects(httpClient), false, syncCooldown);
     }
 
     private SimutClientRegistry(
@@ -147,6 +152,7 @@ public final class SimutClientRegistry implements AutoCloseable {
         Objects.requireNonNull(uid, "uid is required");
         Objects.requireNonNull(config, "config is required");
         SimutClient client = new SimutClient(config, sharedHttpClient);
+        client.expectSerial(uid);
         SimutClient previous = clients.put(uid, client);
         // Checked after the put, so that a close() running at the same time cannot miss the new client: either its
         // pass over the clients sees it, or this check does. A client of a closed registry could never work (its
@@ -361,6 +367,53 @@ public final class SimutClientRegistry implements AutoCloseable {
      * {@code HttpClient} passed to a constructor stays open: it belongs to the caller, who shuts it down. A closed
      * registry is not reused: {@link #register(String, SimutConfig)} then throws {@link IllegalStateException}.
      */
+    /**
+     * Closes the clients in parallel and waits for them at most {@link SimutClient#LOGOUT_TIMEOUT} plus a margin,
+     * whatever their number. One at a time, each device that went off the network while holding a session cost a whole
+     * logout timeout: 50 such devices made close() take 500 s with the default 10 s timeout, and 1000 healthy devices at
+     * 50 ms each took 51 s (measured 2026-12-10), past systemd's default 90 s stop limit for a few dozen dead devices.
+     * A logout still running at the end is left to finish or fail on its own: the device drops the session by itself.
+     */
+    private static void closeAll(List<SimutClient> all) {
+        if (all.isEmpty()) return;
+        ExecutorService closers = Executors.newCachedThreadPool(r -> {
+            Thread t = new Thread(r, "simut-sdk-close");
+            t.setDaemon(true);
+            return t;
+        });
+        try {
+            List<Future<?>> pending = new ArrayList<>(all.size());
+            for (SimutClient client : all) {
+                pending.add(closers.submit(() -> {
+                    try {
+                        client.close();
+                    } catch (RuntimeException ignored) {
+                        // Best effort, as before: one client that fails to close does not keep the others open.
+                    }
+                }));
+            }
+            long budget = SimutClient.saturatedNanos(SimutClient.LOGOUT_TIMEOUT.plus(CLOSE_MARGIN));
+            long start = System.nanoTime();
+            for (Future<?> f : pending) {
+                long left = budget - (System.nanoTime() - start);
+                if (left <= 0) break;
+                try {
+                    f.get(left, TimeUnit.NANOSECONDS);
+                } catch (ExecutionException | TimeoutException e) {
+                    // A close that failed or is still waiting: the others are not held back by it.
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        } finally {
+            closers.shutdown(); // not shutdownNow(): an interrupt would cancel logouts that are still on their way
+        }
+    }
+
+    /** What {@link #closeAll} allows beyond one logout timeout: a call holding a device lock may finish its exchange. */
+    private static final Duration CLOSE_MARGIN = Duration.ofSeconds(2);
+
     @Override
     public void close() {
         closed = true;
@@ -368,13 +421,9 @@ public final class SimutClientRegistry implements AutoCloseable {
             drop(uid, ANY_ENTRY, new SimutException("SimutClientRegistry was closed before the queued synchronization could start"));
         }
         lastSyncNanos.clear();
-        for (SimutClient client : clients.values()) {
-            try {
-                client.close();
-            } catch (RuntimeException ignored) {
-            }
-        }
+        List<SimutClient> all = new ArrayList<>(clients.values());
         clients.clear();
+        closeAll(all);
         if (ownsExecutor) {
             executor.shutdown();
         }

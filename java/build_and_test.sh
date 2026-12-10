@@ -49,6 +49,9 @@ echo "==> Running Java client behaviour tests (scripted fake device)..."
 echo "==> Running Java transport limit tests (stalled, endless and hostile answers)..."
 "${JAVA_BIN}" -cp "${JAR_PATH}:${TEST_CLASSES_DIR}" io.github.angelointj.simut.SimutTransportLimitsTest
 
+echo "==> Running Java registry lifecycle tests (undeploy time, device identity, redirects)..."
+"${JAVA_BIN}" -cp "${JAR_PATH}:${TEST_CLASSES_DIR}" io.github.angelointj.simut.SimutRegistryLifecycleTest
+
 # The trap goes in before the simulator starts, so no exit path can leave it running.
 SIM_PID=""
 cleanup() {
