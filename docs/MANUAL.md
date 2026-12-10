@@ -38,6 +38,14 @@ O SIMUT é um microcontrolador (RP2040 / RP2350) com recursos de RAM e rede limi
                                                       └─────────────────┘  └──────────────┘
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/login.svg">
+  <img src="images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+Entre o backend e o aparelho, a primeira conversa é o login: o `SimutClient` pede o `nonce`, confere o serial, envia o SHA-256 da senha e guarda a sessão. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 ### Por que o React nunca deve falar direto com o SIMUT
 
 1. **Segurança e credenciais:** a conta de serviço do servidor não pode ser exposta no JavaScript do navegador, e o aparelho não precisa de configuração de CORS para o domínio do painel web.
@@ -215,6 +223,14 @@ public class SimutLifecycleListener implements ServletContextListener {
 
 ### O que o `SimutClient` e o `SimutClientRegistry` fazem internamente por você
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/login.svg">
+  <img src="images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+O que o `SimutClient` faz sozinho antes de qualquer outra chamada: o login sob demanda, a sessão nas chamadas seguintes e o logout no `close()`. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 - **`HttpClient` compartilhado:** o `SimutClientRegistry` cria e compartilha **uma única instância de `java.net.http.HttpClient`** entre todos os aparelhos registrados, evitando abrir centenas de threads `SelectorManager`. Para aparelhos HTTPS com CA interna/certificado próprio, passe um `HttpClient` com `SSLContext` customizado:
   ```java
   HttpClient customHttp = HttpClient.newBuilder()
@@ -303,6 +319,14 @@ CREATE TABLE simut_users (
 ```
 
 ### Fluxo de equalização via `X-SIMUT-Cfg`
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/login.svg">
+  <img src="images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+Antes de ler ou corrigir a configuração que o `X-SIMUT-Cfg` apontou como diferente, o `SimutClient` entra no aparelho com a conta de serviço. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 Todo POST de telemetria ou de alarme que o SIMUT envia ao seu servidor leva quatro cabeçalhos de identidade, que o corpo não repete: `X-SIMUT-Uid` (número de série da placa, a chave do aparelho), `X-SIMUT-Ver` (versão do firmware), `X-SIMUT-Env` (variante do firmware) e `X-SIMUT-Cfg`, o CRC-32 da configuração ativa em 8 dígitos hexadecimais maiúsculos (ex.: `1A2B3C4D`). O SDK compara CRCs sem distinguir maiúsculas de minúsculas.
 
@@ -395,6 +419,14 @@ client.changePassword("operador", senhaAtual, novaSenha);
 // Encerramento explícito (o registry.close() já faz isso no shutdown do Tomcat):
 client.logout();
 ```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/login.svg">
+  <img src="images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+O que `login()` troca com o aparelho, o que acontece com a senha temporária e o que o `close()` manda ao sair. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 > **Sessão perdida antes da troca:** o aparelho responde `403 Forbidden` a `POST /api/force_chpass` tanto a um pedido sem sessão válida (15 minutos de ociosidade, ou outro login da mesma conta, que toma a sessão) quanto a uma conta sem troca pendente, e a resposta não diz qual. Por isso `changeForcedPassword`, quando já tinha uma sessão de antes, trata o `403` entrando de novo uma vez e reenviando a troca. Se o aparelho recusar de novo, a conta não tem troca pendente: a chamada lança `SimutApiException` com `getStatusCode() == 403`, depois de um login a mais. Se a sessão foi aberta pela própria chamada, ela está viva e o `403` só pode querer dizer que não há troca pendente: a exceção sai na hora, sem login extra. Conferido no código-fonte do firmware `v3.0.4-pro` (`WebManager_Auth.cpp`) e no simulador; este caminho ainda não rodou na placa.
 
@@ -590,6 +622,14 @@ client.waitForOnline(Duration.ofSeconds(45));
 ## 7. Tratamento de erros e mapeamento para a API do React
 
 Todas as falhas do SDK herdam de `SimutException` (`RuntimeException`). No backend Tomcat, traduza cada subclasse para um status HTTP previsível para o React. Uma regra guia a tabela: a sessão com o aparelho é da conta de serviço do servidor, não do usuário do React. Nunca devolva `401` ou `403` por uma falha dela: o front costuma tratar `401` como "sua sessão expirou" e mandaria o usuário ao login por um problema que só o administrador do servidor resolve.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/login.svg">
+  <img src="images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+De onde saem as exceções do login: `SimutException` quando o serial não é o esperado, `SimutAuthException` no bloqueio e na recusa, e `SimutPasswordChangeRequiredException` na senha temporária. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 | Exceção Java | Quando ocorre | Dados úteis na exceção | HTTP recomendado para o React |
 |---|---|---|---|

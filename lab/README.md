@@ -121,4 +121,6 @@ O painel (`web/index.html`) segue o Ângulo, o guia `ANGULO.md` do repositório 
 7. Sem ícones, sem seletor de tema (segue o sistema e respeita `localStorage['angulo:tema']`) e sem confirmação antes de excluir ou restaurar, como no painel anterior.
 8. A cobertura de glifos da fonte display não foi conferida: texto fora do alfabeto do português cai na fonte do sistema.
 
+As figuras da documentação (`docs/images/*.svg`) usam as mesmas cores e fontes: `tools/diagramas.py` as lê do bloco gerado de tokens do `web/index.html` e desenha um arquivo para cada tema, e `python3 tools/diagramas.py --check` reprova a rodada se esse bloco mudar sem as figuras serem desenhadas de novo.
+
 Para o guia completo de produção (Tomcat 11, PostgreSQL e checklist), consulte [`docs/MANUAL.md`](../docs/MANUAL.md).

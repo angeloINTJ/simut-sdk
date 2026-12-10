@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="832" height="712" viewBox="0 0 832 712" role="img" class="dg">
+<title>Login do SimutClient no aparelho SIMUT: pedidos, respostas e exceções</title>
+<style>svg.dg text{fill:#ebe7df;font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif}svg.dg .dg-t{font-size:13px}svg.dg .dg-n{font-size:13px}svg.dg .dg-m{font-family:ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace}svg.dg .dg-b{font-weight:600}svg.dg .dg-sobre-acento{fill:#0e211b}svg.dg .dg-caixa,svg.dg .dg-caixa-2,svg.dg .dg-caixa-acento{stroke-width:1;vector-effect:non-scaling-stroke}svg.dg .dg-caixa{fill:#201e1b;stroke:#78716a}svg.dg .dg-caixa-2{fill:#2a2723;stroke:#78716a}svg.dg .dg-caixa-acento{fill:#5fb39a;stroke:#7cc7b2}svg.dg .dg-fio,svg.dg .dg-fio-fino,svg.dg .dg-fio-tracejado{fill:none;stroke-linejoin:round}svg.dg .dg-fio{stroke:#a39c90;stroke-width:2}svg.dg .dg-fio-fino{stroke:#78716a;stroke-width:1;vector-effect:non-scaling-stroke}svg.dg .dg-fio-tracejado{stroke:#a39c90;stroke-width:2;stroke-dasharray:6 4}svg.dg .dg-ponta{fill:#a39c90}svg.dg .dg-quadro{fill:#201e1b;stroke:#383430;stroke-width:1}</style>
+<rect class="dg-quadro" x=".5" y=".5" width="831" height="711" rx="12"/>
+<defs>
+<marker id="login-ponta" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="dg-ponta" d="M0 0L8 4L0 8z"/></marker>
+</defs>
+<rect class="dg-caixa" x="32.5" y="16.5" width="215" height="31" rx="6"/>
+<text class="dg-t dg-b" x="44" y="36">Seu backend (SimutClient)</text>
+<rect class="dg-caixa" x="640.5" y="16.5" width="159" height="31" rx="6"/>
+<text class="dg-t dg-b" x="652" y="36">Aparelho SIMUT</text>
+<polyline class="dg-fio-fino" points="140,48 140,648"/>
+<polyline class="dg-fio-fino" points="720,48 720,648"/>
+<text class="dg-n" x="164" y="76"><tspan class="dg-m">GET /api/login_init</tspan></text>
+<text class="dg-n" x="164" y="92">prazo de <tspan class="dg-m">requestTimeout</tspan>, 10 s por padrão</text>
+<polyline class="dg-fio" points="148,104 720,104" marker-end="url(#login-ponta)"/>
+<rect class="dg-caixa-acento" x="132.5" y="96.5" width="15" height="15" rx="6"/>
+<text class="dg-n dg-b dg-sobre-acento" x="140" y="108" text-anchor="middle">1</text>
+<text class="dg-n" x="164" y="128"><tspan class="dg-m">200</tspan> com <tspan class="dg-m">nonce</tspan>, <tspan class="dg-m">serial</tspan> e <tspan class="dg-m">locked</tspan></text>
+<polyline class="dg-fio-tracejado" points="720,140 140,140" marker-end="url(#login-ponta)"/>
+<rect class="dg-caixa-2" x="156.5" y="152.5" width="503" height="47" rx="6"/>
+<text class="dg-n" x="168" y="172"><tspan class="dg-m">serial</tspan> diferente do esperado: <tspan class="dg-m">SimutException</tspan>, e nenhuma senha sai.</text>
+<text class="dg-n" x="168" y="188"><tspan class="dg-m">locked</tspan>: <tspan class="dg-m">SimutAuthException</tspan> com o tempo de bloqueio.</text>
+<rect class="dg-caixa-2" x="156.5" y="212.5" width="455" height="31" rx="6"/>
+<text class="dg-n" x="168" y="232"><tspan class="dg-m">pass</tspan> é o SHA-256 da senha, em hexadecimal, dos bytes Latin-1.</text>
+<text class="dg-n" x="164" y="268"><tspan class="dg-m">POST /api/login</tspan> com <tspan class="dg-m">user</tspan>, <tspan class="dg-m">pass</tspan> e <tspan class="dg-m">nonce</tspan></text>
+<polyline class="dg-fio" points="148,280 720,280" marker-end="url(#login-ponta)"/>
+<rect class="dg-caixa-acento" x="132.5" y="272.5" width="15" height="15" rx="6"/>
+<text class="dg-n dg-b dg-sobre-acento" x="140" y="284" text-anchor="middle">2</text>
+<text class="dg-n" x="164" y="304"><tspan class="dg-m">200 Set-Cookie: SIMUTSESS=…</tspan></text>
+<text class="dg-n" x="164" y="320">e o campo <tspan class="dg-m">redirect</tspan></text>
+<polyline class="dg-fio-tracejado" points="720,332 140,332" marker-end="url(#login-ponta)"/>
+<rect class="dg-caixa-2" x="156.5" y="344.5" width="383" height="63" rx="6"/>
+<text class="dg-n" x="168" y="364">Status diferente de <tspan class="dg-m">200</tspan>: <tspan class="dg-m">SimutAuthException</tspan>.</text>
+<text class="dg-n" x="168" y="380"><tspan class="dg-m">redirect</tspan> igual a <tspan class="dg-m">/force_chpass</tspan>: senha temporária.</text>
+<text class="dg-n" x="168" y="396">Nesse caso, <tspan class="dg-m">login()</tspan> devolve <tspan class="dg-m">false</tspan>.</text>
+<text class="dg-n" x="164" y="432">chamadas seguintes: <tspan class="dg-m">Authorization: Bearer &lt;sessão&gt;</tspan></text>
+<polyline class="dg-fio" points="148,444 720,444" marker-end="url(#login-ponta)"/>
+<rect class="dg-caixa-acento" x="132.5" y="436.5" width="15" height="15" rx="6"/>
+<text class="dg-n dg-b dg-sobre-acento" x="140" y="448" text-anchor="middle">3</text>
+<text class="dg-n" x="164" y="468"><tspan class="dg-m">200</tspan>; ou <tspan class="dg-m">409</tspan> com <tspan class="dg-m">/api/force_chpass</tspan> no corpo, se a senha é temporária</text>
+<polyline class="dg-fio-tracejado" points="720,480 140,480" marker-end="url(#login-ponta)"/>
+<rect class="dg-caixa-2" x="156.5" y="492.5" width="455" height="47" rx="6"/>
+<text class="dg-n" x="168" y="512">Vira <tspan class="dg-m">SimutPasswordChangeRequiredException</tspan>; a troca vai em</text>
+<text class="dg-n" x="168" y="528"><tspan class="dg-m">POST /api/force_chpass</tspan>.</text>
+<text class="dg-n" x="164" y="564"><tspan class="dg-m">GET /logout</tspan></text>
+<text class="dg-n" x="164" y="580">em <tspan class="dg-m">close()</tspan>, com prazo de até <tspan class="dg-m">LOGOUT_TIMEOUT</tspan>: 3 s</text>
+<polyline class="dg-fio" points="148,592 720,592" marker-end="url(#login-ponta)"/>
+<rect class="dg-caixa-acento" x="132.5" y="584.5" width="15" height="15" rx="6"/>
+<text class="dg-n dg-b dg-sobre-acento" x="140" y="596" text-anchor="middle">4</text>
+<rect class="dg-caixa-2" x="156.5" y="604.5" width="247" height="31" rx="6"/>
+<text class="dg-n" x="168" y="624"><tspan class="dg-m">close()</tspan> ignora a falha do logout.</text>
+<rect class="dg-caixa-2" x="32.5" y="648.5" width="767" height="47" rx="6"/>
+<text class="dg-n" x="44" y="668">Por HTTPS o login é o mesmo. A troca de senha vai em texto dentro do TLS, e por HTTP vai como SHA-256.</text>
+<text class="dg-n" x="44" y="684">Fixe o certificado do aparelho.</text>
+</svg>

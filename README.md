@@ -41,6 +41,14 @@ Cada [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz 
 - **Sensores, alarmes e manutenção:** leitura de slots e leituras em tempo real, renomeação segura de sensores (`name` sem alterar `hwId`, com espera de reboot e reconexão), além de edição ao vivo de limites de alarme e janelas de manutenção.
 - **Equalização Servidor ↔ Display:** uso do cabeçalho `X-SIMUT-Cfg` (CRC-32 da configuração) e da 2ª linha de alarmes para manter o estado do servidor sincronizado com o que o display exibe.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/login.svg">
+  <img src="docs/images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+O login do `SimutClient` no aparelho: o `nonce` e o serial, o SHA-256 da senha, a sessão `SIMUTSESS` e o logout. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 ## Estrutura do repositório
 
 | Diretório / Arquivo | Papel |

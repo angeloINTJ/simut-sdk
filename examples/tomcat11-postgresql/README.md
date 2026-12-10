@@ -143,6 +143,14 @@ psql -h 127.0.0.1 -U simut -d simut -c "INSERT INTO simut_devices (uid, host, po
 
 O `uid` é o número de série da placa, o mesmo do cabeçalho `X-SIMUT-Uid`, e o SDK confere que a placa no endereço cadastrado diz esse serial antes de mandar a senha. Para descobri-lo, `curl -s http://192.168.3.24:80/api/login_init` mostra o campo `serial`, sem login; no console serial, `show system info`. Um aparelho já apontado para o servidor e ainda fora de `simut_devices` também aparece no log do Tomcat: `Webhook recusado: uid desconhecido <serial> vindo de <ip>`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/login.svg">
+  <img src="../../docs/images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+Onde o SDK confere o serial: o `GET /api/login_init` vem antes da senha, e um serial diferente do esperado impede que ela saia. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 ```bash
 sudo cp examples/tomcat11-postgresql/target/simut.war /var/lib/tomcat11/webapps/
 sudo systemctl restart tomcat11
@@ -309,6 +317,14 @@ export const updateAlarms = (uid: string, slot: number, limits: AlarmLimits) =>
 Depois de um `PUT` bem-sucedido, o banco mostra os limites novos quando o aparelho fizer o próximo envio (ele leva o CRC novo, e o webhook relê o aparelho). Para ler na hora, chame `client.fetchSnapshot()` e `repository.saveSnapshot(...)` logo depois do `updateAlarms`.
 
 ## Problemas comuns
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/login-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/login.svg">
+  <img src="../../docs/images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
+</picture>
+
+Se o login falha, a causa está num destes pontos: o serial diferente do esperado, o bloqueio por tentativas, a senha recusada ou a senha temporária ainda por trocar. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 | Sintoma | Causa | O que fazer |
 |---|---|---|
