@@ -8,7 +8,8 @@ cannot see the page's CSS, so each file carries the rules it uses in a <style>, 
 prefers-color-scheme (an SVG that switched by a media query of its own would follow the operating system, not GitHub's theme). The drawing is 832 px wide because GitHub's
 README column is 838 px wide (measured by the simut on 2026-11-07, Chrome, signed out), so its 13 px text is shown at 13 px there.
 
-The figures: `login` (a sequence: the login, the calls after it, the logout) and `chamada` (a flow: the path of one call of the SimutClient, from the lock of the device to
+The figures: `arquitetura` (boxes in boxes: the supported environment from end to end, the front, the backend on Tomcat, the devices and the PostgreSQL, with the arrows of
+each direction), `login` (a sequence: the login, the calls after it, the logout) and `chamada` (a flow: the path of one call of the SimutClient, from the lock of the device to
 the result or the exception).
 
 What it reads (every pattern is recorded in the Fonte of the builder, and tools/test_diagramas.py mangles each one in a scratch copy):
@@ -18,6 +19,13 @@ What it reads (every pattern is recorded in the Fonte of the builder, and tools/
   java/.../model/SimutConfig.java      the default request timeout and the default number of waits (the two factories have to agree on each) and what the change of a
                                        password sends over HTTPS
   java/.../SimutException.java         that each exception the `chamada` names is declared there
+  AGENTS.md                            the versions of the supported environment (Tomcat, Java, Node.js) and the firmware the `arquitetura` names
+  java/pom.xml, examples/.../pom.xml   the version of the SDK, and the name and the packaging of the example's war
+  examples/.../ApiAccessFilter.java    the route the front's calls go to, the header, the scheme and the shortest token; who holds the token
+  examples/.../DevicesApiServlet.java, SimutWebhookServlet.java, SimutBootstrap.java
+                                       the routes, the headers of the device's POST, the registry, its executor and the interval between two re-reads of a device
+  examples/.../sql/schema.sql          the tables of the PostgreSQL
+  java/.../SimutClientRegistry.java    that the registry holds one SimutClient for each device
 
 FIGURAS is the table: for each figure its slug, the places in the documents where it stands (a list of (document, section): a figure may stand in many), its alt text and the
 function that draws it. To add a figure: write its drawing function and one line there; --write draws it, --check holds it.
@@ -26,7 +34,7 @@ function that draws it. To add a figure: write its drawing function and one line
   --check      draws them again and compares the TEXT with the written files, and reads the documents. One line for each finding: a file that differs (with the line and the
                column of the first difference, and the SVG faults it has), is missing or is not UTF-8; an .svg in the folder that no line of FIGURAS names; a document that
                cannot be read; a place whose section is gone or does not hold the figure's <picture> in the format below, with its caption; a section whose pictures do not stand
-               in the order of FIGURAS. Exit 0 clean, 1 with findings, 2
+               in the order of FIGURAS; a box-drawing character in a document of SEM_ESBOCO (the ASCII sketch of the architecture does not come back). Exit 0 clean, 1 with findings, 2
                when it cannot draw (a pattern gone from the sources, a file it reads gone, a text that does not fit or overlaps), with the file and the pattern in the message.
   --preview P  writes P/<slug>-<theme>.html: the theme's file through an <img>, on the background GitHub gives that theme, in a column of GitHub's width.
   --images     the folder of the files (the tests point it at a scratch copy).
@@ -36,7 +44,7 @@ function that draws it. To add a figure: write its drawing function and one line
 A place is a section of a document: the lines from its heading to the next heading of any level (a heading inside a code fence is no heading). The figure's <picture> has to
 stand in that section, and not just anywhere in the file, exactly as below (the paths are relative to the document: docs/images/... in the README.md of the root, images/...
 in docs/MANUAL.md, ../../docs/images/... in the example's README), and the paragraph that follows it is its caption: a sentence that says what the figure shows and ends with
-CAUDA. A section may hold the pictures of several figures; each is found by the names of its own files, and they stand in the order of FIGURAS (login, then chamada):
+CAUDA. A section may hold the pictures of several figures; each is found by the names of its own files, and they stand in the order of FIGURAS (arquitetura, login, chamada):
 a picture out of that order is one finding, which names the document, the section and the two figures.
 
     <picture>
@@ -73,6 +81,15 @@ LAB = "lab/web/index.html"  # the generated block of tokens of the Ângulo: the 
 SC = "java/src/main/java/io/github/angelointj/simut/SimutClient.java"
 CFG = "java/src/main/java/io/github/angelointj/simut/model/SimutConfig.java"
 EXC = "java/src/main/java/io/github/angelointj/simut/SimutException.java"
+AGENTS = "AGENTS.md"  # the environment (Ubuntu Server, Tomcat, Java, PostgreSQL, Node.js) and the firmware
+POM_SDK = "java/pom.xml"
+POM_EXEMPLO = "examples/tomcat11-postgresql/pom.xml"
+EXEMPLO = "examples/tomcat11-postgresql/src/main/java/com/example/simut/"
+FILTRO, DEVICES, WEBHOOK, BOOTSTRAP = (f"{EXEMPLO}{nome}.java" for nome in ("ApiAccessFilter", "DevicesApiServlet", "SimutWebhookServlet", "SimutBootstrap"))
+SCHEMA = "examples/tomcat11-postgresql/sql/schema.sql"
+REGISTRO = "java/src/main/java/io/github/angelointj/simut/SimutClientRegistry.java"
+SEM_ESBOCO = ("docs/MANUAL.md",)  # documents whose architecture is the figure `arquitetura`: no sketch made of box-drawing characters comes back
+CAIXA_ASCII = re.compile("[\u2500-\u257f]")  # the Box Drawing block: the light, heavy and double lines, the corners and the crossings
 TEMAS = ("claro", "escuro")
 LARGURA = sa.LARGURA_README  # 832: GitHub's README column is 838 px (2026-11-07), and the <img> says 832 too
 SVG = "{http://www.w3.org/2000/svg}"
@@ -506,9 +523,220 @@ def desenhar_chamada(fonte: sa.Fonte, tema_css: TemaCss) -> str:
     return s.render(t["titulo"], tema_css(usadas))
 
 
+# ---- the words of the arquitetura figure --------------------------------------------------------------------------------------------------------------------
+# {fields} are filled from the sources (fatos_arquitetura); `code` marks what is set in the code's font; a no-break space (\u00a0) keeps a name with its number on one line.
+# Visible text: Portuguese, sentence case, no file name of the firmware, no title (the title lives in the <title> and in the Markdown).
+TEXTOS_ARQUITETURA = {
+    "front": "Navegador do operador",
+    "front_nota": "front {front_a} / {front_b}, com {node_nome}\u00a0{node}+",
+    "aviso": "O front nunca fala com o aparelho.",
+    "aviso_2": "Ele só fala com o backend.",
+    "api_rota": "`/{contexto}{rota_api}`",
+    "api_cabecalho": "`{cabecalho_api}: {esquema_api} <{token_nome}>`",
+    "api_nota": "o token é do servidor do front ou do proxy reverso, nunca do JavaScript do navegador",
+    "servidor": "Backend no {so}: {tomcat_nome}\u00a0{tomcat} e {java_nome}\u00a0{java}",
+    "servidor_nota": "o `{war}` do exemplo",
+    "filtro": "`{filtro}`",
+    "filtro_nota": "na frente de `{rota_api}`: só passa com o token de `{token_nome}`, de {token_minimo} caracteres ou mais",
+    "devices": "`{servlet_devices}`",
+    "devices_nota": "`{rota_devices}`",
+    "webhook": "`{servlet_webhook}`",
+    "webhook_nota": "`{rota_webhook}`",
+    "webhook_nota_2": "`{rota_alarme}`",
+    "sdk": "{sdk_nome} {sdk_versao}",
+    "registro": "`{registro}`",
+    "registro_nota": "um `{cliente}` por aparelho, criado pelo `{bootstrap}`",
+    "registro_nota_2": "com um executor de threads virtuais",
+    "registro_nota_3": "e um intervalo de {intervalo}\u00a0s entre duas releituras do mesmo aparelho",
+    "sdk_seta_1": "pelo SDK, em {http} ou {https}",
+    "sdk_seta_2": "uma chamada por vez por aparelho",
+    "sdk_seta_3": "`{cabecalho_auth}: {esquema}` da sessão",
+    "web_seta_1": "`{metodo_webhook}` da telemetria e da {segunda}ª linha de alarmes",
+    "web_seta_2": "com `{cab_uid}` e `{cab_cfg}`",
+    "jdbc": "{jdbc}",
+    "aparelhos": "Aparelhos SIMUT",
+    "aparelhos_nota": "mais de um aparelho",
+    "aparelhos_nota_2": "firmware {firmware_nome}\u00a0{firmware} ou mais novo",
+    "banco": "{banco}",
+    "titulo": "Ambiente suportado de ponta a ponta: o front, o backend no Tomcat, os aparelhos SIMUT e o PostgreSQL",
+}
+
+
+def fatos_arquitetura(fonte: sa.Fonte) -> dict[str, str]:
+    """What the arquitetura figure draws, read from the sources in `fonte`: every name and number is a group of a pattern, none is written here. The prose around them is."""
+    f: dict[str, str] = {}
+
+    def ler(rel: str, padrao: str, *nomes: str) -> None:
+        for nome, valor in zip(nomes, fonte.achar(rel, padrao).groups(), strict=True):
+            f[nome] = valor
+
+    # the environment, as AGENTS.md states it, and the firmware it supports
+    ler(AGENTS, r"(Ubuntu Server) \+ (Tomcat) (\d+) \+ (Java) (\d+) \+ (PostgreSQL), com o front (React) / (TypeScript) \((Node\.js) (\d+)\+\)",
+        "so", "tomcat_nome", "tomcat", "java_nome", "java", "banco", "front_a", "front_b", "node_nome", "node")
+    ler(AGENTS, r"\*\*Firmware:\*\* (simut-pro) (v[0-9.]+-pro) ou mais novo", "firmware_nome", "firmware")
+    # the example's war and the SDK's version
+    ler(POM_EXEMPLO, r"<packaging>(war)</packaging>", "pacote")
+    ler(POM_EXEMPLO, r"<finalName>(simut)</finalName>", "contexto")
+    f["war"] = f"{f['contexto']}.{f['pacote']}"
+    ler(POM_SDK, r"<artifactId>(simut-sdk)</artifactId>\s+<version>([^<]+)</version>", "sdk_nome", "sdk_versao")
+    # the front's way in: the filter stands in front of /api/*, with a header, a scheme and a token of at least so many characters, and the token is not the browser's
+    ler(FILTRO, r'@WebFilter\(filterName = "[^"]+", urlPatterns = "(/api/\*)"\)\s+public final class (ApiAccessFilter) implements Filter \{\s+static final String TOKEN_VARIABLE = "(SIMUT_API_TOKEN)";'
+                r"\s+static final int MIN_TOKEN_LENGTH = (\d+);", "rota_api", "filtro", "token_nome", "token_minimo")
+    ler(FILTRO, r'private static final String SCHEME = "(Bearer) ";', "esquema_api")
+    ler(FILTRO, r'if \(!presents\(req\.getHeader\("(Authorization)"\), token\)\) \{', "cabecalho_api")
+    fonte.exigir(FILTRO, r"shared by whoever calls \(the server side of the front, or the reverse proxy that adds the\s+\* header\)",
+                 "the figure says the token belongs to the server side of the front or to the proxy, and not to the browser")
+    ler(DEVICES, r'@WebServlet\(name = "[^"]+", urlPatterns = "(/api/devices/\*)"\)\s+public final class (DevicesApiServlet) extends HttpServlet \{', "rota_devices", "servlet_devices")
+    if not f["rota_devices"].startswith(f["rota_api"][:-1]):
+        raise sa.Falta(f"{DEVICES}: {f['servlet_devices']} answers {f['rota_devices']}, which is not under {f['rota_api']}, the route of {f['filtro']}: the figure draws the servlet behind the filter")
+    # what the device posts: two routes, the second for the alarm line, the headers that carry its identity
+    ler(WEBHOOK, r'@WebServlet\(name = "[^"]+", urlPatterns = \{"(/webhook/simut)", "(/webhook/simut/alarm)"\}\)\s+public final class (SimutWebhookServlet) extends HttpServlet \{',
+        "rota_webhook", "rota_alarme", "servlet_webhook")
+    ler(WEBHOOK, r'protected void service\(HttpServletRequest req, HttpServletResponse resp\) throws IOException \{\s+if \(!"(POST)"\.equals\(req\.getMethod\(\)\)\) \{', "metodo_webhook")
+    ler(WEBHOOK, r'boolean alarmLine = req\.getServletPath\(\)\.endsWith\("(/alarm)"\);', "sufixo_alarme")
+    if not f["rota_alarme"].endswith(f["sufixo_alarme"]):
+        raise sa.Falta(f"{WEBHOOK}: the route {f['rota_alarme']} does not end with {f['sufixo_alarme']}, the suffix the servlet takes for the alarm line")
+    ler(WEBHOOK, r'String uid = strip\(req\.getHeader\("(X-SIMUT-Uid)"\)\);', "cab_uid")
+    ler(WEBHOOK, r'String incomingCfg = strip\(req\.getHeader\("(X-SIMUT-Cfg)"\)\);', "cab_cfg")
+    ler(WEBHOOK, r'the alarm line \(the "(\d+)nd line"\) on', "segunda")
+    # the registry: one SimutClient for each device, made by the bootstrap with an executor of virtual threads and a cooldown, over HTTP or HTTPS as the row of the device says
+    ler(SC, r"^public final class (SimutClient) implements AutoCloseable \{", "cliente")
+    ler(REGISTRO, r"public final class (SimutClientRegistry) implements AutoCloseable \{", "registro")
+    fonte.exigir(REGISTRO, r"public SimutClient register\(String uid, SimutConfig config\) \{", "the figure says the registry makes a SimutClient for each device that is registered")
+    fonte.exigir(REGISTRO, r"SimutClient client = new SimutClient\(config, sharedHttpClient\);\s+client\.expectSerial\(uid\);\s+SimutClient previous = clients\.put\(uid, client\);",
+                 "the figure says the registry holds one SimutClient for each uid")
+    ler(BOOTSTRAP, r"public final class (SimutBootstrap) implements ServletContextListener \{", "bootstrap")
+    ler(BOOTSTRAP, r"executor = Executors\.(newVirtualThreadPerTaskExecutor)\(\);\s+registry = new (SimutClientRegistry)\(executor\);", "executor", "registro_bootstrap")
+    if f["registro_bootstrap"] != f["registro"]:
+        raise sa.Falta(f"{BOOTSTRAP}: it makes a {f['registro_bootstrap']} and the registry the SDK declares is {f['registro']}: the figure draws one")
+    ler(BOOTSTRAP, r"registry\.setSyncCooldown\(Duration\.ofSeconds\((\d+)\)\);", "intervalo")
+    ler(BOOTSTRAP, r"registry\.register\(device\.uid\(\), device\.useHttps\(\)\s+\? SimutConfig\.(https)\(device\.host\(\), device\.port\(\), user, password\)"
+                    r"\s+: SimutConfig\.(http)\(device\.host\(\), device\.port\(\), user, password\)\);", "https", "http")
+    f["http"], f["https"] = f["http"].upper(), f["https"].upper()
+    ler(BOOTSTRAP, r"pelo pool (jdbc)/simut \(", "jdbc")
+    f["jdbc"] = f["jdbc"].upper()
+    # one call at a time for each device, with the session's Bearer
+    fonte.exigir(SC, r"Serializes all HTTP requests with a \{@link ReentrantLock\} \(one request at a time per device\),", "the figure says one call at a time for each device")
+    fonte.exigir(SC, r"private final ReentrantLock lock = new ReentrantLock\(\);", "the figure says a call takes the lock of the device")
+    ler(SC, r'\.GET\(\);\s+if \(token != null\) \{\s+b\.header\("(Authorization)", "(Bearer) " \+ token\);', "cabecalho_auth", "esquema")
+    # the tables: every CREATE TABLE of the example's schema, in the order it creates them
+    fonte.achar(SCHEMA, r"^CREATE TABLE (\w+) \(")
+    f["tabelas"] = "\n".join(re.findall(r"^CREATE TABLE (\w+) \(", fonte.ler(SCHEMA), re.M))
+    return f
+
+
+# ---- the arquitetura figure ----------------------------------------------------------------------------------------------------------------------------------
+def desenhar_arquitetura(fonte: sa.Fonte, tema_css: TemaCss) -> str:
+    """The SVG of the arquitetura figure, its <style> being `tema_css(the classes it uses)`. Boxes in boxes: the front above, the backend (Tomcat) in a frame with the filter,
+    the servlet, the SDK with its registry and the webhook, and below it the devices and the PostgreSQL. The accent is for the two directions between the backend and the
+    devices; the front's call and the JDBC line are neutral."""
+    f = fatos_arquitetura(fonte)
+    t = {chave: texto.format(**f) for chave, texto in TEXTOS_ARQUITETURA.items()}
+    s = sa.SvgReadme("arquitetura")
+    acento, neutro = ("dg-fio-acento", "dg-ponta-acento"), ("dg-fio", "dg-ponta")
+    x_f, w_f, x_aviso, w_aviso = 16, 392, 440, 376  # row 1: the front, and the note beside it
+    x_c, w_c = 16, 800  # the backend's frame
+    x_a, w_a, x_b, w_b = 32, 288, 352, 200  # row A of the frame: the filter, and the servlet it stands in front of
+    x_s, w_s, x_w, w_w = 32, 480, 544, 256  # row B of the frame: the SDK (with its registry), and the webhook
+    x_d, w_d, x_p, w_p = 16, 600, 640, 176  # the last row: the devices, and the PostgreSQL
+    x_api, x_sdk, x_web, x_jdbc = 64, 96, 560, 752  # where the arrows and the line run: the front's call, the SDK's, the device's POST, the JDBC
+
+    def itens(largura: int, titulo: sa.Conteudo, *notas: str) -> list[tuple[sa.Conteudo, str]]:
+        """A title and the notes under it, each note broken to the box's width (a title is one line: a name, or a short phrase)."""
+        linhas: list[tuple[sa.Conteudo, str]] = [(titulo, "dg-t dg-b")]
+        for nota in notas:
+            linhas += [(linha, "dg-n dg-c2") for linha in sa.quebrar_runs(sa.runs_de(nota), largura - 24)]
+        return linhas
+
+    def altura(linhas: Sequence[tuple[sa.Conteudo, str]]) -> int:
+        return 16 + 16 * len(linhas)
+
+    def nome(chave: str) -> sa.Runs:
+        return sa.runs_de(t[chave])
+
+    tabelas = f["tabelas"].split("\n")
+    # ---- the measures, before anything is drawn: a frame is drawn before the boxes in it
+    front = itens(w_f, t["front"], t["front_nota"])
+    aviso = [(sa.runs_de(t["aviso"]), "dg-n"), (sa.runs_de(t["aviso_2"]), "dg-n dg-c2")]
+    h_front = max(altura(front), altura(aviso))
+    filtro = itens(w_a, nome("filtro"), t["filtro_nota"])
+    devices = itens(w_b, nome("devices"), t["devices_nota"])
+    h_a = max(altura(filtro), altura(devices))
+    registro = itens(w_s - 32, nome("registro"), t["registro_nota"], t["registro_nota_2"], t["registro_nota_3"])
+    h_s = 32 + altura(registro) + 16  # the SDK's frame: its title, the registry, 16 px under it
+    webhook = itens(w_w, nome("webhook"), t["webhook_nota"], t["webhook_nota_2"])
+    aparelhos = itens(w_d, t["aparelhos"], t["aparelhos_nota"], t["aparelhos_nota_2"])
+    banco = itens(w_p, t["banco"], *[f"`{tabela}`" for tabela in tabelas])
+    y_f = 16
+    y_c = y_f + h_front + 64  # the front's call and its labels stand in the 64 px between the front and the frame
+    y_a = y_c + 52  # under the frame's title and its note
+    y_s = y_a + h_a + 24
+    y_cb = y_s + h_s + 16  # the frame's bottom
+    y_d = y_cb + 80  # the two arrows and the line between the frame and the last row carry their labels in these 80 px
+
+    # ---- the front, its note, and the front's call
+    sa.bloco(s, x_f, y_f, w_f, front, "dg-caixa", 6, None, h_front)
+    sa.bloco(s, x_aviso, y_f, w_aviso, aviso, "dg-caixa-2", 6, None, h_front)
+    sa.rotulo(s, x_api + 16, y_f + h_front + 20, [sa.runs_de(t["api_rota"]), sa.runs_de(t["api_cabecalho"])], 816)
+    s.texto(x_api + 16, y_f + h_front + 52, sa.runs_de(t["api_nota"]), "dg-n dg-c2")
+
+    # ---- the backend's frame, and what is in it
+    s.caixa(x_c, y_c, w_c, y_cb - y_c, "dg-caixa-2", 12)
+    s.texto(x_api + 48, y_c + 20, t["servidor"], "dg-t dg-b")
+    s.texto(x_api + 48, y_c + 36, sa.runs_de(t["servidor_nota"]), "dg-n dg-c2")
+    caixa_filtro = sa.bloco(s, x_a, y_a, w_a, filtro, "dg-caixa", 6, None, h_a)
+    caixa_devices = sa.bloco(s, x_b, y_a, w_b, devices, "dg-caixa", 6, None, h_a)
+    s.seta([caixa_filtro.dir(), caixa_devices.esq()], *neutro)
+    s.caixa(x_s, y_s, w_s, h_s, "dg-caixa", 6)
+    s.texto(x_s + 12, y_s + 20, t["sdk"], "dg-t dg-b")
+    sa.bloco(s, x_s + 16, y_s + 32, w_s - 32, registro, "dg-caixa-2", 6)
+    sa.bloco(s, x_w, y_s, w_w, webhook, "dg-caixa", 6, None, h_s)
+
+    # ---- the last row: the devices and the PostgreSQL
+    sa.bloco(s, x_d, y_d, w_d, aparelhos, "dg-caixa", 6)
+    sa.bloco(s, x_p, y_d, w_p, banco, "dg-caixa", 6)
+
+    # ---- the arrows: the front's call into the filter, the SDK's call to the devices, the devices' POST to the webhook, and the JDBC line
+    s.seta([(x_api, y_f + h_front), (x_api, y_a)], *neutro)
+    s.seta([(x_sdk, y_s + h_s), (x_sdk, y_d)], *acento)
+    sa.rotulo(s, x_sdk + 16, y_cb + 20, [sa.runs_de(t["sdk_seta_1"]), sa.runs_de(t["sdk_seta_2"]), sa.runs_de(t["sdk_seta_3"])], x_web)
+    s.seta([(x_web, y_d), (x_web, y_s + h_s)], *acento)
+    posts = [linha for chave in ("web_seta_1", "web_seta_2") for linha in sa.quebrar_runs(sa.runs_de(t[chave]), x_jdbc - 8 - (x_web + 16))]
+    sa.rotulo(s, x_web + 16, y_cb + 20, posts, x_jdbc - 8)
+    s.linha([(x_jdbc, y_cb), (x_jdbc, y_d)], "dg-fio")
+    s.texto(x_jdbc + 12, y_cb + 44, t["jdbc"], "dg-n")
+    usadas = set(s.pontas)
+    for m in re.finditer(r'class="([^"]+)"', "\n".join(s.corpo)):
+        usadas.update(m.group(1).split())
+    return s.render(t["titulo"], tema_css(usadas))
+
+
 # ---- the table -----------------------------------------------------------------------------------------------------------------------------------------------
 # The places of each figure, in the order they stand in the documents; within a section the pictures follow the order of this table (arquitetura, login, chamada, equalizacao).
 FIGURAS: tuple[Figura, ...] = (
+    Figura(
+        "arquitetura",
+        (
+            Lugar("README.md", "## Arquitetura"),
+            Lugar("docs/MANUAL.md", "## 1. Visão geral e arquitetura de integração"),
+            Lugar("docs/MANUAL.md", "### Ambiente suportado"),
+            Lugar("docs/MANUAL.md", "### Regra de ouro: um `SimutClient` por aparelho físico"),
+            Lugar("docs/MANUAL.md", "### Fluxo de equalização via `X-SIMUT-Cfg`"),
+            Lugar("docs/MANUAL.md", "### 6.1 Autenticação e troca de senha"),
+            Lugar("docs/MANUAL.md", "## 7. Tratamento de erros e mapeamento para a API do React"),
+            Lugar("docs/MANUAL.md", "### Checklist antes de ir para produção"),
+            Lugar("examples/tomcat11-postgresql/README.md", "## O que ele faz"),
+            Lugar("examples/tomcat11-postgresql/README.md", "## O que fica por sua conta"),
+            Lugar("examples/tomcat11-postgresql/README.md", "### 1. Instale Java 21, Maven, PostgreSQL e Tomcat 11"),
+            Lugar("examples/tomcat11-postgresql/README.md", "### Acesso à API do front"),
+            Lugar("examples/tomcat11-postgresql/README.md", "## Problemas comuns"),
+            Lugar("java/README.md", "## Uso no Tomcat 11 (Java 21)"),
+            Lugar("SECURITY.md", "## Modelo de ameaça e boas práticas de integração"),
+            Lugar("lab/README.md", "## O que está rodando e como isso equivale à produção"),
+        ),
+        "Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho.",
+        desenhar_arquitetura,
+    ),
     Figura(
         "login",
         (
@@ -775,6 +1003,29 @@ def conferir_ordem(figuras: Sequence[Figura], documento: str, secao: str, corpo:
     return achados
 
 
+def conferir_esbocos(raiz: str | pathlib.Path, documentos: Sequence[str], textos: dict[str, str | None]) -> list[str]:
+    """One finding for each document of `documentos` that holds a box-drawing character, however many (the first one and its line are named): the architecture is the figure
+    `arquitetura`, and a sketch made of characters does not come back. `textos` holds what conferir_documentos has read ({document: text, or None when it cannot be read and
+    has been reported})."""
+    achados: list[str] = []
+    for documento in documentos:
+        if documento not in textos:
+            try:
+                textos[documento] = (pathlib.Path(raiz) / documento).read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                textos[documento] = None
+                achados.append(f"{documento}: cannot be read ({e})")
+        texto = textos[documento]
+        if texto is None:
+            continue
+        linhas = [(k, CAIXA_ASCII.search(linha)) for k, linha in enumerate(texto.split("\n"), 1)]
+        com = [(k, m) for k, m in linhas if m]
+        if com:
+            achados.append(f"{documento}: a box-drawing character ({com[0][1].group(0)}) stands on line {com[0][0]}, {len(com)} line(s) in all: the architecture is the figure "  # type: ignore[union-attr]
+                           "arquitetura, drawn by tools/diagramas.py, and a sketch made of characters does not come back")
+    return achados
+
+
 def conferir_documentos(raiz: str | pathlib.Path, figuras: Sequence[Figura]) -> list[str]:
     """One line for each document that cannot be read (once, however many places it holds), for each place that does not hold its figure as it must, and for each section
     whose pictures do not stand in the order of FIGURAS."""
@@ -798,7 +1049,7 @@ def conferir_documentos(raiz: str | pathlib.Path, figuras: Sequence[Figura]) -> 
         corpo = secao_de(texto, secao) if texto is not None and len(da_secao) > 1 else None
         if corpo is not None:
             achados += conferir_ordem(da_secao, documento, secao, corpo)
-    return achados
+    return achados + conferir_esbocos(raiz, SEM_ESBOCO, textos)
 
 
 # ---- writing, previewing, the command line -------------------------------------------------------------------------------------------------------------------

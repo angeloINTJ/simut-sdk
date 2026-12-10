@@ -91,6 +91,14 @@ public class SimutBootstrap implements ServletContextListener {
 }
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../docs/images/arquitetura.svg">
+  <img src="../docs/images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+Onde o SDK entra no ambiente: dentro do backend, o `SimutClientRegistry` guarda um `SimutClient` por aparelho, e a aplicação o cria ao subir, com um executor de threads virtuais. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 ### Exemplos rápidos
 
 ```java

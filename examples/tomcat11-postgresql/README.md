@@ -8,6 +8,14 @@ Requer aparelhos com o firmware simut-pro **v3.0.4-pro ou mais novo**; o ambient
 
 ## O que ele faz
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/arquitetura.svg">
+  <img src="../../docs/images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+Onde cada rota da tabela fica no ambiente: o front chama as rotas de `/api/`, o aparelho envia o `POST` às de `/webhook/`, e o backend grava no PostgreSQL. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 | Rota | Quem chama | O que acontece |
 |---|---|---|
 | `POST /simut/webhook/simut` | O aparelho, a cada lote de telemetria (modo JSON) | Grava as leituras em `simut_readings` e responde `200` na hora. Se o `X-SIMUT-Cfg` não é o CRC que o banco conhece, relê o aparelho em segundo plano e atualiza `simut_devices`, `simut_sensors` e `simut_users` |
@@ -41,6 +49,14 @@ A resposta ao aparelho não espera a releitura: contra um aparelho falso que lev
 
 ## O que fica por sua conta
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/arquitetura.svg">
+  <img src="../../docs/images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+O ambiente completo, para situar o que fica por sua conta: o front e o proxy diante do backend, o Tomcat, os aparelhos e o PostgreSQL. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 - **Login dos usuários do front.** O exemplo fecha a API com um token de serviço ([Acesso à API do front](#acesso-à-api-do-front)); quem é cada usuário, e quais aparelhos ele pode mudar, é decisão da sua aplicação.
 - **Aparelho novo sem reiniciar.** A lista vem de `simut_devices` quando a aplicação sobe. Uma linha nova só vale depois de publicar o WAR de novo (ou de reiniciar o Tomcat), a menos que você chame `registry.register(...)` num endpoint de administração seu.
 - **Retenção das leituras.** `simut_readings` cresce sem limite.
@@ -66,6 +82,14 @@ No Ubuntu 26.04 LTS tudo vem do `apt` (pacotes conferidos com `apt-cache policy`
 ```bash
 sudo apt install openjdk-21-jdk maven postgresql tomcat11
 ```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/arquitetura.svg">
+  <img src="../../docs/images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+O que este passo instala, no ambiente suportado: o Tomcat e o Java do backend, e o PostgreSQL com as tabelas do exemplo. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 Num Ubuntu cujo `apt` não tem o pacote `tomcat11`, instale o tarball da Apache (<https://tomcat.apache.org/download-11.cgi>) com o JDK 21. A verificação deste exemplo usou o tarball 11.0.30; o comando `apt` acima não foi executado nela.
 
@@ -224,6 +248,14 @@ A conta de serviço do simulador é `servidor` / `servidor1234`: ponha esses val
 
 As rotas `/api/*` mudam limites de alarme nos aparelhos, então o exemplo as fecha por padrão. O `ApiAccessFilter` só deixa passar o pedido com `Authorization: Bearer <SIMUT_API_TOKEN>` (comparado em tempo constante); sem o token, ou com outro, a resposta é `401 unauthorized`. Sem `SIMUT_API_TOKEN` configurado, ou com menos de 32 caracteres, toda rota `/api/*` responde `503 api_auth_not_configured`, e o log avisa uma vez na subida, sem nunca mostrar o token.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/arquitetura.svg">
+  <img src="../../docs/images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+Onde o token fica: o front chama `/simut/api/*` com `Authorization: Bearer`, mas o token é do servidor do front ou do proxy reverso, nunca do JavaScript do navegador. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 O token é uma credencial de serviço, não o login de um usuário: **nunca o ponha no JavaScript do navegador**, onde qualquer usuário do front o leria. Escolha um dos dois caminhos:
 
 1. A autenticação dos usuários (sessão, OIDC) fica no backend da sua aplicação ou num proxy autenticado, que chama esta API acrescentando o token.
@@ -341,6 +373,14 @@ export const updateAlarms = (uid: string, slot: number, limits: AlarmLimits) =>
 Depois de um `PUT` bem-sucedido, o banco mostra os limites novos quando o aparelho fizer o próximo envio (ele leva o CRC novo, e o webhook relê o aparelho). Para ler na hora, chame `client.fetchSnapshot()` e `repository.saveSnapshot(...)` logo depois do `updateAlarms`.
 
 ## Problemas comuns
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/images/arquitetura.svg">
+  <img src="../../docs/images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+O ambiente, para achar onde o problema está: o front, o backend, o aparelho e o PostgreSQL, e o sentido de cada chamada entre eles. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../docs/images/login-dark.svg">

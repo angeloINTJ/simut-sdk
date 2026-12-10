@@ -20,6 +20,18 @@ O `simut-sdk` é uma cortesia gratuita, sob a licença MIT, para quem integra se
 
 Os detalhes de cada teste estão em [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
 
+## Arquitetura
+
+O front fala só com o backend. O backend fala com cada aparelho pelo SDK, uma chamada por vez, e guarda no PostgreSQL o que os aparelhos mandam pelo webhook. A figura mostra o exemplo de [`examples/tomcat11-postgresql/`](examples/tomcat11-postgresql/README.md), que roda no ambiente suportado.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/arquitetura.svg">
+  <img src="docs/images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+O ambiente suportado de ponta a ponta: o front chama o backend no Tomcat, o backend chama cada aparelho pelo SDK e recebe o webhook deles, e o PostgreSQL guarda o que chega. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
 ## Instalação
 
 O SDK está no Maven Central. No `pom.xml` do seu backend:

@@ -1,30 +1,38 @@
 #!/usr/bin/env python3
-"""Tests for tools/diagramas.py, the generator of the documentation's figures (2026-12-10; the figures are `login` and `chamada`, in that order).
+"""Tests for tools/diagramas.py, the generator of the documentation's figures (2026-12-10; the figures are `arquitetura`, `login` and `chamada`, in that order).
 
 `--check` is only worth running if it can fail. Each control below puts ONE fault into a scratch copy of the figures' files, of the documents or of the sources the
 figure reads its facts from (never into the tree) and requires exactly the findings that fault is about; the first ones require none, on the files as committed.
 
-  clean            `--check` on the tree exits 0 (by the command line); the table names the two figures, the eight places of `login` and the nineteen of `chamada`, and the
-                   files on disk are the four it draws; the committed files pass the SVG checker; that checker is held by nine faults put into a copy of the light file (the width, a colour that is no token, the other theme's
+  clean            `--check` on the tree exits 0 (by the command line); the table names the three figures, the sixteen places of `arquitetura`, the eight of `login` and the
+                   nineteen of `chamada`, and the files on disk are the six it draws; the committed files pass the SVG checker; that checker is held by nine faults put into a copy of the light file (the width, a colour that is no token, the other theme's
                    ink, a fill=, a style=, a class with no rule, a var( ), an open tag, no <title>): exactly one fault each, and by the command line a literal colour in a
                    written file exits 1 with one line naming it
-  numbers          LOGOUT_TIMEOUT 3 -> 4 changes the two files of `login` alone and the text says 4 s; the request timeout of the two factories 10 -> 20 changes both figures
-                   and the text says 20 s; maxBusyRetries of the two factories 3 -> 5, MAX_RESPONSE_BYTES 256 * 1024 -> 128 * 1024 and MAX_RETRY_AFTER_SEC 60 -> 30 change the
-                   two files of `chamada` alone and the text says 5, 128 KiB and 30; one factory changed exits 2 naming the file (the timeout and maxBusyRetries). The number
-                   expected is read here with this file's own pattern, not the tool's
+  numbers          LOGOUT_TIMEOUT 3 -> 4 changes the two files of `login` alone and the text says 4 s; the request timeout of the two factories 10 -> 20 changes `login` and
+                   `chamada` (the `arquitetura` does not draw it) and the text says 20 s; maxBusyRetries of the two factories 3 -> 5, MAX_RESPONSE_BYTES 256 * 1024 -> 128 * 1024
+                   and MAX_RETRY_AFTER_SEC 60 -> 30 change the two files of `chamada` alone and the text says 5, 128 KiB and 30; one factory changed exits 2 naming the file
+                   (the timeout and maxBusyRetries). The number expected is read here with this file's own pattern, not the tool's
+  architecture     Node.js 20 -> 22, Tomcat 11 -> 12 with Java 21 -> 25, and the firmware version, in AGENTS.md; MIN_TOKEN_LENGTH 32 -> 40 in the filter; the cooldown of 5 -> 7 s
+                   in the bootstrap; a table renamed in schema.sql; the version of java/pom.xml: each changes the two files of `arquitetura` alone, `--check` names those two and
+                   the text says the new value. The visible text names the classes, the routes, the headers and the tables (read here from schema.sql); the alt text names the
+                   pieces and the arrows and has no number in it; every file the figure reads is read with at least one pattern
+  box drawing      a box-drawing character (one of the four the briefing names, or a whole drawn box) put into a copy of docs/MANUAL.md is exactly 1 finding, however many
+                   there are; the committed MANUAL has none: the ASCII sketch of the architecture does not come back
   tokens           a light token changed in a copy of lab/web/index.html changes the light file alone, a dark one the dark file alone; the block gone exits 2
   pattern gone     every (file, pattern) the tool read, mangled in a scratch copy, exits 2 naming the file and the pattern, and --write writes nothing; every file it read,
                    deleted, exits 2 naming it; an exception of `chamada` renamed in SimutException.java exits 2 naming that file and the name
   files            one character changed in a written SVG: exactly 1 finding, with the line and the column; a file that is not UTF-8: 1; a file deleted: 1; an .svg in
                    docs/images that no line of the table names: 1
-  documents        the figures stand in 27 places (8 of `login`, 19 of `chamada`), a section being the lines from its heading to the next heading of any level: each fault
-                   is put into ONE place of ONE figure and gives exactly 1 finding, which names the document and the section, and the 26 others stay clean (no <picture>, the sources swapped, the dark
-                   source on another figure, all on another figure, an empty, a blank, a missing and a different alt, a width of 800 or none, no caption, a caption without
-                   tools/diagramas.py, another format, the section renamed); a document gone: 1 finding for the document, however many places it holds; a picture of another
-                   figure in the same section: 0; one that takes the caption's place: 1; a section renamed: one finding for each figure that stands in it
-  order            in a section with two figures the pictures stand in the order of the table (login, chamada): the two units (picture and caption) swapped, or the two
-                   pictures alone, give exactly 1 finding that names the document, the section and both figures, in each of the seven sections that hold both; the table
-                   reversed gives one finding for each of those seven and nothing else
+  documents        the figures stand in 43 places (16 of `arquitetura`, 8 of `login`, 19 of `chamada`), a section being the lines from its heading to the next heading of any
+                   level: each fault is put into ONE place of ONE figure and gives exactly 1 finding, which names the document and the section, and the 42 others stay clean (no
+                   <picture>, the sources swapped, the dark source on another figure, all on another figure, an empty, a blank, a missing and a different alt, a width of 800 or
+                   none, no caption, a caption without tools/diagramas.py, another format, the section renamed); a document gone: 1 finding for the document, however many
+                   places it holds; a picture of another figure in the same section: 0; one that takes the caption's place: 1; a section renamed: one finding for each figure that
+                   stands in it
+  order            in a section with two or three figures the pictures stand in the order of the table (arquitetura, login, chamada): two neighbouring pictures swapped (the two
+                   units, picture and caption, or the two pictures alone) give exactly 1 finding that names the document, the section and both figures, in each of the ten
+                   sections that hold two or more; the first and the last of the five sections of three swapped give 2; the table reversed gives one finding for each pair of
+                   neighbours of those sections (2 for a section of three) and nothing else
   unfit text       a label swapped, by a monkeypatch, for a word wider than its box: exit 2 naming the slug, and --write writes nothing
   determinism      two draws give the same bytes; two --write in two processes with the hash seeds 1 and 2 give the same files, and the committed ones
   content          the visible text has no .cpp, no .h, no symbol (category So: an emoji) and no title; every number in it is one of the sources' (read here); every colour is a
@@ -67,16 +75,44 @@ CFG = "java/src/main/java/io/github/angelointj/simut/model/SimutConfig.java"
 EXC = "java/src/main/java/io/github/angelointj/simut/SimutException.java"
 LAB = "lab/web/index.html"
 MANUAL = "docs/MANUAL.md"
+AR_CLARO, AR_ESCURO = "arquitetura.svg", "arquitetura-dark.svg"
 CLARO, ESCURO = "login.svg", "login-dark.svg"
 CH_CLARO, CH_ESCURO = "chamada.svg", "chamada-dark.svg"
-SVGS_LOGIN, SVGS_CHAMADA = (CLARO, ESCURO), (CH_CLARO, CH_ESCURO)
-SVGS = SVGS_LOGIN + SVGS_CHAMADA
+SVGS_ARQ, SVGS_LOGIN, SVGS_CHAMADA = (AR_CLARO, AR_ESCURO), (CLARO, ESCURO), (CH_CLARO, CH_ESCURO)
+SVGS = SVGS_ARQ + SVGS_LOGIN + SVGS_CHAMADA
+# The files only the `arquitetura` reads (the login and the chamada read the three above), spelled out here and not taken from the tool.
+EX_JAVA = "examples/tomcat11-postgresql/src/main/java/com/example/simut/"
+AGENTS = "AGENTS.md"
+POM_SDK = "java/pom.xml"
+POM_EXEMPLO = "examples/tomcat11-postgresql/pom.xml"
+FILTRO, DEVICES, WEBHOOK, BOOTSTRAP = (f"{EX_JAVA}{nome}.java" for nome in ("ApiAccessFilter", "DevicesApiServlet", "SimutWebhookServlet", "SimutBootstrap"))
+SCHEMA = "examples/tomcat11-postgresql/sql/schema.sql"
+REGISTRO = "java/src/main/java/io/github/angelointj/simut/SimutClientRegistry.java"
+FONTES_ARQ = (AGENTS, POM_SDK, POM_EXEMPLO, FILTRO, DEVICES, WEBHOOK, BOOTSTRAP, SCHEMA, REGISTRO)
 LARGURA = 832
 SVG = "{http://www.w3.org/2000/svg}"
 CAUDA = "A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele."
 # The places of the figures, spelled out here and not taken from the tool: (document, the section's heading line, the folder of the images as that document writes it).
 # A control that holds the tool to the names it gave itself holds nothing. A section runs from its heading to the next heading of ANY level.
 EXEMPLO = "examples/tomcat11-postgresql/README.md"
+LUGARES_ARQ = (
+    ("README.md", "## Arquitetura", "docs/images/"),
+    (MANUAL, "## 1. Visão geral e arquitetura de integração", "images/"),
+    (MANUAL, "### Ambiente suportado", "images/"),
+    (MANUAL, "### Regra de ouro: um `SimutClient` por aparelho físico", "images/"),
+    (MANUAL, "### Fluxo de equalização via `X-SIMUT-Cfg`", "images/"),
+    (MANUAL, "### 6.1 Autenticação e troca de senha", "images/"),
+    (MANUAL, "## 7. Tratamento de erros e mapeamento para a API do React", "images/"),
+    (MANUAL, "### Checklist antes de ir para produção", "images/"),
+    (EXEMPLO, "## O que ele faz", "../../docs/images/"),
+    (EXEMPLO, "## O que fica por sua conta", "../../docs/images/"),
+    (EXEMPLO, "### 1. Instale Java 21, Maven, PostgreSQL e Tomcat 11", "../../docs/images/"),
+    (EXEMPLO, "### Acesso à API do front", "../../docs/images/"),
+    (EXEMPLO, "## Problemas comuns", "../../docs/images/"),
+    ("java/README.md", "## Uso no Tomcat 11 (Java 21)", "../docs/images/"),
+    ("SECURITY.md", "## Modelo de ameaça e boas práticas de integração", "docs/images/"),
+    ("lab/README.md", "## O que está rodando e como isso equivale à produção", "../docs/images/"),
+)
 LUGARES_LOGIN = (
     ("README.md", "## Foco da integração", "docs/images/"),
     (MANUAL, "## 1. Visão geral e arquitetura de integração", "images/"),
@@ -108,14 +144,19 @@ LUGARES_CHAMADA = (
     ("simulator/README.md", "## Endpoints de teste e injeção de falha (`/_sim/*`)", "../docs/images/"),
     ("lab/README.md", "## Experimentos recomendados na tela", "../docs/images/"),
 )
-LUGARES = LUGARES_LOGIN + LUGARES_CHAMADA
-FIGURAS_ESPERADAS = (("login", SVGS_LOGIN, LUGARES_LOGIN), ("chamada", SVGS_CHAMADA, LUGARES_CHAMADA))
+LUGARES = LUGARES_ARQ + LUGARES_LOGIN + LUGARES_CHAMADA
+FIGURAS_ESPERADAS = (("arquitetura", SVGS_ARQ, LUGARES_ARQ), ("login", SVGS_LOGIN, LUGARES_LOGIN), ("chamada", SVGS_CHAMADA, LUGARES_CHAMADA))
 DOCUMENTOS = sorted({doc for doc, _, _ in LUGARES})
-# The seven sections that hold both figures: there the pictures have to stand in the order of the table (login, then chamada).
-COMPARTILHADAS = tuple(lugar for lugar in LUGARES_LOGIN if lugar[:2] in {lugar2[:2] for lugar2 in LUGARES_CHAMADA})
+# The sections that hold two or three figures, worked out here from the places above: there the pictures have to stand in the order of the table (arquitetura, login,
+# chamada). (document, heading line, folder of the images, the slugs that stand there in the order of the table)
+_SECOES: dict[tuple[str, str], tuple[str, list[str]]] = {}
+for _slug, _, _lugares in FIGURAS_ESPERADAS:
+    for _doc, _secao, _prefixo in _lugares:
+        _SECOES.setdefault((_doc, _secao), (_prefixo, []))[1].append(_slug)
+COMPARTILHADAS = tuple((doc, secao, prefixo, tuple(slugs)) for (doc, secao), (prefixo, slugs) in _SECOES.items() if len(slugs) > 1)
 # The watermark of each file, in bytes: what the first `--write` gave on 2026-12-10, rounded up to the next hundred. It goes down in the change that shrinks a file, and
 # a figure that grows past it says so here, on purpose, and not by surprise.
-MARCA = {CLARO: 6400, ESCURO: 6400, CH_CLARO: 9900, CH_ESCURO: 9900}  # chamada: 9829 bytes each on its first --write, 2026-12-10
+MARCA = {AR_CLARO: 6300, AR_ESCURO: 6300, CLARO: 6400, ESCURO: 6400, CH_CLARO: 9900, CH_ESCURO: 9900}  # chamada: 9829 bytes each on its first --write, arquitetura: 6263 bytes each (6272 before the unsourced "no build" left it), 2026-12-10
 RESUMO = re.compile(r"diagramas: (\d+) files drawn again from the sources and compared as text, (\d+) places read in the documents, (\d+) finding\(s\)")
 
 BASE = Path(".")
@@ -125,7 +166,7 @@ ANTES: dict[str, str] = {}
 
 def impressao() -> dict[str, str]:
     """{relative path: sha256} of what the tests copy: the sources, the documents and the two figures."""
-    arquivos = [SC, CFG, EXC, LAB, *DOCUMENTOS, *(f"docs/images/{n}" for n in SVGS)]
+    arquivos = [SC, CFG, EXC, LAB, *FONTES_ARQ, *DOCUMENTOS, *(f"docs/images/{n}" for n in SVGS)]
     return {rel: hashlib.sha256((ROOT / rel).read_bytes()).hexdigest() if (ROOT / rel).is_file() else "absent" for rel in arquivos}
 
 
@@ -137,7 +178,7 @@ def setUpModule() -> None:
     fonte = sa.Fonte(ROOT)
     dg.desenhar_todas(fonte)  # which files the tool reads
     # A file that is not there (a figure not drawn yet) is not copied: the tests that need it fail on their own, and do not take the others with them.
-    for rel in sorted({*fonte.lidos, SC, CFG, EXC, LAB, *DOCUMENTOS, *(f"docs/images/{n}" for n in SVGS)}):
+    for rel in sorted({*fonte.lidos, SC, CFG, EXC, LAB, *FONTES_ARQ, *DOCUMENTOS, *(f"docs/images/{n}" for n in SVGS)}):
         if (ROOT / rel).is_file():
             (BASE / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / rel, BASE / rel)
@@ -349,12 +390,13 @@ class CleanTests(Base):
     def test_the_scratch_copy_is_clean(self) -> None:
         self.assertEqual(achados(self.rascunho()), [])
 
-    def test_the_table_names_the_two_figures_their_27_places_and_the_four_files(self) -> None:
-        self.assertEqual([f.slug for f in dg.FIGURAS], ["login", "chamada"])
+    def test_the_table_names_the_three_figures_their_43_places_and_the_six_files(self) -> None:
+        self.assertEqual([f.slug for f in dg.FIGURAS], ["arquitetura", "login", "chamada"])
         for fig, (slug, _, lugares) in zip(dg.FIGURAS, FIGURAS_ESPERADAS, strict=True):
             self.assertEqual(fig.slug, slug)
             self.assertEqual([(lugar.documento, lugar.secao) for lugar in fig.lugares], [(d, s) for d, s, _ in lugares], slug)
-        self.assertEqual((len(LUGARES_LOGIN), len(LUGARES_CHAMADA), len(COMPARTILHADAS)), (8, 19, 7))
+        self.assertEqual((len(LUGARES_ARQ), len(LUGARES_LOGIN), len(LUGARES_CHAMADA), len(COMPARTILHADAS)), (16, 8, 19, 10))
+        self.assertEqual(sorted(len(slugs) for _, _, _, slugs in COMPARTILHADAS), [2] * 5 + [3] * 5)
         self.assertEqual(sorted(p.name for p in (ROOT / "docs" / "images").glob("*.svg")), sorted(SVGS))
 
     def test_each_place_of_the_documents_carries_the_picture_and_its_caption(self) -> None:
@@ -371,20 +413,21 @@ class CleanTests(Base):
                     self.assertTrue(paragrafo.endswith(CAUDA) and len(paragrafo) > len(CAUDA) + 20, paragrafo)
                     self.assertTrue(depois.startswith("\n\n"), "the caption is the paragraph after the picture")
 
-    def test_where_the_two_figures_share_a_section_the_login_stands_first(self) -> None:
-        for doc, secao, prefixo in COMPARTILHADAS:
+    def test_where_figures_share_a_section_they_stand_in_the_order_of_the_table(self) -> None:
+        for doc, secao, prefixo, slugs in COMPARTILHADAS:
             with self.subTest(doc=doc, secao=secao):
                 texto = (ROOT / doc).read_text(encoding="utf-8")
                 ini, fim = limites_da_secao(texto, secao)
                 corpo = texto[ini:fim]
-                self.assertLess(corpo.index(bloco(prefixo, "login")), corpo.index(bloco(prefixo, "chamada")))
+                posicoes = [corpo.index(bloco(prefixo, slug)) for slug in slugs]
+                self.assertEqual(posicoes, sorted(posicoes), slugs)
 
 
 class SvgTests(Base):
     def setUp(self) -> None:
         self.cores, self.familias = sa.tokens(sa.Fonte(ROOT), LAB)
         self.luz = (ROOT / "docs" / "images" / CLARO).read_text(encoding="utf-8")
-        self.luzes = {nome: (ROOT / "docs" / "images" / nome).read_text(encoding="utf-8") for nome in (CLARO, CH_CLARO)}
+        self.luzes = {nome: (ROOT / "docs" / "images" / nome).read_text(encoding="utf-8") for nome in (AR_CLARO, CLARO, CH_CLARO)}
 
     def test_the_committed_files_pass_the_checker(self) -> None:
         for nome in SVGS:
@@ -402,7 +445,7 @@ class SvgTests(Base):
                 self.assertNotIn("var(", texto)
 
     def test_the_two_files_of_each_figure_carry_their_own_theme(self) -> None:
-        for claro, escuro in (SVGS_LOGIN, SVGS_CHAMADA):
+        for claro, escuro in (SVGS_ARQ, SVGS_LOGIN, SVGS_CHAMADA):
             with self.subTest(figura=claro):
                 escura = (ROOT / "docs" / "images" / escuro).read_text(encoding="utf-8")
                 claras, escuras = set(re.findall(r"#[0-9a-f]{6}", self.luzes[claro])), set(re.findall(r"#[0-9a-f]{6}", escura))
@@ -459,7 +502,7 @@ class NumbersTests(Base):
         self.assertEqual(sorted(linha.split(": ")[0] for linha in a), sorted(f"docs/images/{s}" for s in SVGS_LOGIN), a)
         self.assertTrue(all("differs from what the code draws" in linha for linha in a), a)
 
-    def test_the_request_timeout_of_the_two_factories_10_to_20_changes_both_figures(self) -> None:
+    def test_the_request_timeout_of_the_two_factories_10_to_20_changes_login_and_chamada(self) -> None:
         antes = desenhar_de(ROOT)
         cfg = (ROOT / CFG).read_text(encoding="utf-8")
         padrao = r"(password,\s+Duration\.ofSeconds\()(\d+)(\),)"
@@ -473,8 +516,8 @@ class NumbersTests(Base):
         alvo = raiz / CFG
         alvo.write_text(re.sub(padrao, rf"\g<1>{n * 2}\3", alvo.read_text(encoding="utf-8")), encoding="utf-8")
         depois = desenhar_de(raiz)
-        self.assertEqual(mudados(antes, depois), sorted(SVGS))
-        for nome in SVGS:
+        self.assertEqual(mudados(antes, depois), sorted(SVGS_LOGIN + SVGS_CHAMADA))  # the arquitetura does not draw the timeout
+        for nome in SVGS_LOGIN + SVGS_CHAMADA:
             self.assertEqual(re.search(r"requestTimeout\D*(\d+)\s+s", texto_visivel(depois[nome])).group(1), str(n * 2), nome)  # type: ignore[union-attr]
 
     def test_max_busy_retries_of_the_two_factories_3_to_5_changes_the_chamada_alone(self) -> None:
@@ -561,12 +604,22 @@ class NumbersTests(Base):
         proibido = le(sc, r"sensors403Quirk && resp\.statusCode\(\) == (\d+)").group(1)
         ocupado = le(sc, r"resp\.statusCode\(\) == (\d+) && isTransientBusy\(resp\) && busyAttempt").group(1)
         limite = le(sc, r"boolean retryable = resp\.statusCode\(\) == (\d+) \|\|").group(1)
+        agents = (ROOT / AGENTS).read_text(encoding="utf-8")
+        tomcat = le(agents, r"Tomcat (\d+) \+ Java \d+ \+ PostgreSQL").group(1)
+        java = le(agents, r"Tomcat \d+ \+ Java (\d+) \+ PostgreSQL").group(1)
+        node = le(agents, r"\(Node\.js (\d+)\+\)").group(1)
+        firmware = le(agents, r"\*\*Firmware:\*\* simut-pro v([0-9.]+)-pro ou mais novo").group(1).split(".")
+        sdk = le((ROOT / POM_SDK).read_text(encoding="utf-8"), r"<artifactId>simut-sdk</artifactId>\s+<version>([0-9.]+)</version>").group(1).split(".")
+        minimo = le((ROOT / FILTRO).read_text(encoding="utf-8"), r"MIN_TOKEN_LENGTH = (\d+);").group(1)
+        intervalo = le((ROOT / BOOTSTRAP).read_text(encoding="utf-8"), r"setSyncCooldown\(Duration\.ofSeconds\((\d+)\)\)").group(1)
+        segunda = le((ROOT / WEBHOOK).read_text(encoding="utf-8"), r'the "(\d+)nd line"').group(1)
         esperados = {  # what each figure draws: nothing else, but the numbers of the steps that the login draws in their markers
+            "arquitetura": ({tomcat, java, node, *firmware, *sdk, minimo, intervalo, segunda}, set()),
             "login": ({timeout, logout, ok, conflito}, {str(k) for k in range(1, 10)}),
             "chamada": ({timeout, kib, tentativas, espera_min, espera_max, sessao, proibido, ocupado, limite, ok, conflito}, set()),
         }
         desenhados = desenhar_de(ROOT)
-        for slug, (claro, escuro) in (("login", SVGS_LOGIN), ("chamada", SVGS_CHAMADA)):
+        for slug, (claro, escuro) in (("arquitetura", SVGS_ARQ), ("login", SVGS_LOGIN), ("chamada", SVGS_CHAMADA)):
             for nome in (claro, escuro):
                 sem_nomes = re.sub(r"SHA-256|Latin-1", "", texto_visivel(desenhados[nome]))
                 numeros = set(re.findall(r"\d+", sem_nomes))
@@ -576,10 +629,104 @@ class NumbersTests(Base):
                     self.assertEqual(numeros - esperado - passos, set(), "a number the sources do not give")
 
 
+def plano(svg: str) -> str:
+    """The visible text of a drawing with the no-break spaces (which keep a number with its name on one line) as plain spaces."""
+    return texto_visivel(svg).replace("\u00a0", " ")
+
+
+def le_arquivo(rel: str, padrao: str) -> str:
+    """The first group of `padrao` in a file of the tree, found here with this file's own pattern."""
+    m = re.search(padrao, (ROOT / rel).read_text(encoding="utf-8"), re.M)
+    assert m is not None, f"{rel}: {padrao}"
+    return m.group(1)
+
+
+class ArchitectureTests(Base):
+    """What the `arquitetura` draws is read from AGENTS.md, the two poms, the example's classes and its schema: a value changed in a scratch copy of one of them changes the
+    two files of the figure alone, `--check` names exactly those two, and the text says the new value."""
+
+    def troca_e_confere(self, rel: str, antigo: str, novo: str, padrao: str) -> None:
+        antes = desenhar_de(ROOT)
+        raiz = self.rascunho()
+        trocar(raiz / rel, antigo, novo)
+        depois = desenhar_de(raiz)
+        self.assertEqual(mudados(antes, depois), sorted(SVGS_ARQ))
+        for nome in SVGS_ARQ:
+            self.assertRegex(plano(depois[nome]), padrao, nome)
+            self.assertNotEqual(plano(antes[nome]), plano(depois[nome]), nome)
+        a = achados(raiz)
+        self.assertEqual(sorted(linha.split(": ")[0] for linha in a), sorted(f"docs/images/{s}" for s in SVGS_ARQ), a)
+        self.assertTrue(all("differs from what the code draws" in linha for linha in a), a)
+
+    def test_node_20_to_22_in_agents_changes_the_arquitetura_alone(self) -> None:
+        n = int(le_arquivo(AGENTS, r"\(Node\.js (\d+)\+\)"))
+        self.assertRegex(plano(desenhar_de(ROOT)[AR_CLARO]), rf"Node\.js {n}\+")
+        self.troca_e_confere(AGENTS, f"(Node.js {n}+)", f"(Node.js {n + 2}+)", rf"Node\.js {n + 2}\+")
+
+    def test_tomcat_and_java_in_agents_change_the_arquitetura_alone(self) -> None:
+        tomcat, java = int(le_arquivo(AGENTS, r"Tomcat (\d+) \+ Java")), int(le_arquivo(AGENTS, r"Java (\d+) \+ PostgreSQL"))
+        self.troca_e_confere(AGENTS, f"Tomcat {tomcat} + Java {java} + PostgreSQL, com o front", f"Tomcat {tomcat + 1} + Java {java + 4} + PostgreSQL, com o front",
+                             rf"(?s)Tomcat {tomcat + 1}\b.*Java {java + 4}\b")
+
+    def test_the_firmware_version_in_agents_changes_the_arquitetura_alone(self) -> None:
+        v = le_arquivo(AGENTS, r"\*\*Firmware:\*\* simut-pro (v[0-9.]+-pro) ou mais novo")
+        self.troca_e_confere(AGENTS, f"**Firmware:** simut-pro {v} ou mais novo", "**Firmware:** simut-pro v3.1.0-pro ou mais novo", r"simut-pro v3\.1\.0-pro")
+
+    def test_min_token_length_32_to_40_changes_the_arquitetura_alone(self) -> None:
+        n = int(le_arquivo(FILTRO, r"MIN_TOKEN_LENGTH = (\d+);"))
+        self.assertRegex(plano(desenhar_de(ROOT)[AR_CLARO]), rf"\b{n}\b")
+        self.troca_e_confere(FILTRO, f"MIN_TOKEN_LENGTH = {n};", f"MIN_TOKEN_LENGTH = {n + 8};", rf"\b{n + 8}\b")
+
+    def test_the_cooldown_of_5_to_7_s_changes_the_arquitetura_alone(self) -> None:
+        n = int(le_arquivo(BOOTSTRAP, r"setSyncCooldown\(Duration\.ofSeconds\((\d+)\)\)"))
+        self.assertRegex(plano(desenhar_de(ROOT)[AR_CLARO]), rf"\b{n} s\b")
+        self.troca_e_confere(BOOTSTRAP, f"setSyncCooldown(Duration.ofSeconds({n}))", f"setSyncCooldown(Duration.ofSeconds({n + 2}))", rf"\b{n + 2} s\b")
+
+    def test_a_table_renamed_in_the_schema_changes_the_arquitetura_alone(self) -> None:
+        self.assertIn("simut_readings", plano(desenhar_de(ROOT)[AR_CLARO]))
+        self.troca_e_confere(SCHEMA, "CREATE TABLE simut_readings (", "CREATE TABLE simut_leituras (", "simut_leituras")
+        raiz = self.rascunho()
+        trocar(raiz / SCHEMA, "CREATE TABLE simut_readings (", "CREATE TABLE simut_leituras (")
+        self.assertNotIn("simut_readings", plano(desenhar_de(raiz)[AR_CLARO]))
+
+    def test_the_version_of_the_sdk_pom_changes_the_arquitetura_alone(self) -> None:
+        v = le_arquivo(POM_SDK, r"<artifactId>simut-sdk</artifactId>\s+<version>([0-9.]+)</version>")
+        self.assertRegex(plano(desenhar_de(ROOT)[AR_CLARO]), rf"simut-sdk {re.escape(v)}")
+        self.troca_e_confere(POM_SDK, f"<artifactId>simut-sdk</artifactId>\n    <version>{v}</version>", "<artifactId>simut-sdk</artifactId>\n    <version>0.9.0</version>", r"simut-sdk 0\.9\.0")
+
+
+class BoxDrawingTests(Base):
+    def test_the_manual_as_committed_has_no_box_drawing_character(self) -> None:
+        texto = (ROOT / MANUAL).read_text(encoding="utf-8")
+        self.assertEqual([c for c in texto if "\u2500" <= c <= "\u257f"], [])
+
+    def test_one_character_of_a_box_is_exactly_one_finding_and_a_whole_box_is_still_one(self) -> None:
+        raiz = self.rascunho()
+        alvo = raiz / MANUAL
+        original = alvo.read_text(encoding="utf-8")
+        for caractere in "┌└│─":
+            with self.subTest(caractere=caractere):
+                alvo.write_text(original + f"\n{caractere} texto\n", encoding="utf-8")
+                a = achados(raiz)
+                self.assertEqual(len(a), 1, a)
+                self.assertTrue(a[0].startswith(f"{MANUAL}: ") and caractere in a[0], a)
+        alvo.write_text(original + "\n┌─┐\n│ │\n└─┘\n", encoding="utf-8")
+        a = achados(raiz)
+        self.assertEqual(len(a), 1, a)
+        alvo.write_text(original, encoding="utf-8")
+        self.assertEqual(achados(raiz), [], "the manual put back is not clean")
+
+    def test_a_box_in_another_document_is_no_finding_of_this_check(self) -> None:
+        raiz = self.rascunho()
+        alvo = raiz / "SECURITY.md"
+        alvo.write_text(alvo.read_text(encoding="utf-8") + "\n┌─┐\n", encoding="utf-8")
+        self.assertEqual(achados(raiz), [])
+
+
 class TokenTests(Base):
     def test_a_token_colour_changes_the_files_of_its_theme_alone(self) -> None:
         antes = desenhar_de(ROOT)
-        for tema, mudam in (("claro", [CLARO, CH_CLARO]), ("escuro", [ESCURO, CH_ESCURO])):
+        for tema, mudam in (("claro", [AR_CLARO, CLARO, CH_CLARO]), ("escuro", [AR_ESCURO, ESCURO, CH_ESCURO])):
             with self.subTest(tema=tema):
                 raiz = self.rascunho()
                 css = raiz / LAB
@@ -602,7 +749,7 @@ class PatternTests(Base):
     def test_every_pattern_the_tool_reads_with_is_held_to_a_control(self) -> None:
         fonte = sa.Fonte(ROOT)
         dg.desenhar_todas(fonte)
-        self.assertGreaterEqual(len(fonte.padroes), 60, f"the tool recorded only {len(fonte.padroes)} patterns")  # 2026-12-10: 30 of the login and 30 more of the chamada
+        self.assertGreaterEqual(len(fonte.padroes), 85, f"the tool recorded only {len(fonte.padroes)} patterns")  # 2026-12-10: 30 of the login, 30 more of the chamada and 25 more of the arquitetura
         raiz = self.rascunho()
         estragos = (lambda m: "§" + m.group(0)[1:], lambda m: m.group(0)[:-1] + "§")  # the first character of each match, and the last when the first leaves two patterns to be told
         for rel, padrao in fonte.padroes:
@@ -631,7 +778,7 @@ class PatternTests(Base):
     def test_every_file_the_tool_reads_deleted_exits_2_naming_it(self) -> None:
         fonte = sa.Fonte(ROOT)
         dg.desenhar_todas(fonte)
-        self.assertEqual(sorted(fonte.lidos), sorted([SC, CFG, EXC, LAB]))
+        self.assertEqual(sorted(fonte.lidos), sorted([SC, CFG, EXC, LAB, *FONTES_ARQ]))
         for rel in fonte.lidos:
             with self.subTest(rel=rel):
                 raiz = self.rascunho()
@@ -639,6 +786,13 @@ class PatternTests(Base):
                 rc, so, se = verificar(raiz)
                 self.assertEqual((rc, so), (2, ""))
                 self.assertIn(rel, se)
+
+    def test_the_arquitetura_reads_each_of_its_sources_with_at_least_one_pattern(self) -> None:
+        fonte = sa.Fonte(ROOT)
+        dg.desenhar_todas(fonte)
+        for rel in FONTES_ARQ:
+            with self.subTest(rel=rel):
+                self.assertTrue(any(r == rel for r, _ in fonte.padroes), f"no pattern reads {rel}")
 
     def test_the_chamada_reads_each_exception_it_names_from_the_exception_file(self) -> None:
         fonte = sa.Fonte(ROOT)
@@ -713,7 +867,7 @@ class FileTests(Base):
 
 
 class DocumentTests(Base):
-    """Each fault goes into ONE place of the 27, of one figure; it gives exactly 1 finding, which names the document, the section and the figure, and the other 26 stay clean."""
+    """Each fault goes into ONE place of the 43, of one figure; it gives exactly 1 finding, which names the document, the section and the figure, and the other 42 stay clean."""
 
     def test_each_fault_in_one_place_gives_exactly_one_finding(self) -> None:
         raiz = self.rascunho()
@@ -801,7 +955,7 @@ class DocumentTests(Base):
                 self.assertTrue(all(x == f'{doc}: no section "{secao}"' for x in a), a)
 
     def test_a_picture_in_the_wrong_section_does_not_satisfy_the_right_one(self) -> None:
-        """The MANUAL shows the figures in 13 sections of one file: the block of one of them removed is 1 finding citing that section, though the file still has the other 12."""
+        """The MANUAL shows the figures in many sections of one file: the block of one of them removed is 1 finding citing that section, though the file still has the others."""
         raiz = self.rascunho()
         alvo = raiz / MANUAL
         original = alvo.read_text(encoding="utf-8")
@@ -835,34 +989,50 @@ class DocumentTests(Base):
 
 
 class OrderTests(Base):
-    """In a section with two figures the pictures stand in the order of the table (login, then chamada): a block out of order is exactly 1 finding."""
+    """In a section with two or three figures the pictures stand in the order of the table (arquitetura, login, chamada): a block out of order is exactly 1 finding for each
+    neighbouring pair that stands against the order."""
 
-    def test_the_two_pictures_out_of_order_give_exactly_one_finding(self) -> None:
+    def test_two_neighbouring_pictures_out_of_order_give_exactly_one_finding(self) -> None:
         raiz = self.rascunho()
-        for doc, secao, p in COMPARTILHADAS:
-            ba, bb = bloco(p, "login"), bloco(p, "chamada")
-            for descr, fn in (
-                ("the two units (picture and caption) swapped", troca_unidades(ba, bb)),
-                ("the two pictures swapped, the captions staying where they were", troca_blocos(ba, bb)),
-            ):
-                with self.subTest(doc=doc, secao=secao, defeito=descr):
-                    a = self.com_defeito(raiz, doc, secao, fn)
-                    self.assertEqual(len(a), 1, a)
-                    self.assertTrue(a[0].startswith(f"{doc}: ") and f'"{secao}"' in a[0], a[0])
-                    self.assertTrue("login" in a[0] and "chamada" in a[0] and "order" in a[0], a[0])
+        for doc, secao, p, slugs in COMPARTILHADAS:
+            for antes, depois in zip(slugs, slugs[1:], strict=False):
+                ba, bb = bloco(p, antes), bloco(p, depois)
+                for descr, fn in (
+                    ("the two units (picture and caption) swapped", troca_unidades(ba, bb)),
+                    ("the two pictures swapped, the captions staying where they were", troca_blocos(ba, bb)),
+                ):
+                    with self.subTest(doc=doc, secao=secao, par=(antes, depois), defeito=descr):
+                        a = self.com_defeito(raiz, doc, secao, fn)
+                        self.assertEqual(len(a), 1, a)
+                        self.assertTrue(a[0].startswith(f"{doc}: ") and f'"{secao}"' in a[0], a[0])
+                        self.assertTrue(antes in a[0] and depois in a[0] and "order" in a[0], a[0])
 
-    def test_the_order_is_the_one_of_the_table_reversed_it_gives_one_finding_for_each_shared_section(self) -> None:
+    def test_in_a_section_of_three_the_first_and_the_last_swapped_give_two_findings(self) -> None:
+        raiz = self.rascunho()
+        de_tres = [s for s in COMPARTILHADAS if len(s[3]) == 3]
+        self.assertEqual(len(de_tres), 5)
+        for doc, secao, p, slugs in de_tres:
+            with self.subTest(doc=doc, secao=secao):
+                a = self.com_defeito(raiz, doc, secao, troca_unidades(bloco(p, slugs[0]), bloco(p, slugs[2])))
+                self.assertEqual(len(a), 2, a)  # the order on the page is now chamada, login, arquitetura: both pairs of neighbours are against the table
+                self.assertTrue(all(x.startswith(f"{doc}: ") and f'"{secao}"' in x and "order" in x for x in a), a)
+
+    def test_the_order_is_the_one_of_the_table_reversed_it_gives_one_finding_for_each_pair_of_neighbours(self) -> None:
         raiz = self.rascunho()
         with mock.patch.object(dg, "FIGURAS", tuple(reversed(dg.FIGURAS))):
             a = achados(raiz)
-        self.assertEqual(len(a), len(COMPARTILHADAS), a)
-        citadas = sorted((x.split(": ")[0], re.search(r'the section "([^"]+)"', x).group(1)) for x in a)  # type: ignore[union-attr]
-        self.assertEqual(citadas, sorted((d, s) for d, s, _ in COMPARTILHADAS))
+        esperadas = {(d, s): len(slugs) - 1 for d, s, _, slugs in COMPARTILHADAS}
+        citadas: dict[tuple[str, str], int] = {}
+        for x in a:
+            chave = (x.split(": ")[0], re.search(r'the section "([^"]+)"', x).group(1))  # type: ignore[union-attr]
+            citadas[chave] = citadas.get(chave, 0) + 1
+        self.assertEqual(citadas, esperadas, a)
+        self.assertEqual(len(a), sum(esperadas.values()))
 
 
 class UnfitTests(Base):
     def test_a_label_wider_than_its_box_stops_the_draw_naming_the_figure(self) -> None:
-        for slug, tabela, chaves in (("login", "TEXTOS", ("aparelho", "nota_hash")), ("chamada", "TEXTOS_CHAMADA", ("entrada", "envio_nota"))):
+        for slug, tabela, chaves in (("arquitetura", "TEXTOS_ARQUITETURA", ("front_nota", "registro_nota")), ("login", "TEXTOS", ("aparelho", "nota_hash")), ("chamada", "TEXTOS_CHAMADA", ("entrada", "envio_nota"))):
             for chave in chaves:
                 with self.subTest(slug=slug, chave=chave), mock.patch.dict(getattr(dg, tabela), {chave: "X" * 90 + " fim"}):
                     rc, so, se = em_processo("--check")
@@ -901,6 +1071,30 @@ class ContentTests(Base):
                 self.assertEqual([c for c in visivel if unicodedata.category(c) == "So"], [], "a symbol or an emoji")
                 self.assertNotIn(titulo, visivel, "the title lives in the Markdown, not in the drawing")
                 self.assertTrue(titulo.strip())
+
+    def test_the_arquitetura_draws_the_pieces_the_documents_name(self) -> None:
+        agents = (ROOT / AGENTS).read_text(encoding="utf-8")
+        tomcat, java, node = re.search(r"Ubuntu Server \+ Tomcat (\d+) \+ Java (\d+) \+ PostgreSQL, com o front React / TypeScript \(Node\.js (\d+)\+\)", agents).groups()  # type: ignore[union-attr]
+        firmware = le_arquivo(AGENTS, r"\*\*Firmware:\*\* simut-pro (v[0-9.]+-pro) ou mais novo")
+        sdk = le_arquivo(POM_SDK, r"<artifactId>simut-sdk</artifactId>\s+<version>([0-9.]+)</version>")
+        tabelas = re.findall(r"^CREATE TABLE (\w+) \(", (ROOT / SCHEMA).read_text(encoding="utf-8"), re.M)
+        self.assertEqual(tabelas, ["simut_devices", "simut_sensors", "simut_users", "simut_readings", "simut_alarm_events"])
+        esperados = ["ApiAccessFilter", "DevicesApiServlet", "SimutWebhookServlet", "SimutClientRegistry", "SimutClient", "SimutBootstrap", "simut.war",
+                     "/simut/api/*", "/api/*", "/api/devices/*", "/webhook/simut", "/webhook/simut/alarm", "Authorization: Bearer <SIMUT_API_TOKEN>", "Authorization: Bearer",
+                     "X-SIMUT-Uid", "X-SIMUT-Cfg", "JDBC", "PostgreSQL", "React", "TypeScript", "Ubuntu Server", "Aparelhos SIMUT",
+                     f"Tomcat {tomcat}", f"Java {java}", f"Node.js {node}+", f"simut-sdk {sdk}", f"simut-pro {firmware}", *tabelas]
+        for nome in SVGS_ARQ:
+            visivel = plano((ROOT / "docs" / "images" / nome).read_text(encoding="utf-8"))
+            with self.subTest(nome=nome):
+                self.assertEqual([x for x in esperados if x not in visivel], [])
+                self.assertRegex(visivel, r"nunca fala com o aparelho")
+                self.assertRegex(visivel, r"uma chamada por vez")
+
+    def test_the_alt_text_of_the_arquitetura_names_the_pieces_and_the_arrows_and_has_no_number(self) -> None:
+        alt = next(f.alt for f in dg.FIGURAS if f.slug == "arquitetura")
+        for palavra in ("navegador", "React", "backend", "Tomcat", "webhook", "aparelho", "PostgreSQL", "JDBC", "SDK", "HTTP"):
+            self.assertIn(palavra, alt)
+        self.assertIsNone(re.search(r"\d", alt), "a number in the alt text: numbers are read from the sources, and prose cannot be")
 
     def test_every_exception_the_chamada_names_is_declared_in_the_exception_file(self) -> None:
         declaradas = set(re.findall(r"^\s*public (?:static final )?class (\w+Exception) extends ", (ROOT / EXC).read_text(encoding="utf-8"), re.M))
@@ -951,8 +1145,10 @@ class CommandLineTests(Base):
         previa = self.pasta_vazia() / "previa"
         rc, so, se = em_processo("--preview", str(previa), "--images", str(raiz / "docs" / "images"))
         self.assertEqual((rc, se), (0, ""), so)
-        self.assertEqual(sorted(p.name for p in previa.iterdir()), ["chamada-claro.html", "chamada-escuro.html", "login-claro.html", "login-escuro.html"])
+        self.assertEqual(sorted(p.name for p in previa.iterdir()), ["arquitetura-claro.html", "arquitetura-escuro.html", "chamada-claro.html", "chamada-escuro.html", "login-claro.html", "login-escuro.html"])
         for pagina, arquivo, fundo in (
+            ("arquitetura-claro.html", AR_CLARO, "#ffffff"),
+            ("arquitetura-escuro.html", AR_ESCURO, "#0d1117"),
             ("login-claro.html", CLARO, "#ffffff"),
             ("login-escuro.html", ESCURO, "#0d1117"),
             ("chamada-claro.html", CH_CLARO, "#ffffff"),

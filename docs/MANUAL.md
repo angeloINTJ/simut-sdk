@@ -24,19 +24,13 @@ Este manual orienta desenvolvedores e integradores a conectar um servidor backen
 
 O SIMUT é um microcontrolador (RP2040 / RP2350) com recursos de RAM e rede limitados. Por isso, a arquitetura recomendada coloca **toda a comunicação com o aparelho atrás do backend Java no Tomcat 11**:
 
-```
-┌─────────────────────────┐       HTTPS / REST        ┌──────────────────────────────────┐
-│   Frontend Web (React)  │ ────────────────────────▶ │   Backend Tomcat 11 (Java 21)    │
-│   Browser do operador   │ ◀──────────────────────── │   + simut-sdk-0.1.0.jar          │
-└─────────────────────────┘                           └───────────┬──────────────┬───────┘
-                                                                  │              │
-                                             HTTP/HTTPS (Bearer)  │              │ JDBC
-                                             1 req por vez/placa  ▼              ▼
-                                                      ┌─────────────────┐  ┌──────────────┐
-                                                      │ Aparelho SIMUT  │  │  PostgreSQL  │
-                                                      │ (Wi-Fi / Wire)  │  │              │
-                                                      └─────────────────┘  └──────────────┘
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/arquitetura.svg">
+  <img src="images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+O ambiente suportado de ponta a ponta, com as peças do exemplo: o front chama só o backend, o backend chama cada aparelho pelo SDK e recebe o `POST` dele no webhook, e o PostgreSQL guarda o que o backend lê e grava. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
@@ -73,6 +67,14 @@ Depois do login, cada chamada do backend ao aparelho percorre o mesmo caminho: u
 ## 2. Pré-requisitos e preparação do aparelho SIMUT
 
 ### Ambiente suportado
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/arquitetura.svg">
+  <img src="images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+O ambiente suportado, com as versões que o repositório declara: o servidor, o front, o firmware e o SDK. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 - **Aparelho:** firmware simut-pro **v3.0.4-pro ou mais novo**, na Pico W ou na Pico 2 W. Firmware anterior não é suportado. Confira a versão de cada aparelho com `client.getStatus().version()` (o campo `sys.ver` de `/api/status`), que devolve, por exemplo, `3.0.4-pro`. As versões testadas com cada versão do SDK estão na [tabela de compatibilidade](../README.md#escopo-de-suporte).
 - **Servidor:** Ubuntu Server, Java 21, Apache Tomcat 11 e PostgreSQL. Verificados em 2026-12-09 pelo [exemplo](../examples/tomcat11-postgresql/README.md): Tomcat 11.0.30, JDK 21.0.13.1, PostgreSQL 16.16 e 18.7. O SDK compila para Java 17 e as suítes dele passam também nos runtimes 17 e 25, mas o ambiente suportado é o Java 21.
@@ -171,6 +173,14 @@ Para deploy manual sem Maven, copie `java/target/simut-sdk-0.1.0.jar` diretament
 **Nunca** instancie `new SimutClient(...)` dentro de um controller/servlet a cada requisição vinda do React:
 - Se duas requisições simultâneas criarem dois clientes para a mesma conta `server`, a segunda derruba o token da primeira.
 - Um `SimutClient` não fechado acumula sessões até atingir o limite de 3 sessões do aparelho.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/arquitetura.svg">
+  <img src="images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+Onde a regra vale: o `SimutClientRegistry` guarda um `SimutClient` por aparelho, o `SimutBootstrap` o cria ao subir a aplicação, e cada chamada ao aparelho espera a anterior. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 Em vez disso, mantenha **um único `SimutClientRegistry`** no ciclo de vida da aplicação Tomcat, inicializado com **Virtual Threads do Java 21** (`Executors.newVirtualThreadPerTaskExecutor()`). O trecho abaixo mostra o essencial; um backend completo, que lê os aparelhos do PostgreSQL, recebe os webhooks e serve a API do React, está em [`examples/tomcat11-postgresql/`](../examples/tomcat11-postgresql/README.md), provado ponta a ponta no Tomcat 11:
 
@@ -345,6 +355,14 @@ CREATE TABLE simut_users (
 ### Fluxo de equalização via `X-SIMUT-Cfg`
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/arquitetura.svg">
+  <img src="images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+As duas direções entre o backend e o aparelho: o aparelho envia o `POST` com `X-SIMUT-Uid` e `X-SIMUT-Cfg` ao webhook, e o backend chama o aparelho pelo SDK, uma chamada por vez. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="images/login.svg">
   <img src="images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
@@ -451,6 +469,14 @@ client.changePassword("operador", senhaAtual, novaSenha);
 // Encerramento explícito (o registry.close() já faz isso no shutdown do Tomcat):
 client.logout();
 ```
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/arquitetura.svg">
+  <img src="images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+Onde o login acontece: entre o backend e o aparelho, pelo SDK, enquanto o front chama só a API do backend. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
@@ -664,6 +690,14 @@ client.waitForOnline(Duration.ofSeconds(45));
 Todas as falhas do SDK herdam de `SimutException` (`RuntimeException`). No backend Tomcat, traduza cada subclasse para um status HTTP previsível para o React. Uma regra guia a tabela: a sessão com o aparelho é da conta de serviço do servidor, não do usuário do React. Nunca devolva `401` ou `403` por uma falha dela: o front costuma tratar `401` como "sua sessão expirou" e mandaria o usuário ao login por um problema que só o administrador do servidor resolve.
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/arquitetura.svg">
+  <img src="images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+Onde as exceções do SDK nascem e onde a API do front as recebe: o backend chama o aparelho pelo SDK e responde ao front em `/simut/api/*`. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/login-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="images/login.svg">
   <img src="images/login.svg" alt="Sequência do login do SimutClient no aparelho SIMUT: GET /api/login_init devolve o nonce e o serial, POST /api/login envia o usuário, o SHA-256 da senha e o nonce, o aparelho responde com o cookie SIMUTSESS, as chamadas seguintes mandam Authorization: Bearer, e close() encerra a sessão com GET /logout." width="832">
@@ -768,6 +802,14 @@ Os portões rodam com um JDK 21, o Java do ambiente suportado: o `ci_local.py` p
 Os portões executam, um por linha no resumo e todos mesmo que um falhe: (0) lint e tipagem Python com `ruff` e `mypy` em versão fixa (`check_python_quality.py --selftest`); (1) varredura de segredos em arquivos rastreados e não rastreados (`scan_secrets.py --selftest`); (2) validação do contrato OpenAPI 3.1 (`validate_openapi.py`); (3) mutantes do contrato (`check_openapi_mutants.py`); (4) suíte do simulador sem nenhum warning (`run_strict_unittest.py simulator`); (5) build Java com `-Xlint:all -Werror` e as suítes unitária, de comportamento contra aparelho falso e de integração contra o simulador (`java/build_and_test.sh`); (6) paridade SHA-256 Latin-1 Python ↔ Java (`check_sha256_parity.py`); (7) índice, links e âncoras da documentação (`check_docs_index.py --selftest`); (8) autotestes de `tools/`; (9) backend, scripts e CSP do laboratório (`lab/test_lab.py`); (10) build Maven de release reproduzível (dois builds, os três JARs idênticos byte a byte) e o exemplo Tomcat compilado contra ele (`check_maven_build.py`). Os resultados datados e o registro da validação em hardware físico (Pico 2 W em 2026-12-08 e Pico W em 2026-12-09, firmware `3.0.4-pro`) estão em [`VERIFICATION.md`](VERIFICATION.md). A bancada em placa (os testes `SimutBench*` e `tools/bench_openapi_parity.py`) não roda no CI, porque precisa de uma placa; os passos para repeti-la estão no mesmo arquivo.
 
 ### Checklist antes de ir para produção
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/arquitetura-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="images/arquitetura.svg">
+  <img src="images/arquitetura.svg" alt="Diagrama do ambiente suportado de ponta a ponta: o navegador do operador, com o front React e TypeScript, chama só o backend, em /simut/api/* com Authorization: Bearer e o token da API; o backend roda no Tomcat, sobre Ubuntu Server e Java, com o ApiAccessFilter, o DevicesApiServlet, o SimutWebhookServlet e, dentro do simut-sdk, o SimutClientRegistry com um SimutClient por aparelho; o backend chama cada aparelho SIMUT pelo SDK, em HTTP ou HTTPS, uma chamada por vez; cada aparelho envia por POST a telemetria e a segunda linha de alarmes ao webhook; o backend guarda os dados no PostgreSQL, pelo JDBC; e o front nunca fala com o aparelho." width="832">
+</picture>
+
+O ambiente que o checklist confere, de ponta a ponta: o front, o backend no Tomcat, os aparelhos e o PostgreSQL. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 - [ ] Conta de serviço exclusiva criada no aparelho com máscara `7945` (`SERVICE_ACCOUNT_WITH_CALIB`).
 - [ ] Senha temporária da conta de serviço já trocada (`force_chpass` concluído).
