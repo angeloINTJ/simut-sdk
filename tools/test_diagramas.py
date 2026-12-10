@@ -48,6 +48,15 @@ figure reads its facts from (never into the tree) and requires exactly the findi
   budget           each SVG stays under a watermark of bytes, measured on the first --write
   command line     0 clean, 1 with a finding, 2 when it cannot draw; --write then --check; --preview writes one page for each figure and theme, on GitHub's background
   the tree         the files the tests copy are the same bytes at the end as at the start (tearDownModule)
+  tables           every CREATE TABLE of the schema is a table of the figure, in lower case, with a schema prefix or IF NOT EXISTS; one the pattern cannot match exits 2 naming the
+                   schema; a table the repository names and the schema does not create exits 2 naming both (a table renamed in only one of them is no longer a change of the figure)
+  premises         a pattern stands as many times in its file as the tool says (once; 3 and 2 for the two the code repeats, whose copies have to agree): a copy more, a second copy
+                   changed and the cooldown stamp moved out of run( ) exit 2 naming the file and the pattern, for every pattern; the versions of AGENTS.md are read by their label
+  agreement        the cross-checks of the facts (the status of the two paths, the names, the routes, the KiB, the minutes): one side changed exits 2 naming the file and the guard
+  svg branches     each branch of the checker of a drawing is one failure: a colour function or name in the <style>, the colour attributes, an empty title, no style, the root, a
+                   radius other than 6 and 12, a coordinate off the grid; a literal colour in REGRAS_DG exits 2 with nothing written; a file equal to its drawing is checked again
+  branches         a file or a source that cannot be read or is no UTF-8, the whole Box Drawing block, a caption that only closes, a heading that stands twice, --preview with a file
+                   missing or with an empty name, an accent on an ASCII stdout, an exception that is no Falta (exit 2, not the 1 of 'there are findings')
 """
 
 from __future__ import annotations
@@ -274,6 +283,13 @@ def trocar(caminho: Path, antigo: str, novo: str, vezes: int = 1) -> None:
     caminho.write_text(t.replace(antigo, novo), encoding="utf-8")
 
 
+def trocar_ocorrencia(caminho: Path, antigo: str, novo: str, k: int) -> None:
+    """`antigo` replaced by `novo` at its k-th occurrence (counted from 1) and at no other."""
+    partes = caminho.read_text(encoding="utf-8").split(antigo)
+    assert len(partes) > k, f"{caminho.name}: {antigo!r} stands {len(partes) - 1} times, not {k}"
+    caminho.write_text(antigo.join(partes[:k]) + novo + antigo.join(partes[k:]), encoding="utf-8")
+
+
 def desenhar_de(raiz: Path) -> dict[str, str]:
     return dg.desenhar_todas(sa.Fonte(raiz))
 
@@ -341,6 +357,11 @@ def mudar_token(css: str, tema: str, nome: str, novo: str) -> str:
 def troca(antigo: str, novo: str) -> Callable[[str], str]:
     """An edit of a section: `antigo` replaced by `novo` once (the control checks that the edit changed something)."""
     return lambda corpo: corpo.replace(antigo, novo, 1)
+
+
+def so_a_cauda(b: str) -> Callable[[str], str]:
+    """The caption of the picture `b` replaced by the closing sentence alone (what the figure shows is gone from it)."""
+    return lambda corpo: re.sub(re.escape(b) + r"\n\n[^\n]+", lambda _: b + "\n\n" + CAUDA, corpo, count=1)
 
 
 def troca_fontes(escura: str, clara: str, slug: str = "login") -> Callable[[str], str]:
@@ -748,13 +769,6 @@ class ArchitectureTests(Base):
             self.assertRegex(plano(antes[nome]), rf"\b{n} s\b", nome)
         self.troca_e_confere(BOOTSTRAP, f"setSyncCooldown(Duration.ofSeconds({n}))", f"setSyncCooldown(Duration.ofSeconds({n + 2}))", rf"\b{n + 2} s\b", SVGS_ARQ + SVGS_EQ)
 
-    def test_a_table_renamed_in_the_schema_changes_the_arquitetura_alone(self) -> None:
-        self.assertIn("simut_readings", plano(desenhar_de(ROOT)[AR_CLARO]))
-        self.troca_e_confere(SCHEMA, "CREATE TABLE simut_readings (", "CREATE TABLE simut_leituras (", "simut_leituras")
-        raiz = self.rascunho()
-        trocar(raiz / SCHEMA, "CREATE TABLE simut_readings (", "CREATE TABLE simut_leituras (")
-        self.assertNotIn("simut_readings", plano(desenhar_de(raiz)[AR_CLARO]))
-
     def test_the_version_of_the_sdk_pom_changes_the_arquitetura_alone(self) -> None:
         v = le_arquivo(POM_SDK, r"<artifactId>simut-sdk</artifactId>\s+<version>([0-9.]+)</version>")
         self.assertRegex(plano(desenhar_de(ROOT)[AR_CLARO]), rf"simut-sdk {re.escape(v)}")
@@ -804,13 +818,6 @@ class EqualizationTests(Base):
     def test_a_status_changed_in_the_webhook_changes_the_equalizacao_alone(self) -> None:
         self.assertRegex(plano(desenhar_de(ROOT)[EQ_CLARO]), r"403 forbidden_origin")
         self.troca_e_confere(WEBHOOK, 'Http.error(resp, 403, "forbidden_origin"', 'Http.error(resp, 409, "forbidden_origin"', r"409 forbidden_origin")
-
-    def test_a_table_renamed_in_the_repository_changes_the_equalizacao_alone(self) -> None:
-        self.assertIn("simut_readings", plano(desenhar_de(ROOT)[EQ_CLARO]))
-        self.troca_e_confere(REPOSITORIO, "INSERT INTO simut_readings (", "INSERT INTO simut_leituras (", "simut_leituras")
-        raiz = self.rascunho()
-        trocar(raiz / REPOSITORIO, "INSERT INTO simut_readings (", "INSERT INTO simut_leituras (")
-        self.assertNotIn("simut_readings", plano(desenhar_de(raiz)[EQ_CLARO]))
 
     def test_the_retry_after_of_the_database_failure_5_to_9_s_changes_the_equalizacao_alone(self) -> None:
         n = le_arquivo(HTTP, r'setHeader\("Retry-After", "(\d+)"\)')
@@ -1407,6 +1414,407 @@ class CommandLineTests(Base):
                 self.assertEqual(alvo, (raiz / "docs" / "images" / arquivo).resolve())
                 self.assertEqual(re.findall(r"background:(#[0-9a-fA-F]{6})", texto), [fundo])
                 self.assertIn("width:838px", texto)
+
+
+class TableTests(Base):
+    """Every CREATE TABLE of the example's schema is a table of the figure, however it is spelt: a table the reader does not match is a stop (exit 2) naming the schema, not a
+    table left out of the picture. The tables the repository writes are checked against the schema's."""
+
+    def test_a_table_spelt_in_another_way_is_still_in_the_figure(self) -> None:
+        esperado = desenhar_de(ROOT)
+        for descr, escrita in (
+            ("lower case", "create table simut_readings ("),
+            ("a schema prefix", "CREATE TABLE public.simut_readings ("),
+            ("IF NOT EXISTS", "CREATE TABLE IF NOT EXISTS simut_readings ("),
+            ("all three at once", "create table if not exists public.simut_readings ("),
+        ):
+            with self.subTest(descr):
+                raiz = self.rascunho()
+                trocar(raiz / SCHEMA, "CREATE TABLE simut_readings (", escrita)
+                self.assertEqual(desenhar_de(raiz), esperado)
+
+    def test_a_create_table_that_no_pattern_matches_exits_2_naming_the_schema_and_writes_nothing(self) -> None:
+        for descr, escrita in (("a name in quotes", 'CREATE TABLE "simut_readings" ('), ("the paren on the next line", "CREATE TABLE simut_readings\n("), ("a temporary table", "CREATE TEMP TABLE simut_readings (")):
+            with self.subTest(descr):
+                raiz = self.rascunho()
+                trocar(raiz / SCHEMA, "CREATE TABLE simut_readings (", escrita)
+                rc, so, se = verificar(raiz)
+                self.assertEqual((rc, so), (2, ""), se)
+                self.assertIn(SCHEMA, se)
+                self.assertIn("CREATE TABLE", se)
+                destino = self.pasta_vazia() / "nada"
+                rc, so, se = em_processo("--write", "--fonte", str(raiz), "--images", str(destino))
+                self.assertTrue(rc == 2 and not destino.exists(), (rc, se))
+
+    def test_a_table_the_repository_names_and_the_schema_does_not_exits_2_naming_both_files(self) -> None:
+        for velho, novo in (("simut_devices", "simut_aparelhos"), ("simut_sensors", "simut_sensores"), ("simut_users", "simut_usuarios"), ("simut_readings", "simut_leituras"), ("simut_alarm_events", "simut_eventos")):
+            for rel in (REPOSITORIO, SCHEMA):
+                with self.subTest(tabela=velho, renomeada_em=rel):
+                    raiz = self.rascunho()
+                    alvo = raiz / rel
+                    t = alvo.read_text(encoding="utf-8")
+                    self.assertIn(velho, t)
+                    alvo.write_text(t.replace(velho, novo), encoding="utf-8")
+                    rc, so, se = verificar(raiz)
+                    self.assertEqual((rc, so), (2, ""), se)
+                    self.assertTrue(REPOSITORIO in se and SCHEMA in se, se)
+
+    def test_a_table_renamed_in_the_schema_and_in_the_repository_changes_the_arquitetura_and_the_equalizacao(self) -> None:
+        antes = desenhar_de(ROOT)
+        raiz = self.rascunho()
+        for rel in (SCHEMA, REPOSITORIO):
+            alvo = raiz / rel
+            alvo.write_text(alvo.read_text(encoding="utf-8").replace("simut_readings", "simut_leituras"), encoding="utf-8")
+        depois = desenhar_de(raiz)
+        self.assertEqual(mudados(antes, depois), sorted(SVGS_ARQ + SVGS_EQ))
+        for nome in SVGS_ARQ + SVGS_EQ:
+            self.assertIn("simut_leituras", plano(depois[nome]))
+            self.assertNotIn("simut_readings", plano(depois[nome]))
+
+
+class PremiseTests(Base):
+    """A pattern the figures read with stands as many times in its file as the tool says (once, but for two that the code repeats on purpose, whose copies have to agree), and a
+    premise that depends on where it stands is held to its method: a second copy, a changed copy or a moved line is a stop (exit 2) naming the file and the pattern, not a figure
+    that is quietly wrong. A number is read from the code, and from the prose only by the label that marks the line (`**Ambiente:**`, `**Firmware:**`)."""
+
+    def exige_2(self, raiz: Path, rel: str, *agulhas: str) -> None:
+        rc, so, se = verificar(raiz)
+        self.assertEqual((rc, so), (2, ""), se)
+        self.assertIn(rel, se)
+        for agulha in agulhas:
+            self.assertIn(agulha, se)
+
+    def test_the_second_copy_of_the_status_check_changed_exits_2_naming_the_file_and_the_pattern(self) -> None:
+        raiz = self.rascunho()
+        trocar_ocorrencia(raiz / SC, "if (resp.statusCode() != 200) throw toApiException(resp);", "if (resp.statusCode() != 201) throw toApiException(resp);", 2)
+        self.exige_2(raiz, SC, r"throw toApiException\(resp\)")
+
+    def test_a_copy_more_of_the_status_check_exits_2_naming_the_file_and_the_pattern(self) -> None:
+        raiz = self.rascunho()
+        alvo = raiz / SC
+        alvo.write_text(alvo.read_text(encoding="utf-8") + "\n// if (resp.statusCode() != 200) throw toApiException(resp);\n", encoding="utf-8")
+        self.exige_2(raiz, SC, r"throw toApiException\(resp\)")
+
+    def test_the_second_copy_of_the_skipped_count_changed_exits_2_naming_the_file_and_the_pattern(self) -> None:
+        raiz = self.rascunho()
+        alvo = raiz / WEBHOOK
+        t = alvo.read_text(encoding="utf-8")
+        ms = list(re.finditer(r"\} catch \(InvalidBody e\) \{\s+skipped\+\+;", t))
+        self.assertEqual(len(ms), 2)
+        alvo.write_text(t[: ms[1].start()] + ms[1].group(0).replace("skipped++;", "skipped += 2;") + t[ms[1].end():], encoding="utf-8")
+        self.exige_2(raiz, WEBHOOK, "InvalidBody")
+
+    def test_the_cooldown_stamp_moved_out_of_run_exits_2_naming_the_registry(self) -> None:
+        raiz = self.rascunho()
+        trocar(raiz / REGISTRO, "                lastSyncNanos.put(key, System.nanoTime());\n", "")
+        trocar(raiz / REGISTRO, "start(uid, fresh);", "String key = uid;\n            lastSyncNanos.put(key, System.nanoTime());\n            start(uid, fresh);")
+        self.exige_2(raiz, REGISTRO, "lastSyncNanos")
+
+    def test_every_pattern_the_tool_reads_with_exits_2_when_its_file_holds_one_copy_more(self) -> None:
+        fonte = sa.Fonte(ROOT)
+        dg.desenhar_todas(fonte)
+        raiz = self.rascunho()
+        for rel, padrao in fonte.padroes:
+            alvo = raiz / rel
+            original = alvo.read_text(encoding="utf-8")
+            m = re.search(padrao, original, sa.FLAGS_PADRAO)
+            self.assertIsNotNone(m, (rel, padrao))
+            alvo.write_text(original + "\n" + m.group(0) + "\n", encoding="utf-8")  # type: ignore[union-attr]
+            try:
+                with self.subTest(rel=rel, padrao=padrao[:70]):
+                    with self.assertRaises(sa.Falta) as c:
+                        (dg.desenhar_todas if rel == LAB else dg.fatos_equalizacao)(sa.Fonte(raiz))
+                    mensagem = str(c.exception)
+                    citado = re.search(r"the pattern (.*?) matches \d+ time", mensagem, re.S)
+                    self.assertTrue(rel in mensagem and citado is not None, mensagem)
+                    self.assertIn(citado.group(1), {p for r, p in fonte.padroes if r == rel}, mensagem)  # type: ignore[union-attr]
+            finally:
+                alvo.write_text(original, encoding="utf-8")
+
+    def test_the_prose_around_the_labels_of_agents_can_change_and_the_figure_does_not(self) -> None:
+        esperado = desenhar_de(ROOT)
+        raiz = self.rascunho()
+        trocar(raiz / AGENTS, "um só, Ubuntu Server", "um único, Ubuntu Server")
+        trocar(raiz / AGENTS, ", com o front React / TypeScript (Node.js", " e o front React / TypeScript (Node.js")
+        trocar(raiz / AGENTS, "-pro ou mais novo. Contrato", "-pro ou posterior. Contrato")
+        self.assertEqual(desenhar_de(raiz), esperado)
+
+    def test_a_line_of_agents_without_the_label_is_not_read_for_a_number(self) -> None:
+        esperado = desenhar_de(ROOT)
+        raiz = self.rascunho()
+        alvo = raiz / AGENTS
+        alvo.write_text("Antes: Ubuntu Server + Tomcat 99 + Java 99 + PostgreSQL, com o front React / TypeScript (Node.js 99+)\nEra **Firmware:** simut-pro v1.0.0-pro ou mais novo\n" + alvo.read_text(encoding="utf-8"), encoding="utf-8")
+        self.assertEqual(desenhar_de(raiz), esperado)
+
+    def test_no_pattern_of_the_figures_that_reads_a_number_starts_in_a_comment_of_the_java_files(self) -> None:
+        fonte = sa.Fonte(ROOT)
+        dg.desenhar_todas(fonte)
+        quantos = 0
+        for rel, padrao in fonte.padroes:
+            if not rel.endswith(".java") or "(\\d+)" not in padrao:
+                continue
+            t = fonte.ler(rel)
+            m = re.search(padrao, t, sa.FLAGS_PADRAO)
+            linha = t[t.rfind("\n", 0, m.start()) + 1: t.find("\n", m.start())].strip()  # type: ignore[union-attr]
+            if linha.startswith(("*", "//", "/*")):
+                quantos += 1
+                self.assertIn(rel, (WEBHOOK,), f"{rel}: the number of {padrao[:60]} is read from a comment")
+        self.assertLessEqual(quantos, 1, "only the '2nd line' of the webhook's Javadoc, which the code has no number for")
+
+
+class AgreementTests(Base):
+    """The cross-checks of the facts: where the code says one thing in two places, a copy changed on ONE side exits 2 naming the file and the guard's own message (a guard that
+    compares two groups that are literals of its own pattern never fires, and the pattern's 'not found' hides it)."""
+
+    CASOS = (
+        # (what, file, regex of the text, its replacement, a fragment of the message of the guard)
+        ("FUTURE_TOLERANCE_SECONDS that is no whole number of minutes", WEBHOOK, r"(FUTURE_TOLERANCE_SECONDS = )300;", r"\g<1>301;", "no whole number of minutes"),
+        ("MAX_RESPONSE_BYTES that is no whole number of KiB", SC, r"(MAX_RESPONSE_BYTES = 256 \* )1024;", r"\g<1>1001;", "no whole number of KiB"),
+        ("MAX_BODY_BYTES that is no whole number of KiB", WEBHOOK, r"(MAX_BODY_BYTES = 256 \* )1024;", r"\g<1>1001;", "no whole number of KiB"),
+        ("the 401 of the JSON path", SC, r"(boolean needsRelogin = resp\.statusCode\(\) == )401(\s+\|\| \(resp\.statusCode\(\) == 403 && isSessionExpiredOnPermsLocked)", r"\g<1>402\2", "the 401 of the two paths"),
+        ("the 403 of the JSON path", SC, r"(\|\| \(resp\.statusCode\(\) == )403( && isSessionExpiredOnPermsLocked)", r"\g<1>404\2", "the 403 of the two paths"),
+        ("the 401 of /api/perms", SC, r"(return perms\.statusCode\(\) == )401;", r"\g<1>402;", "the 401 that /api/perms answers"),
+        ("the 503 of the JSON path", SC, r"(boolean retryable = resp\.statusCode\(\) == \d+ \|\| \(resp\.statusCode\(\) == )503", r"\g<1>504", "the 503 of the two paths"),
+        ("the 503 of toApiException", SC, r"(if \(code == )503( && isTransientBusy\(resp\)\))", r"\g<1>504\2", "the 503 that waits and the 503 that becomes busy"),
+        ("the name of the number of waits in the JSON path", SC, r"(retryable && retry < config\.)maxBusyRetries", r"\g<1>maxRetries", "the number of waits of the two paths"),
+        ("the route of the 409 body", SC, r'(body\.contains\(")/api/force_chpass("\))', r"\g<1>/api/force_chpass2\2", "the figure draws one route"),
+        ("the timeout of the login", SC, r"(private String fetchNonceLocked\(\) \{\s+HttpRequest req = HttpRequest\.newBuilder\(uri\(\"/api/login_init\"\)\)\s+\.timeout\(config\.)requestTimeout", r"\g<1>loginTimeout", "the figure draws one name"),
+        ("the route of the servlet that stands behind the filter", DEVICES, r'(urlPatterns = ")/api/devices(/\*")', r"\g<1>/devices\2", "the figure draws the servlet behind the filter"),
+        ("the suffix of the alarm line", WEBHOOK, r'(getServletPath\(\)\.endsWith\(")/alarm("\))', r"\g<1>/alarme\2", "the suffix the servlet takes for the alarm line"),
+        ("the name of the registry", REGISTRO, r"(public final class )SimutClientRegistry( implements AutoCloseable)", r"\g<1>SimutRegistry\2", "the figure draws one"),
+        ("the method of the snapshot in the registry", REGISTRO, r"(sync\.client\.)fetchSnapshot", r"\g<1>snapshot", "the method the client has and the one the registry calls"),
+        ("the ON CONFLICT of the events", REPOSITORIO, r"(\?::jsonb\) )ON CONFLICT DO NOTHING", r"\g<1>ON CONFLICT (device_uid, ts, seq) DO NOTHING", "the readings and the events"),
+    )
+
+    def test_a_copy_changed_on_one_side_exits_2_naming_the_file_and_the_guard(self) -> None:
+        for descr, rel, regex, novo, fragmento in self.CASOS:
+            with self.subTest(descr):
+                raiz = self.rascunho()
+                alvo = raiz / rel
+                t, k = re.subn(regex, novo, alvo.read_text(encoding="utf-8"), count=1)
+                self.assertEqual(k, 1, f"{rel}: {regex}")
+                alvo.write_text(t, encoding="utf-8")
+                with self.assertRaises(sa.Falta) as c:
+                    dg.fatos_equalizacao(sa.Fonte(raiz))
+                self.assertIn(rel, str(c.exception))
+                self.assertIn(fragmento, str(c.exception))
+
+    def test_the_four_the_briefing_names_exit_2_by_the_command_line_naming_the_file(self) -> None:
+        for descr, rel, regex, novo, _ in self.CASOS[:4]:
+            with self.subTest(descr):
+                raiz = self.rascunho()
+                alvo = raiz / rel
+                alvo.write_text(re.sub(regex, novo, alvo.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+                rc, so, se = verificar(raiz)
+                self.assertEqual((rc, so), (2, ""), se)
+                self.assertIn(rel, se)
+                destino = self.pasta_vazia() / "nada"
+                rc, so, se = em_processo("--write", "--fonte", str(raiz), "--images", str(destino))
+                self.assertTrue(rc == 2 and not destino.exists(), (rc, se))
+
+
+class SvgBranchTests(Base):
+    """One control for each branch of the checker of a drawing (falhas_do_svg), on the four light files: each fault gives exactly one failure, which names it. Then the two layers
+    that hide each other: the drawing is checked before it is written (exit 2, nothing written), and a written file that equals its drawing is checked again."""
+
+    def setUp(self) -> None:
+        self.cores, _ = sa.tokens(sa.Fonte(ROOT), LAB)
+        self.claras = set(self.cores["claro"].values())
+        self.tinta = self.cores["claro"]["tinta"]
+        self.luzes = {nome: (ROOT / "docs" / "images" / nome).read_text(encoding="utf-8") for nome in (AR_CLARO, CLARO, CH_CLARO, EQ_CLARO)}
+
+    def uma_falha(self, texto: str, agulha: str, rotulo: str) -> None:
+        falhas = dg.falhas_do_svg(texto, self.claras)
+        self.assertEqual(len(falhas), 1, (rotulo, falhas))
+        self.assertIn(agulha, falhas[0], rotulo)
+
+    def para_cada_luz(self, descr: str, fn: Callable[[str], str], agulha: str | Callable[[str, str], str]) -> None:
+        for nome, luz in self.luzes.items():
+            mutada = fn(luz)
+            self.assertNotEqual(mutada, luz, f"{nome}: {descr} changed nothing")
+            with self.subTest(arquivo=nome, defeito=descr):
+                self.uma_falha(mutada, agulha if isinstance(agulha, str) else agulha(luz, mutada), f"{nome}: {descr}")
+
+    def test_a_colour_written_as_a_function_in_the_style_is_one_failure(self) -> None:
+        for funcao in ("rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix"):
+            self.para_cada_luz(f"{funcao}( )", troca(f"fill:{self.tinta}", f"fill:{funcao}(1 2 3)"), "a colour written as a function")
+
+    def test_a_colour_name_in_the_style_is_one_failure(self) -> None:
+        for nome_da_cor in ("red", "black", "White", "rebeccapurple"):
+            self.para_cada_luz(f"fill:{nome_da_cor}", troca(f"fill:{self.tinta}", f"fill:{nome_da_cor}"), nome_da_cor)
+        self.para_cada_luz("stroke:blue", lambda luz: re.sub(r"stroke:#[0-9a-f]{6}", "stroke:blue", luz, count=1), "blue")
+
+    def test_a_colour_attribute_other_than_fill_and_style_is_one_failure(self) -> None:
+        for atributo in ("stroke", "color", "stop-color", "flood-color", "lighting-color"):
+            self.para_cada_luz(f"{atributo}= on an element", troca("<rect ", f'<rect {atributo}="red" '), f'{atributo}="red"')
+        self.para_cada_luz("a style= that is no colour", troca("<rect ", '<rect style="none" '), 'style="none"')
+
+    def test_an_empty_title_and_a_missing_or_empty_style_are_one_failure_each(self) -> None:
+        self.para_cada_luz("an empty <title>", lambda luz: re.sub(r"<title>.*?</title>", "<title></title>", luz, count=1), "no <title>")
+        self.para_cada_luz("a blank <title>", lambda luz: re.sub(r"<title>.*?</title>", "<title>  </title>", luz, count=1), "no <title>")
+        sem_estilo = '<svg xmlns="http://www.w3.org/2000/svg" width="832" height="64" viewBox="0 0 832 64" role="img" class="dg"><title>t</title>{}</svg>\n'
+        for descr, estilo in (("no <style> at all", ""), ("an empty <style>", "<style></style>"), ("a blank <style>", "<style>   </style>")):
+            with self.subTest(defeito=descr):
+                self.uma_falha(sem_estilo.format(estilo), "no <style>", descr)
+
+    def test_the_root_has_to_be_an_svg_of_the_width_with_a_viewbox_of_the_width(self) -> None:
+        self.para_cada_luz("a root that is a <g>", lambda luz: luz.replace("<svg ", "<g ", 1).replace("</svg>", "</g>"), "svg}g")
+        sem_espaco = self.luzes[CLARO].replace(' xmlns="http://www.w3.org/2000/svg"', "", 1)  # no namespace: the children leave it too, so the root's is the first of the failures
+        self.assertTrue(dg.falhas_do_svg(sem_espaco, self.claras)[0].startswith("the root is svg with"))
+        self.para_cada_luz("no viewBox", lambda luz: re.sub(r' viewBox="[^"]*"', "", luz, count=1), "viewBox=None")
+        self.para_cada_luz("a viewBox of 800", lambda luz: re.sub(r'viewBox="0 0 832 ', 'viewBox="0 0 800 ', luz, count=1), "viewBox=0 0 800")
+
+    def test_a_corner_radius_other_than_6_and_12_in_a_written_file_is_one_failure(self) -> None:
+        for velho, novo in (('rx="6"', 'rx="7"'), ('rx="12"', 'rx="13"'), ('rx="6"', 'rx="0"'), ('rx="12"', 'rx="6.5"')):
+            self.para_cada_luz(f"{velho} -> {novo}", troca(velho, novo), novo)
+
+    def test_a_coordinate_off_the_4_px_grid_in_a_written_file_is_one_failure(self) -> None:
+        def mais_um(padrao: str) -> Callable[[str], str]:
+            return lambda luz: re.sub(padrao, lambda m: f"{m.group(1)}{float(m.group(2)) + 1:g}{m.group(3)}", luz, count=1)
+
+        casos = (
+            ("a text x", mais_um(r'(<text class="[^"]*" x=")(\d+)(")')),
+            ("a text y", mais_um(r'(<text class="[^"]*" x="\d+" y=")(\d+)(")')),
+            ("a rect x", mais_um(r'(<rect class="dg-caixa[^"]*" x=")([\d.]+)(")')),
+            ("a rect y", mais_um(r'(<rect class="dg-caixa[^"]*" x="[\d.]+" y=")([\d.]+)(")')),
+            ("a rect width", mais_um(r'(<rect class="dg-caixa[^"]*" x="[\d.]+" y="[\d.]+" width=")([\d.]+)(")')),
+            ("a rect height", mais_um(r'(<rect class="dg-caixa[^"]*" x="[\d.]+" y="[\d.]+" width="[\d.]+" height=")([\d.]+)(")')),
+            ("the first x of a polyline", mais_um(r'(<polyline class="[^"]*" points=")(\d+)(,)')),
+            ("the first y of a polyline", mais_um(r'(<polyline class="[^"]*" points="\d+,)(\d+)( |")')),
+            ("the frame's width", mais_um(r'(<rect class="dg-quadro" x="\.5" y="\.5" width=")(\d+)(")')),
+        )
+        for descr, fn in casos:
+            self.para_cada_luz(descr, fn, "off the 4 px grid")
+        circulo = mais_um(r'(<circle class="[^"]*" cx=")(\d+)(")')
+        self.assertNotEqual(circulo(self.luzes[CH_CLARO]), self.luzes[CH_CLARO])
+        self.uma_falha(circulo(self.luzes[CH_CLARO]), "off the 4 px grid", "a circle cx")
+
+    def test_a_literal_colour_in_the_rules_of_the_builder_stops_the_draw_with_exit_2_and_writes_nothing(self) -> None:
+        regras = sa.REGRAS_DG.replace("fill:var(--superficie);stroke:var(--linha-forte)}", "fill:#123456;stroke:var(--linha-forte)}", 1)
+        self.assertNotEqual(regras, sa.REGRAS_DG)
+        destino = self.pasta_vazia() / "nada"
+        with mock.patch.object(sa, "REGRAS_DG", regras):
+            rc, so, se = em_processo("--write", "--fonte", str(BASE), "--images", str(destino))
+        self.assertEqual((rc, so), (2, ""), se)
+        self.assertIn("#123456", se)
+        self.assertFalse(destino.exists(), "--write wrote a drawing that has a literal colour")
+
+    def test_a_written_file_that_equals_its_drawing_and_has_a_fault_is_a_finding(self) -> None:
+        svg = self.luzes[CLARO].replace(self.tinta, "#123456", 1)
+        pasta = self.pasta_vazia()
+        (pasta / CLARO).write_text(svg, encoding="utf-8")
+        achados_ = dg.conferir_imagens(pasta, {CLARO: svg}, self.cores)
+        self.assertEqual(len(achados_), 1, achados_)
+        self.assertTrue(achados_[0].startswith(f"docs/images/{CLARO}: ") and "#123456" in achados_[0] and "differs" not in achados_[0], achados_)
+
+
+class BranchControlTests(Base):
+    """The live branches that had no control: a file that cannot be read, a document that is no UTF-8, the whole Box Drawing block, a caption that only closes, a heading that
+    stands twice, a preview with a missing file, a source that is no UTF-8."""
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a file of mode 000")
+    def test_a_written_file_that_cannot_be_read_gives_one_finding(self) -> None:
+        raiz = self.rascunho()
+        alvo = raiz / "docs" / "images" / ESCURO
+        alvo.chmod(0)
+        self.addCleanup(alvo.chmod, 0o644)
+        a = achados(raiz)
+        self.assertEqual(len(a), 1, a)
+        self.assertTrue(a[0].startswith(f"docs/images/{ESCURO}: cannot be read"), a)
+
+    def test_a_document_that_is_not_utf_8_gives_one_finding_without_a_traceback(self) -> None:
+        for doc in (MANUAL, "SECURITY.md"):
+            with self.subTest(doc=doc):
+                raiz = self.rascunho()
+                (raiz / doc).write_bytes(b"\xff\xfe## sem utf-8\n")
+                a = achados(raiz)
+                self.assertEqual(len(a), 1, a)
+                self.assertTrue(a[0].startswith(f"{doc}: cannot be read"), a)
+
+    def test_every_character_of_the_box_drawing_block_is_exactly_one_finding(self) -> None:
+        raiz = self.rascunho()
+        alvo = raiz / MANUAL
+        original = alvo.read_text(encoding="utf-8")
+        for caractere in ("─", "┐", "┘", "═", "║", "╔", "╗", "╚", "╝", "╭", "╮", "╯", "╰", "╿"):
+            with self.subTest(caractere=caractere):
+                alvo.write_text(original + f"\n{caractere} texto\n", encoding="utf-8")
+                a = achados(raiz)
+                self.assertEqual(len(a), 1, a)
+                self.assertTrue(a[0].startswith(f"{MANUAL}: ") and caractere in a[0], a)
+        for fora in ("⓿", "▀"):  # the characters just outside the block are no box
+            with self.subTest(fora=fora):
+                alvo.write_text(original + f"\n{fora} texto\n", encoding="utf-8")
+                self.assertEqual(achados(raiz), [])
+        alvo.write_text(original, encoding="utf-8")
+
+    def test_a_caption_that_is_only_the_closing_sentence_gives_one_finding(self) -> None:
+        raiz = self.rascunho()
+        for slug, _, lugares in FIGURAS_ESPERADAS:
+            doc, secao, p = lugares[0]
+            b = bloco(p, slug)
+            with self.subTest(slug=slug):
+                a = self.com_defeito(raiz, doc, secao, so_a_cauda(b))
+                self.assertEqual(len(a), 1, a)
+                self.assertTrue(a[0].startswith(f"{doc}: ") and "must say what the figure shows" in a[0], a)
+
+    def test_a_heading_that_stands_twice_in_a_document_is_read_by_its_first(self) -> None:
+        texto = "# Um\n\nprimeiro corpo\n\n## Dois\n\nmeio\n\n# Um\n\nsegundo corpo\n"
+        corpo = dg.secao_de(texto, "# Um")
+        assert corpo is not None
+        self.assertIn("primeiro corpo", corpo)
+        self.assertNotIn("segundo corpo", corpo)
+        self.assertIsNone(dg.secao_de(texto, "# Tres"))
+
+    def test_preview_with_a_missing_file_exits_2_naming_it_and_writes_no_page(self) -> None:
+        previa = self.pasta_vazia() / "previa"
+        rc, so, se = em_processo("--preview", str(previa), "--images", str(self.pasta_vazia() / "sem-imagens"))
+        self.assertEqual((rc, so), (2, ""))
+        self.assertIn("cannot be previewed", se)
+        self.assertFalse(previa.exists())
+
+    def test_a_source_that_is_not_utf_8_exits_2_naming_the_file(self) -> None:
+        for rel in (SC, AGENTS, SCHEMA, LAB):
+            with self.subTest(rel=rel):
+                raiz = self.rascunho()
+                (raiz / rel).write_bytes(b"\xff\xfe\x00 sem utf-8\n")
+                rc, so, se = verificar(raiz)
+                self.assertEqual((rc, so), (2, ""))
+                self.assertIn(rel, se)
+                self.assertIn("cannot be read", se)
+
+
+class CommandLineRobustnessTests(Base):
+    def test_preview_with_an_empty_name_is_no_check(self) -> None:
+        rc, so, se = em_processo("--preview", "", "--images", str(self.pasta_vazia() / "nada"))
+        self.assertEqual(rc, 2, (so, se))
+        self.assertNotIn("files drawn again", so)
+        self.assertIn("--preview", se)
+
+    def test_a_finding_with_an_accent_is_printed_on_an_ascii_stdout(self) -> None:
+        raiz = self.rascunho()
+        trocar(raiz / MANUAL, "\n## 1. Visão geral e arquitetura de integração\n", "\n## 1. Visão geral e arquitetura de integração (notas)\n", 1)
+        buf = io.BytesIO()
+        saida = io.TextIOWrapper(buf, encoding="ascii", errors="strict", line_buffering=True)
+        with contextlib.redirect_stdout(saida), contextlib.redirect_stderr(io.StringIO()):
+            rc = dg.main(["--check", "--fonte", str(raiz), "--docs", str(raiz), "--images", str(raiz / "docs" / "images")])
+        saida.flush()
+        texto = buf.getvalue().decode("ascii")
+        self.assertEqual(rc, 1, texto)
+        self.assertIn("Vis\\xe3o geral", texto)
+        self.assertTrue(texto.rstrip().endswith("finding(s)"), texto)
+
+    def test_an_exception_that_is_no_falta_exits_2_with_the_message_and_writes_nothing(self) -> None:
+        destino = self.pasta_vazia() / "nada"
+        for descr, contexto in (
+            ("a KeyError of a text", mock.patch.dict(dg.TEXTOS, {"cliente": "{inexistente}"})),
+            ("a re.error", mock.patch.object(dg, "desenhar_todas", side_effect=re.error("pattern gone bad"))),
+        ):
+            with self.subTest(descr), contexto:
+                for args in (("--check",), ("--write", "--images", str(destino))):
+                    rc, so, se = em_processo(*args)
+                    self.assertEqual((rc, so), (2, ""), se)
+                    self.assertRegex(se, r"KeyError|[Ee]rror")  # re.error is named PatternError from Python 3.13
+                self.assertFalse(destino.exists())
 
 
 if __name__ == "__main__":

@@ -39,7 +39,8 @@ function that draws it. To add a figure: write its drawing function and one line
                column of the first difference, and the SVG faults it has), is missing or is not UTF-8; an .svg in the folder that no line of FIGURAS names; a document that
                cannot be read; a place whose section is gone or does not hold the figure's <picture> in the format below, with its caption; a section whose pictures do not stand
                in the order of FIGURAS; a box-drawing character in a document of SEM_ESBOCO (the ASCII sketch of the architecture does not come back). Exit 0 clean, 1 with findings, 2
-               when it cannot draw (a pattern gone from the sources, a file it reads gone, a text that does not fit or overlaps), with the file and the pattern in the message.
+               when it cannot draw (a pattern gone from the sources or standing more or fewer times than the tool says, a file it reads gone, a text that does not fit or overlaps, any other
+               exception), with the file and the pattern in the message.
   --preview P  writes P/<slug>-<theme>.html: the theme's file through an <img>, on the background GitHub gives that theme, in a column of GitHub's width.
   --images     the folder of the files (the tests point it at a scratch copy).
   --docs       the root the documents of FIGURAS are read under (default: the repository; the tests point it at a scratch copy).
@@ -122,6 +123,60 @@ def lidos_uma_vez(fn: Callable[[sa.Fonte], dict[str, str]]) -> Callable[[sa.Font
     return lidos
 
 
+TABELA = r"(?i)^[ \t]*CREATE[ \t]+TABLE[ \t]+(?:IF[ \t]+NOT[ \t]+EXISTS[ \t]+)?(?:\w+\.)?(\w+)[ \t]*\("  # CREATE TABLE [IF NOT EXISTS] [schema.]name (, in any case
+REGISTRA = (  # register( of the registry, whole: the signature, the client it makes, the uid it hands to it (expectSerial) and the map it puts it in
+    r"public SimutClient register\(String uid, SimutConfig config\) \{(?:(?!\n    \}\n)[\s\S])*?SimutClient client = new SimutClient\(config, sharedHttpClient\);\s+client\.expectSerial\(uid\);"
+    r"\s+SimutClient previous = clients\.put\(uid, client\);"
+)
+CRIA_TABELA = re.compile(r"\bCREATE\s+(?:(?:GLOBAL|LOCAL|TEMP|TEMPORARY|UNLOGGED)\s+)*TABLE\b", re.I)  # every CREATE TABLE of the file, however it is written: the count to match
+COR_NO_ESTILO = re.compile(r"(?<![\w-])(?:fill|stroke|color|stop-color|flood-color|lighting-color|background|background-color|border-color|outline-color)\s*:\s*([A-Za-z]+)\b(?!\s*\()")
+FUNCAO_DE_COR = re.compile(r"(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(")
+RAIOS = (6, 12)  # the Ângulo's two radii (the builder also takes 0, which no figure uses)
+NOMES_DE_COR = frozenset(  # the CSS colour names: the colour of a drawing is a token of its theme, never a name
+    (
+        "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk "
+        "crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen "
+        "darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro "
+        "ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral "
+        "lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime "
+        "limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred "
+        "midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip "
+        "peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray "
+        "slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen"
+    ).split()
+)
+
+
+@functools.lru_cache(maxsize=256)
+def _casamentos(padrao: str, texto: str) -> tuple[tuple[str | None, ...], ...]:
+    """The groups of every match of `padrao` in `texto`, found once for each pair: a Fonte reads its files anew, and a test that draws a thousand times reads the same sources."""
+    return tuple(m.groups() for m in re.finditer(padrao, texto, sa.FLAGS_PADRAO))
+
+
+def contar(fonte: sa.Fonte, rel: str, padrao: str, vezes: int = 1) -> None:
+    """Falta unless `padrao` matches `vezes` times in `rel` (once; more only where the code repeats itself on purpose) and every copy says the same: the figures read the first match, so
+    a second copy, a copy that changed or one that is gone would otherwise pass without a finding. The message names the file and the pattern."""
+    ms = _casamentos(padrao, fonte.ler(rel))
+    if len(ms) != vezes:
+        raise sa.Falta(f"{rel}: the pattern {padrao} matches {len(ms)} time(s) and the figures read it as {vezes}: they take the first match, so the code and the figures have to be looked at together")
+    for grupos in ms[1:]:
+        if grupos != ms[0]:
+            raise sa.Falta(f"{rel}: the {vezes} matches of the pattern {padrao} do not agree ({' / '.join(map(str, ms[0]))} and {' / '.join(map(str, grupos))}): the figure draws one value, so they have to agree")
+
+
+def achar(fonte: sa.Fonte, rel: str, padrao: str, vezes: int = 1) -> re.Match[str]:
+    """Fonte.achar( ), then held to the number of times the pattern stands in the file (see contar( ))."""
+    m = fonte.achar(rel, padrao)
+    contar(fonte, rel, padrao, vezes)
+    return m
+
+
+def exigir(fonte: sa.Fonte, rel: str, padrao: str, porque: str, vezes: int = 1) -> None:
+    """Fonte.exigir( ), then held to the number of times the pattern stands in the file (see contar( ))."""
+    fonte.exigir(rel, padrao, porque)
+    contar(fonte, rel, padrao, vezes)
+
+
 class Lugar(NamedTuple):
     documento: str  # from the root the documents are read under (--docs): "docs/MANUAL.md"
     secao: str  # the heading line of the section, with its # marks: "### 6.1 Autenticação e troca de senha"
@@ -165,14 +220,15 @@ def fatos_login(fonte: sa.Fonte) -> dict[str, str]:
     """What the login figure draws, read from the sources in `fonte`: every value is a group of a pattern, none is written here."""
     f: dict[str, str] = {}
 
-    def ler(rel: str, padrao: str, *nomes: str) -> None:
-        for nome, valor in zip(nomes, fonte.achar(rel, padrao).groups(), strict=True):
+    def ler(rel: str, padrao: str, *nomes: str, vezes: int = 1) -> None:
+        for nome, valor in zip(nomes, achar(fonte, rel, padrao, vezes).groups(), strict=True):
             f[nome] = valor
 
     ler(SC, r"^public final class (SimutClient) implements AutoCloseable \{", "classe")
     # the default timeout: the two factories of the configuration give it, and they have to agree
     de = {
-        esquema: fonte.achar(
+        esquema: achar(
+            fonte,
             CFG,
             rf'public static SimutConfig {esquema}\(String host, int port, String username, String password\) \{{\s+return new SimutConfig\(\s+buildUri\("{esquema}", host, port\),'
             r"\s+username,\s+password,\s+Duration\.ofSeconds\((\d+)\),",
@@ -183,13 +239,14 @@ def fatos_login(fonte: sa.Fonte) -> dict[str, str]:
         raise sa.Falta(f"{CFG}: SimutConfig.http gives a request timeout of {de['http']} s and SimutConfig.https of {de['https']} s: the figure draws one default, so they have to agree")
     f["prazo"] = de["http"]
     # GET /api/login_init, and what the client does with the answer
-    ler(SC, r'private String fetchNonceLocked\(\) \{\s+HttpRequest req = HttpRequest\.newBuilder\(uri\("(/api/login_init)"\)\)\s+\.timeout\(config\.(requestTimeout)\(\)\)\s+\.(GET)\(\)',
+    ler(SC, r'private String fetchNonceLocked\(\) \{\s+HttpRequest req = HttpRequest\.newBuilder\(uri\("(/api/login_init)"\)\)\s+\.timeout\(config\.(\w+)\(\)\)\s+\.(GET)\(\)',
         "rota_init", "prazo_nome", "metodo_init")
     ler(SC, r'HttpResponse<String> resp = sendOnceMoreIfClosedUnanswered\(http, req\);\s+if \(resp\.statusCode\(\) != (\d+)\) \{\s+throw new SimutAuthException\(resp\.statusCode\(\), \d+, '
             r'parseRetryAfter\(resp, \d+\), "login_init failed', "ok_init")
     ler(SC, r'if \(asBool\(m\.get\("(locked)"\)\)\) \{\s+throw new (SimutAuthException)\(\d+, \d+, asInt\(m\.get\("lockSec"\)\), "Client IP is locked out"\);', "locked", "exc_auth")
     ler(SC, r'String serial = asStr\(m\.get\("(serial)"\)\);\s+String expected = expectedSerial;\s+if \(expected != null && !serial\.isEmpty\(\) && !serial\.equalsIgnoreCase\(expected\)\) \{'
             r'\s+throw new (SimutException)\([^;]*no password was sent to it"\);', "serial", "exc_serial")
+    exigir(fonte, REGISTRO, REGISTRA, "the figure says the serial the device answers is held against the uid it is registered with: the registry hands the uid to the client (expectSerial)")
     ler(SC, r'return asStr\(m\.get\("(nonce)"\)\);', "nonce")
     # POST /api/login: the form, the hash, the status
     ler(SC, r'String nonce = fetchNonceLocked\(\);\s+Map<String, String> form = new LinkedHashMap<>\(\);\s+form\.put\("(user)", config\.username\(\)\);'
@@ -197,7 +254,7 @@ def fatos_login(fonte: sa.Fonte) -> dict[str, str]:
             r'\s+if \(resp\.statusCode\(\) != (\d+)\) \{\s+throw parseAuthError\(resp\);', "campo_user", "campo_pass", "campo_nonce", "rota_login", "ok_login")
     ler(SC, r"private HttpResponse<String> sendForm\(String path, Map<String, String> form, String bearerToken\) \{[\s\S]*?\.(POST)\(HttpRequest\.BodyPublishers\.ofString\(encoded\.toString\(\), "
             r"StandardCharsets\.UTF_8\)\);", "metodo_login")
-    fonte.exigir(SC, r"private static SimutAuthException parseAuthError\(HttpResponse<String> resp\) \{", "the figure says a login the device refuses is a SimutAuthException")
+    exigir(fonte, SC, r"private static SimutAuthException parseAuthError\(HttpResponse<String> resp\) \{", "the figure says a login the device refuses is a SimutAuthException")
     ler(SC, r'public static String sha256Latin1Hex\(String plain\) \{[\s\S]*?MessageDigest md = MessageDigest\.getInstance\("(SHA-256)"\);\s+'
             r"byte\[\] digest = md\.digest\(plain\.getBytes\(StandardCharsets\.ISO_8859_1\)\);\s+StringBuilder hex = new StringBuilder\(digest\.length \* 2\);\s+"
             r"for \(byte b : digest\) \{\s+hex\.append\(Character\.forDigit\(\(b >> 4\) & 0xF, 16\)\);", "hash")
@@ -209,24 +266,24 @@ def fatos_login(fonte: sa.Fonte) -> dict[str, str]:
     ler(SC, r"public boolean (login)\(\) \{\s+lock\.lock\(\);\s+try \{\s+return loginLocked\(\);", "entrar")
     # the calls after it, the 409 and the change of the password
     ler(SC, r'\.GET\(\);\s+if \(token != null\) \{\s+b\.header\("(Authorization)", "(Bearer) " \+ token\);', "cabecalho_auth", "esquema")
-    ler(SC, r"if \(resp\.statusCode\(\) != (\d+)\) throw toApiException\(resp\);", "ok_chamada")
+    ler(SC, r"if \(resp\.statusCode\(\) != (\d+)\) throw toApiException\(resp\);", "ok_chamada", vezes=3)  # getStatus, getPinPolicy and listUsers say it alike
     ler(SC, r'private static RuntimeException toApiException\(HttpResponse<String> resp\) \{\s+int code = resp\.statusCode\(\);\s+String body = resp\.body\(\);'
-            r'\s+if \(code == (\d+) && body\.contains\("(/api/force_chpass)"\)\) \{\s+return new (SimutPasswordChangeRequiredException)\(', "conflito", "rota_troca", "exc_troca")
-    ler(SC, r'HttpResponse<String> resp = executeAuthenticated\("(POST)", "(/api/force_chpass)", form, false\);', "metodo_troca", "rota_troca_post")
+            r'\s+if \(code == (\d+) && body\.contains\("(/api/\w+)"\)\) \{\s+return new (SimutPasswordChangeRequiredException)\(', "conflito", "rota_troca", "exc_troca")
+    ler(SC, r'public void changeForcedPassword\(String newPassword\) \{(?:(?!\n    \}\n)[\s\S])*?HttpResponse<String> resp = executeAuthenticated\("(POST)", "(/api/\w+)", form, false\);', "metodo_troca", "rota_troca_post")
     if f["rota_troca_post"] != f["rota_troca"]:
         raise sa.Falta(f"{SC}: the 409 names {f['rota_troca']} and the change of the password goes to {f['rota_troca_post']}: the figure draws one route")
     # close( ) and the logout
     ler(SC, r"static final Duration (LOGOUT_TIMEOUT) = Duration\.ofSeconds\((\d+)\);", "logout_nome", "logout_s")
     ler(SC, r'Duration timeout = config\.requestTimeout\(\)\.compareTo\(LOGOUT_TIMEOUT\) < 0 \? config\.requestTimeout\(\) : LOGOUT_TIMEOUT;\s+HttpRequest req = HttpRequest\.newBuilder\(uri\("(/logout)"\)\)'
             r'\s+\.timeout\(timeout\)\s+\.header\("Authorization", "Bearer " \+ token\)\s+\.(GET)\(\)', "rota_logout", "metodo_logout")
-    fonte.exigir(SC, r"boundedSend\(http, req\);\s+\} catch \(IOException \| InterruptedException e\) \{\s+if \(e instanceof InterruptedException\) Thread\.currentThread\(\)\.interrupt\(\);"
+    exigir(fonte, SC, r"boundedSend\(http, req\);\s+\} catch \(IOException \| InterruptedException e\) \{\s+if \(e instanceof InterruptedException\) Thread\.currentThread\(\)\.interrupt\(\);"
                      r"\s+\} finally \{\s+token = null;", "the figure says close( ) ignores the failure of the logout")
     ler(SC, r"public void (close)\(\) \{\s+closed = true;\s+closeSignal\.countDown\(\);\s+try \{\s+logout\(\);", "fechar")
     # the footer: HTTPS
-    fonte.exigir(SC, r"String encoded = config\.isHttps\(\) \? newPassword : sha256Latin1Hex\(newPassword\);",
+    exigir(fonte, SC, r"String encoded = config\.isHttps\(\) \? newPassword : sha256Latin1Hex\(newPassword\);",
                  "the figure says the change of a password goes in plain text over HTTPS and as a hash over HTTP")
     ler(CFG, r"@return \{@code true\} for https, where password changes go in plain text inside (TLS);", "tls")
-    fonte.exigir(SC, r"purpose: against that, HTTPS with the device's certificate pinned\.", "the figure says to pin the certificate of the device")
+    exigir(fonte, SC, r"purpose: against that, HTTPS with the device's certificate pinned\.", "the figure says to pin the certificate of the device")
     return f
 
 
@@ -358,8 +415,8 @@ def fatos_chamada(fonte: sa.Fonte) -> dict[str, str]:
     f = fatos_login(fonte)
     f["codigo_ok"], f["codigo_conflito"] = f["ok_chamada"], f["conflito"]  # the status that returns the result, and the one that asks for the change of a password
 
-    def ler(rel: str, padrao: str, *nomes: str) -> None:
-        for nome, valor in zip(nomes, fonte.achar(rel, padrao).groups(), strict=True):
+    def ler(rel: str, padrao: str, *nomes: str, vezes: int = 1) -> None:
+        for nome, valor in zip(nomes, achar(fonte, rel, padrao, vezes).groups(), strict=True):
             f[nome] = valor
 
     def concordar(nome: str, outro: str, onde: str) -> None:
@@ -367,14 +424,13 @@ def fatos_chamada(fonte: sa.Fonte) -> dict[str, str]:
             raise sa.Falta(f"{SC}: {onde}: {f[nome]} here and {f[outro]} there: the figure draws one value, so they have to agree")
 
     # the entry: a public call takes the lock of the device, and logs in when it has no session
-    fonte.exigir(SC, r"Serializes all HTTP requests with a \{@link ReentrantLock\} \(one request at a time per device\),", "the figure says one call at a time for each device")
-    fonte.exigir(SC, r"private final ReentrantLock lock = new ReentrantLock\(\);", "the figure says a call takes the lock of the device")
+    exigir(fonte, SC, r"private final ReentrantLock lock = new ReentrantLock\(\);", "the figure says a call takes the lock of the device")
     ler(SC, r'public List<SimutSensor> (listSensors)\(\) \{\s+lock\.lock\(\);\s+try \{\s+HttpResponse<String> sensorsResp = executeAuthenticated\("GET", "(/api/sensors)", null, true\);',
         "metodo", "rota_sensores")
-    fonte.exigir(SC, r"boolean sensors403Quirk\s+\) \{\s+lock\.lock\(\);\s+try \{\s+if \(token == null\) \{\s+loginLocked\(\);\s+\}\s+for \(int busyAttempt = 0; ; busyAttempt\+\+\) \{\s+checkOpen\(\);"
+    exigir(fonte, SC, r"boolean sensors403Quirk\s+\) \{\s+lock\.lock\(\);\s+try \{\s+if \(token == null\) \{\s+loginLocked\(\);\s+\}\s+for \(int busyAttempt = 0; ; busyAttempt\+\+\) \{\s+checkOpen\(\);"
                      r"\s+HttpResponse<String> resp = sendAuthOnce\(method, path, form\);", "the figure says a call logs in when it has no session, and then sends inside the loop of the waits")
     # the send: the deadline of the whole answer, its cap, the resend of a connection closed before the first byte, and what a failure is
-    ler(SC, r"HttpRequest\.Builder b = HttpRequest\.newBuilder\(uri\(path\)\)\s+\.timeout\(config\.(requestTimeout)\(\)\)\s+\.GET\(\);\s+if \(token != null\) \{\s+b\.header\(\"Authorization\", \"Bearer \" \+ token\);"
+    ler(SC, r"HttpRequest\.Builder b = HttpRequest\.newBuilder\(uri\(path\)\)\s+\.timeout\(config\.(\w+)\(\)\)\s+\.GET\(\);\s+if \(token != null\) \{\s+b\.header\(\"Authorization\", \"Bearer \" \+ token\);"
                 r"\s+\}\s+try \{\s+return sendOnceMoreIfClosedUnanswered\(http, b\.build\(\)\);\s+\} catch \(IOException e\) \{\s+throw new (SimutException)\(\"HTTP request failed for \" \+ path, e\);",
         "prazo_nome_envio", "exc_base")
     if f["prazo_nome_envio"] != f["prazo_nome"]:
@@ -384,13 +440,13 @@ def fatos_chamada(fonte: sa.Fonte) -> dict[str, str]:
     if produto % 1024:
         raise sa.Falta(f"{SC}: MAX_RESPONSE_BYTES is {produto} bytes, which is no whole number of KiB: the figure shows KiB")
     f["limite"] = str(produto // 1024)
-    fonte.exigir(SC, r"http\.sendAsync\(req, cappedUtf8\(MAX_RESPONSE_BYTES\)\);", "the figure says the answer is held to MAX_RESPONSE_BYTES")
-    fonte.exigir(SC, r"return timeout\.isPresent\(\)\s+\? pending\.get\(saturatedNanos\(timeout\.get\(\)\), TimeUnit\.NANOSECONDS\)\s+: pending\.get\(\);\s+\} catch \(TimeoutException e\) \{\s+pending\.cancel\(true\);"
+    exigir(fonte, SC, r"http\.sendAsync\(req, cappedUtf8\(MAX_RESPONSE_BYTES\)\);", "the figure says the answer is held to MAX_RESPONSE_BYTES")
+    exigir(fonte, SC, r"return timeout\.isPresent\(\)\s+\? pending\.get\(saturatedNanos\(timeout\.get\(\)\), TimeUnit\.NANOSECONDS\)\s+: pending\.get\(\);\s+\} catch \(TimeoutException e\) \{\s+pending\.cancel\(true\);"
                      r"\s+throw new HttpTimeoutException\(", "the figure says the whole answer has to arrive within the timeout")
-    fonte.exigir(SC, r'return new IOException\(refusal != null \? refusal : "device answer larger than " \+ max \+ " bytes"\);', "the figure says an answer past the cap is a failure of the send")
-    fonte.exigir(SC, r"try \{\s+return boundedSend\(http, req\);\s+\} catch \(IOException e\) \{\s+if \(!closedBeforeAnyAnswerByte\(e\)\) \{\s+throw e;\s+\}\s+return boundedSend\(http, req\);",
+    exigir(fonte, SC, r'return new IOException\(refusal != null \? refusal : "device answer larger than " \+ max \+ " bytes"\);', "the figure says an answer past the cap is a failure of the send")
+    exigir(fonte, SC, r"try \{\s+return boundedSend\(http, req\);\s+\} catch \(IOException e\) \{\s+if \(!closedBeforeAnyAnswerByte\(e\)\) \{\s+throw e;\s+\}\s+return boundedSend\(http, req\);",
                  "the figure says a connection closed before the first byte is sent once more")
-    fonte.exigir(SC, r'if \(msg != null && msg\.contains\("header parser received no bytes"\)\) \{\s+return true;', "the figure says it is the connection closed before the first byte that is sent once more")
+    exigir(fonte, SC, r'if \(msg != null && msg\.contains\("header parser received no bytes"\)\) \{\s+return true;', "the figure says it is the connection closed before the first byte that is sent once more")
     # the session: a 401, and a 403 of /api/sensors and /api/calib when GET /api/perms answers 401, drop the session, log in and send once more (the two paths of the client agree)
     ler(SC, r"boolean needsRelogin = resp\.statusCode\(\) == (\d+)\s+\|\| \(sensors403Quirk && resp\.statusCode\(\) == (\d+) && isSessionExpiredOnPermsLocked\(\)\);"
             r"\s+if \(needsRelogin\) \{\s+token = null;\s+loginLocked\(\);\s+resp = sendAuthOnce\(method, path, form\);\s+\}", "codigo_sessao", "codigo_proibido")
@@ -405,9 +461,9 @@ def fatos_chamada(fonte: sa.Fonte) -> dict[str, str]:
     concordar("codigo_sessao", "codigo_perms", "the 401 that /api/perms answers and the one that drops the session")
     ler(SC, r'HttpResponse<String> resp = executeAuthenticatedJson\("(/api/calib)", jsonBody\);', "rota_calib")
     # the wait: a 503 with Retry-After (and a 429 of /api/calib) up to maxBusyRetries times, from 1 s to MAX_RETRY_AFTER_SEC, with the lock; close( ) wakes it
-    ler(SC, r"if \(resp\.statusCode\(\) == (\d+) && isTransientBusy\(resp\) && busyAttempt < config\.(maxBusyRetries)\(\)\) \{\s+sleepUnlessClosed\(TimeUnit\.SECONDS\.toNanos\("
+    ler(SC, r"if \(resp\.statusCode\(\) == (\d+) && isTransientBusy\(resp\) && busyAttempt < config\.(\w+)\(\)\) \{\s+sleepUnlessClosed\(TimeUnit\.SECONDS\.toNanos\("
             r"retrySleepSeconds\(resp\.headers\(\), \d+\)\)\);\s+continue;\s+\}\s+return resp;", "codigo_ocupado", "max_nome")
-    ler(SC, r"boolean retryable = resp\.statusCode\(\) == (\d+) \|\| \(resp\.statusCode\(\) == (\d+) && isTransientBusy\(resp\)\);\s+if \(retryable && retry < config\.(maxBusyRetries)\(\)\) \{"
+    ler(SC, r"boolean retryable = resp\.statusCode\(\) == (\d+) \|\| \(resp\.statusCode\(\) == (\d+) && isTransientBusy\(resp\)\);\s+if \(retryable && retry < config\.(\w+)\(\)\) \{"
             r"\s+sleepUnlessClosed\(TimeUnit\.SECONDS\.toNanos\(retrySleepSeconds\(resp\.headers\(\), \d+\)\)\);\s+continue;\s+\}\s+return resp;",
         "codigo_limite", "codigo_ocupado_json", "max_nome_json")
     concordar("codigo_ocupado", "codigo_ocupado_json", "the 503 of the two paths of the client")
@@ -415,12 +471,13 @@ def fatos_chamada(fonte: sa.Fonte) -> dict[str, str]:
     ler(SC, r'private static boolean isTransientBusy\(HttpResponse<String> resp\) \{\s+return resp\.headers\(\)\.firstValue\("(Retry-After)"\)\.isPresent\(\);', "cabecalho_espera")
     ler(SC, r"return Math\.max\((\d+), Integer\.parseInt\(v\.trim\(\)\)\);", "espera_min")
     ler(SC, r"static final int MAX_RETRY_AFTER_SEC = (\d+);", "espera_max")
-    fonte.exigir(SC, r"return Math\.min\(MAX_RETRY_AFTER_SEC, parseRetryAfter\(headers, fallback\)\);", "the figure says the wait is held to MAX_RETRY_AFTER_SEC")
-    fonte.exigir(SC, r"private void sleepUnlessClosed\(long nanos\) \{\s+try \{\s+if \(closeSignal\.await\(Math\.max\(1L, nanos\), TimeUnit\.NANOSECONDS\)\) \{\s+throw new SimutException\(\"SimutClient is closed\"\);",
+    exigir(fonte, SC, r"return Math\.min\(MAX_RETRY_AFTER_SEC, parseRetryAfter\(headers, fallback\)\);", "the figure says the wait is held to MAX_RETRY_AFTER_SEC")
+    exigir(fonte, SC, r"private void sleepUnlessClosed\(long nanos\) \{\s+try \{\s+if \(closeSignal\.await\(Math\.max\(1L, nanos\), TimeUnit\.NANOSECONDS\)\) \{\s+throw new SimutException\(\"SimutClient is closed\"\);",
                  "the figure says close( ) wakes the wait")
     # the number of waits: the two factories of the configuration give it, and they have to agree
     de = {
-        esquema: fonte.achar(
+        esquema: achar(
+            fonte,
             CFG,
             rf'public static SimutConfig {esquema}\(String host, int port, String username, String password\) \{{\s+return new SimutConfig\(\s+buildUri\("{esquema}", host, port\),'
             r"\s+username,\s+password,\s+Duration\.ofSeconds\(\d+\),\s+(\d+),\s+Duration\.ofSeconds\(\d+\),",
@@ -434,9 +491,9 @@ def fatos_chamada(fonte: sa.Fonte) -> dict[str, str]:
     ler(SC, r'if \(code == (\d+) && isTransientBusy\(resp\)\) \{\s+return new (SimutBusyException)\(parseRetryAfter\(resp, \d+\), "Device busy \(\d+\): " \+ excerpt\(body\)\);\s+\}\s+return new (SimutApiException)\(code, ',
         "codigo_ocupado_final", "exc_ocupado", "exc_api")
     concordar("codigo_ocupado", "codigo_ocupado_final", "the 503 that waits and the 503 that becomes busy")
-    fonte.exigir(EXC, r"^public class (SimutException) extends RuntimeException \{", "the figure names SimutException")
+    exigir(fonte, EXC, r"^public class (SimutException) extends RuntimeException \{", "the figure names SimutException")
     for nome in (f["exc_auth"], f["exc_troca"], f["exc_ocupado"], f["exc_api"]):
-        fonte.exigir(EXC, rf"^    public static final class ({nome}) extends SimutException \{{", f"the figure names {nome}")
+        exigir(fonte, EXC, rf"^    public static final class ({nome}) extends SimutException \{{", f"the figure names {nome}")
     return f
 
 
@@ -596,49 +653,48 @@ def fatos_arquitetura(fonte: sa.Fonte) -> dict[str, str]:
     """What the arquitetura figure draws, read from the sources in `fonte`: every name and number is a group of a pattern, none is written here. The prose around them is."""
     f: dict[str, str] = {}
 
-    def ler(rel: str, padrao: str, *nomes: str) -> None:
-        for nome, valor in zip(nomes, fonte.achar(rel, padrao).groups(), strict=True):
+    def ler(rel: str, padrao: str, *nomes: str, vezes: int = 1) -> None:
+        for nome, valor in zip(nomes, achar(fonte, rel, padrao, vezes).groups(), strict=True):
             f[nome] = valor
 
     # the environment, as AGENTS.md states it, and the firmware it supports
-    ler(AGENTS, r"(Ubuntu Server) \+ (Tomcat) (\d+) \+ (Java) (\d+) \+ (PostgreSQL), com o front (React) / (TypeScript) \((Node\.js) (\d+)\+\)",
+    # a number of the prose is read by the label that marks its line, and not by the sentence around it: the sentence may be rewritten, the label is the line's name
+    ler(AGENTS, r"^- \*\*Ambiente:\*\*[^\n]*?(Ubuntu Server) \+ (Tomcat) (\d+) \+ (Java) (\d+) \+ (PostgreSQL)[^\n]*?(React) / (TypeScript) \((Node\.js) (\d+)\+\)",
         "so", "tomcat_nome", "tomcat", "java_nome", "java", "banco", "front_a", "front_b", "node_nome", "node")
-    ler(AGENTS, r"\*\*Firmware:\*\* (simut-pro) (v[0-9.]+-pro) ou mais novo", "firmware_nome", "firmware")
+    ler(AGENTS, r"^- \*\*Firmware:\*\* (simut-pro) (v[0-9.]+-pro)\b", "firmware_nome", "firmware")
     # the example's war and the SDK's version
     ler(POM_EXEMPLO, r"<packaging>(war)</packaging>", "pacote")
     ler(POM_EXEMPLO, r"<finalName>(simut)</finalName>", "contexto")
     f["war"] = f"{f['contexto']}.{f['pacote']}"
     ler(POM_SDK, r"<artifactId>(simut-sdk)</artifactId>\s+<version>([^<]+)</version>", "sdk_nome", "sdk_versao")
     # the front's way in: the filter stands in front of /api/*, with a header, a scheme and a token of at least so many characters, and the token is not the browser's
-    ler(FILTRO, r'@WebFilter\(filterName = "[^"]+", urlPatterns = "(/api/\*)"\)\s+public final class (ApiAccessFilter) implements Filter \{\s+static final String TOKEN_VARIABLE = "(SIMUT_API_TOKEN)";'
+    ler(FILTRO, r'@WebFilter\(filterName = "[^"]+", urlPatterns = "(/[^"]*\*)"\)\s+public final class (ApiAccessFilter) implements Filter \{\s+static final String TOKEN_VARIABLE = "(SIMUT_API_TOKEN)";'
                 r"\s+static final int MIN_TOKEN_LENGTH = (\d+);", "rota_api", "filtro", "token_nome", "token_minimo")
     ler(FILTRO, r'private static final String SCHEME = "(Bearer) ";', "esquema_api")
     ler(FILTRO, r'if \(!presents\(req\.getHeader\("(Authorization)"\), token\)\) \{', "cabecalho_api")
-    fonte.exigir(FILTRO, r"shared by whoever calls \(the server side of the front, or the reverse proxy that adds the\s+\* header\)",
-                 "the figure says the token belongs to the server side of the front or to the proxy, and not to the browser")
-    ler(DEVICES, r'@WebServlet\(name = "[^"]+", urlPatterns = "(/api/devices/\*)"\)\s+public final class (DevicesApiServlet) extends HttpServlet \{', "rota_devices", "servlet_devices")
+    exigir(fonte, FILTRO, r"String token = SimutBootstrap\.env\(TOKEN_VARIABLE\);",
+           "the figure says the token is a secret of the server's environment (the filter reads it there and compares it with the header of the call), and not the browser's")
+    ler(DEVICES, r'@WebServlet\(name = "[^"]+", urlPatterns = "(/[^"]*\*)"\)\s+public final class (DevicesApiServlet) extends HttpServlet \{', "rota_devices", "servlet_devices")
     if not f["rota_devices"].startswith(f["rota_api"][:-1]):
         raise sa.Falta(f"{DEVICES}: {f['servlet_devices']} answers {f['rota_devices']}, which is not under {f['rota_api']}, the route of {f['filtro']}: the figure draws the servlet behind the filter")
     # what the device posts: two routes, the second for the alarm line, the headers that carry its identity
-    ler(WEBHOOK, r'@WebServlet\(name = "[^"]+", urlPatterns = \{"(/webhook/simut)", "(/webhook/simut/alarm)"\}\)\s+public final class (SimutWebhookServlet) extends HttpServlet \{',
+    ler(WEBHOOK, r'@WebServlet\(name = "[^"]+", urlPatterns = \{"(/[^"]+)", "(/[^"]+)"\}\)\s+public final class (SimutWebhookServlet) extends HttpServlet \{',
         "rota_webhook", "rota_alarme", "servlet_webhook")
     ler(WEBHOOK, r'protected void service\(HttpServletRequest req, HttpServletResponse resp\) throws IOException \{\s+if \(!"(POST)"\.equals\(req\.getMethod\(\)\)\) \{', "metodo_webhook")
-    ler(WEBHOOK, r'boolean alarmLine = req\.getServletPath\(\)\.endsWith\("(/alarm)"\);', "sufixo_alarme")
+    ler(WEBHOOK, r'boolean alarmLine = req\.getServletPath\(\)\.endsWith\("(/[^"]+)"\);', "sufixo_alarme")
     if not f["rota_alarme"].endswith(f["sufixo_alarme"]):
         raise sa.Falta(f"{WEBHOOK}: the route {f['rota_alarme']} does not end with {f['sufixo_alarme']}, the suffix the servlet takes for the alarm line")
     ler(WEBHOOK, r'String uid = strip\(req\.getHeader\("(X-SIMUT-Uid)"\)\);', "cab_uid")
     ler(WEBHOOK, r'String incomingCfg = strip\(req\.getHeader\("(X-SIMUT-Cfg)"\)\);', "cab_cfg")
-    ler(WEBHOOK, r'the alarm line \(the "(\d+)nd line"\) on', "segunda")
+    ler(WEBHOOK, r'\(the "(\d+)nd line"\)', "segunda")
     # the registry: one SimutClient for each device, made by the bootstrap with an executor of virtual threads and a cooldown, over HTTP or HTTPS as the row of the device says
     ler(SC, r"^public final class (SimutClient) implements AutoCloseable \{", "cliente")
-    ler(REGISTRO, r"public final class (SimutClientRegistry) implements AutoCloseable \{", "registro")
-    fonte.exigir(REGISTRO, r"public SimutClient register\(String uid, SimutConfig config\) \{", "the figure says the registry makes a SimutClient for each device that is registered")
-    fonte.exigir(REGISTRO, r"SimutClient client = new SimutClient\(config, sharedHttpClient\);\s+client\.expectSerial\(uid\);\s+SimutClient previous = clients\.put\(uid, client\);",
-                 "the figure says the registry holds one SimutClient for each uid")
+    ler(REGISTRO, r"public final class (\w+) implements AutoCloseable \{", "registro")
+    exigir(fonte, REGISTRO, REGISTRA, "the figure says the registry makes a SimutClient for each device that is registered and holds one for each uid")
     ler(BOOTSTRAP, r"public final class (SimutBootstrap) implements ServletContextListener \{", "bootstrap")
-    ler(BOOTSTRAP, r"executor = Executors\.(newVirtualThreadPerTaskExecutor)\(\);\s+registry = new (SimutClientRegistry)\(executor\);", "executor", "registro_bootstrap")
+    ler(BOOTSTRAP, r"executor = Executors\.(newVirtualThreadPerTaskExecutor)\(\);\s+registry = new (\w+)\(executor\);", "executor", "registro_bootstrap")
     if f["registro_bootstrap"] != f["registro"]:
-        raise sa.Falta(f"{BOOTSTRAP}: it makes a {f['registro_bootstrap']} and the registry the SDK declares is {f['registro']}: the figure draws one")
+        raise sa.Falta(f"{BOOTSTRAP}: it makes a {f['registro_bootstrap']} and the registry the SDK declares ({REGISTRO}) is {f['registro']}: the figure draws one")
     ler(BOOTSTRAP, r"registry\.setSyncCooldown\(Duration\.ofSeconds\((\d+)\)\);", "intervalo")
     ler(BOOTSTRAP, r"registry\.register\(device\.uid\(\), device\.useHttps\(\)\s+\? SimutConfig\.(https)\(device\.host\(\), device\.port\(\), user, password\)"
                     r"\s+: SimutConfig\.(http)\(device\.host\(\), device\.port\(\), user, password\)\);", "https", "http")
@@ -646,12 +702,21 @@ def fatos_arquitetura(fonte: sa.Fonte) -> dict[str, str]:
     ler(BOOTSTRAP, r"pelo pool (jdbc)/simut \(", "jdbc")
     f["jdbc"] = f["jdbc"].upper()
     # one call at a time for each device, with the session's Bearer
-    fonte.exigir(SC, r"Serializes all HTTP requests with a \{@link ReentrantLock\} \(one request at a time per device\),", "the figure says one call at a time for each device")
-    fonte.exigir(SC, r"private final ReentrantLock lock = new ReentrantLock\(\);", "the figure says a call takes the lock of the device")
+    exigir(fonte, SC, r"private final ReentrantLock lock = new ReentrantLock\(\);", "the figure says a call takes the lock of the device")
     ler(SC, r'\.GET\(\);\s+if \(token != null\) \{\s+b\.header\("(Authorization)", "(Bearer) " \+ token\);', "cabecalho_auth", "esquema")
     # the tables: every CREATE TABLE of the example's schema, in the order it creates them
-    fonte.achar(SCHEMA, r"^CREATE TABLE (\w+) \(")
-    f["tabelas"] = "\n".join(re.findall(r"^CREATE TABLE (\w+) \(", fonte.ler(SCHEMA), re.M))
+    # (a CREATE TABLE the pattern does not match would be left out of the figure without a word: the count of the file's CREATE TABLE has to be the count of the matches)
+    fonte.achar(SCHEMA, TABELA)
+    sql = fonte.ler(SCHEMA)
+    nomes = [m.group(1) for m in re.finditer(TABELA, sql, sa.FLAGS_PADRAO)]
+    declaradas = len(CRIA_TABELA.findall(sql))
+    if len(nomes) != declaradas:
+        raise sa.Falta(f"{SCHEMA}: the file has {declaradas} CREATE TABLE and the pattern {TABELA} matches {len(nomes)} time(s): a table the pattern does not match would be left out of "
+                       "the figure, so write it as CREATE TABLE [IF NOT EXISTS] [schema.]name ( or teach the pattern the new form")
+    repetidas = sorted({nome for nome in nomes if nomes.count(nome) > 1})
+    if repetidas:
+        raise sa.Falta(f"{SCHEMA}: the pattern {TABELA} matches {len(nomes)} time(s), and the table {', '.join(repetidas)} is among them more than once: the figure draws each table once")
+    f["tabelas"] = "\n".join(nomes)
     return f
 
 
@@ -812,8 +877,8 @@ def fatos_equalizacao(fonte: sa.Fonte) -> dict[str, str]:
     f = fatos_chamada(fonte)
     f.update(fatos_arquitetura(fonte))
 
-    def ler(rel: str, padrao: str, *nomes: str) -> None:
-        for nome, valor in zip(nomes, fonte.achar(rel, padrao).groups(), strict=True):
+    def ler(rel: str, padrao: str, *nomes: str, vezes: int = 1) -> None:
+        for nome, valor in zip(nomes, achar(fonte, rel, padrao, vezes).groups(), strict=True):
             f[nome] = valor
 
     def concordar(nome: str, outro: str, onde: str) -> None:
@@ -837,38 +902,45 @@ def fatos_equalizacao(fonte: sa.Fonte) -> dict[str, str]:
     ler(WEBHOOK, r'if \(uid == null\) \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "st_uid", "cod_uid")
     ler(WEBHOOK, r'if \(incomingCfg == null \|\| !CFG_CRC\.matcher\(incomingCfg\)\.matches\(\)\) \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "st_cfg", "cod_cfg")
     ler(WEBHOOK, r'private static void tooLarge\(HttpServletResponse resp\) throws IOException \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "st_corpo", "cod_corpo")
-    fonte.exigir(WEBHOOK, r"if \(req\.getContentLengthLong\(\) > MAX_BODY_BYTES\) \{\s+tooLarge\(resp\);", "the figure says a body past MAX_BODY_BYTES is refused by its declared length")
-    fonte.exigir(WEBHOOK, r"readNBytes\(MAX_BODY_BYTES \+ 1\);\s+if \(body\.length > MAX_BODY_BYTES\) \{\s+tooLarge\(resp\);", "the figure says a body past MAX_BODY_BYTES is refused by what is read")
+    exigir(fonte, WEBHOOK, r"if \(req\.getContentLengthLong\(\) > MAX_BODY_BYTES\) \{\s+tooLarge\(resp\);", "the figure says a body past MAX_BODY_BYTES is refused by its declared length")
+    exigir(fonte, WEBHOOK, r"readNBytes\(MAX_BODY_BYTES \+ 1\);\s+if \(body\.length > MAX_BODY_BYTES\) \{\s+tooLarge\(resp\);", "the figure says a body past MAX_BODY_BYTES is refused by what is read")
     ler(WEBHOOK, r'if \(found\.isEmpty\(\)\) \{(?:(?!\n        \}\n)[\s\S])*?Http\.error\(resp, (\d+), "([a-z_]+)",', "st_aparelho", "cod_aparelho")
     ler(WEBHOOK, r'if \(!sourceMatches\(req\.getRemoteAddr\(\), device\.host\(\)\)\) \{(?:(?!\n        \}\n)[\s\S])*?Http\.error\(resp, (\d+), "([a-z_]+)",', "st_fonte", "cod_fonte")
-    fonte.exigir(WEBHOOK, r"Only the TCP peer address is trusted, never a header\.", "the figure says only the TCP address of the source counts, never a header")
+    exigir(fonte, WEBHOOK, r"Only the TCP peer address is trusted, never a header\.", "the figure says only the TCP address of the source counts, never a header")
     ler(WEBHOOK, r'root = Http\.MAPPER\.readTree\(body\);\s+\} catch \(IOException e\) \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "st_json", "cod_json")
     ler(WEBHOOK, r'if \(root == null \|\| !root\.isArray\(\)\) \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "st_array", "cod_array")
-    # what it stores (the first copy wins, a record that is not valid is skipped and counted), what it answers, and that the answer comes before the re-read
+    # what it stores (the first copy wins, a record that is not valid is skipped and counted), what it answers, and the re-read is started before the answer is written and does not hold it
     ler(WEBHOOK, r"Parsed<Reading> parsed = parseReadings\(root\);\s+stored = repository\.(saveReadings)\(uid, parsed\.items\(\)\);[\s\S]*?\s+equalize\(uid, incomingCfg, device\.cfgCrc\(\)\);"
                  r'\s+ObjectNode answer = Http\.MAPPER\.createObjectNode\(\);\s+answer\.put\("(status)", "ok"\);\s+answer\.put\("(received)", root\.size\(\)\);'
                  r'\s+answer\.put\("(stored)", stored\);\s+answer\.put\("(skipped)", skipped\);\s+Http\.json\(resp, (\d+), answer\);',
         "grava_leitura", "campo_status", "campo_recebido", "campo_gravado", "campo_pulado", "st_ok")
     ler(WEBHOOK, r"Parsed<AlarmEvent> parsed = parseEvents\(root\);\s+stored = repository\.(saveAlarmEvents)\(uid, parsed\.items\(\)\);", "grava_evento")
-    fonte.exigir(WEBHOOK, r"The first copy of \(device, ts, channel\) wins", "the figure says the first copy of a reading wins")
-    fonte.exigir(WEBHOOK, r"\} catch \(InvalidBody e\) \{\s+skipped\+\+;", "the figure says a record that is not valid is skipped and counted, and the batch is not refused")
-    fonte.exigir(WEBHOOK, r"if \(ts > System\.currentTimeMillis\(\) / 1000 \+ FUTURE_TOLERANCE_SECONDS\) \{\s+throw new InvalidBody\(", "the figure says a record dated too far ahead is one that is not valid")
-    fonte.exigir(WEBHOOK, r"\} catch \(SQLException e\) \{\s+Http\.sqlFailure\(resp, e\);", "the figure says a failure of the database is answered by the HTTP helper")
+    exigir(fonte, SCHEMA, r"PRIMARY KEY \(device_uid, ts, channel\)", "the figure says the first copy of a reading wins: the key of a reading is (device, ts, channel), and the insert does nothing on a conflict")
+    exigir(fonte, WEBHOOK, r"\} catch \(InvalidBody e\) \{\s+skipped\+\+;", "the figure says a record that is not valid is skipped and counted, and the batch is not refused", vezes=2)  # parseReadings and parseEvents
+    exigir(fonte, WEBHOOK, r"if \(ts > System\.currentTimeMillis\(\) / 1000 \+ FUTURE_TOLERANCE_SECONDS\) \{\s+throw new InvalidBody\(", "the figure says a record dated too far ahead is one that is not valid")
+    exigir(fonte, WEBHOOK, r"\} catch \(SQLException e\) \{\s+Http\.sqlFailure\(resp, e\);", "the figure says a failure of the database is answered by the HTTP helper")
     ler(WEBHOOK, r'CompletableFuture<Boolean> future = registry\.(syncIfConfigChangedAsync)\(uid, incomingCfg, knownCfg, store\);\s+// The answer is already on its way when this fails, '
                  r'so the log is the only place the failure can show up\.\s+future\.whenComplete\(\(ran, error\) -> \{\s+if \(error != null\) \{\s+LOG\.log\(Level\.WARNING, "Equalização de "', "metodo_sync")
-    # the registry: an equal CRC stops there, the cooldown holds the same device back, and the re-read runs in its executor
-    fonte.exigir(REGISTRO, r"if \(incomingCfgCrc == null \|\| incomingCfgCrc\.equalsIgnoreCase\(lastKnownCfgCrc\)\) \{\s+return CompletableFuture\.completedFuture\(false\);",
-                 "the figure says that a CRC equal to the stored one ends it with nothing fetched")
-    fonte.exigir(REGISTRO, r"if \(last != null && \(System\.nanoTime\(\) - last\) < cooldownNanos\) \{\s+return CompletableFuture\.completedFuture\(false\);",
-                 "the figure says a new CRC waits out the cooldown after a re-read")
-    fonte.exigir(REGISTRO, r"lastSyncNanos\.put\(key, System\.nanoTime\(\)\);", "the figure says the cooldown counts from the end of a re-read: the stamp is set when it ends")
-    fonte.exigir(REGISTRO, r"A follow-up is not held back by the \{@linkplain #setSyncCooldown cooldown\}",
-                 "the figure says the one follow-up queued during a re-read does not wait for the cooldown")
-    fonte.exigir(REGISTRO, r"successor\.set\(current\.next\);", "the figure says the follow-up starts when the running re-read ends")
-    fonte.exigir(REGISTRO, r"executor\.execute\(\(\) -> run\(uid, sync\)\);", "the figure says the re-read runs in the executor of the registry, off the thread of the request")
-    ler(REGISTRO, r"DeviceSnapshot snapshot = sync\.client\.(fetchSnapshot)\(\);\s+sync\.onUpdated\.accept\(snapshot\);", "metodo_snapshot_registro")
+    # the registry, each premise in the method that makes it: an equal CRC stops syncIfConfigChangedAsync before anything is fetched and the cooldown holds the same device back
+    # there, the stamp is set in run( ) once the re-read has ended, the follow-up starts from run( ) through start( ), and start( ) hands the re-read to the executor and never looks
+    # at the cooldown (a premise that held anywhere in the file would pass with the line moved to another method)
+    entrada = r"public CompletableFuture<Boolean> syncIfConfigChangedAsync\((?:(?!\n    \}\n)[\s\S])*?"
+    corrida = r"private void run\(String uid, Sync sync\) \{(?:(?!\n    \}\n)[\s\S])*?"
+    exigir(fonte, REGISTRO, entrada + r"if \(incomingCfgCrc == null \|\| incomingCfgCrc\.equalsIgnoreCase\(lastKnownCfgCrc\)\) \{\s+return CompletableFuture\.completedFuture\(false\);",
+           "the figure says that a CRC equal to the stored one ends it with nothing fetched")
+    exigir(fonte, REGISTRO, entrada + r"if \(last != null && \(System\.nanoTime\(\) - last\) < cooldownNanos\) \{\s+return CompletableFuture\.completedFuture\(false\);",
+           "the figure says a new CRC inside the cooldown is dropped")
+    exigir(fonte, REGISTRO, corrida + r"sync\.client\.\w+\(\);(?:(?!\n    \}\n)[\s\S])*?lastSyncNanos\.put\(key, System\.nanoTime\(\)\);",
+           "the figure says the cooldown counts from the end of a re-read: the stamp is set in run( ), after the device was read")
+    exigir(fonte, REGISTRO, corrida + r"successor\.set\(current\.next\);", "the figure says the follow-up takes the place of the running re-read when it ends")
+    exigir(fonte, REGISTRO, corrida + r"Sync next = successor\.get\(\);\s+if \(next != null\) \{\s+start\(uid, next\);",
+           "the figure says the follow-up starts from the end of the running re-read, through start( ), and not through the call that checks the cooldown")
+    exigir(fonte, REGISTRO, r"private void start\(String uid, Sync sync\) \{(?:(?!\n    \}\n|cooldown|lastSyncNanos)[\s\S])*?executor\.execute\(\(\) -> run\(uid, sync\)\);",
+           "the figure says the re-read runs in the executor of the registry, off the thread of the request, and start( ) does not wait for the cooldown")
+    ler(REGISTRO, r"private void run\(String uid, Sync sync\) \{\s+Throwable failure = null;\s+try \{\s+DeviceSnapshot snapshot = sync\.client\.(\w+)\(\);\s+sync\.onUpdated\.accept\(snapshot\);",
+        "metodo_snapshot_registro")
     # the client: fetchSnapshot( ) under the lock of the device and the five routes it reads, in its order
-    ler(SC, r"public (DeviceSnapshot) (fetchSnapshot)\(\) \{\s+lock\.lock\(\);\s+try \{\s+DeviceStatus status = getStatus\(\);\s+PinPolicy policy = getPinPolicy\(\);"
+    ler(SC, r"public (DeviceSnapshot) (\w+)\(\) \{\s+lock\.lock\(\);\s+try \{\s+DeviceStatus status = getStatus\(\);\s+PinPolicy policy = getPinPolicy\(\);"
             r"\s+List<SimutSensor> sensors = listSensors\(\);\s+List<SimutUser> users = listUsers\(\);", "tipo_snapshot", "metodo_snapshot")
     concordar("metodo_snapshot", "metodo_snapshot_registro", f"{SC} and {REGISTRO}: the method the client has and the one the registry calls")
     ler(SC, r'public DeviceStatus getStatus\(\) \{\s+HttpResponse<String> resp = executeAuthenticated\("(GET)", "(/api/\w+)", null, false\);', "m_status", "r_status")
@@ -886,12 +958,17 @@ def fatos_equalizacao(fonte: sa.Fonte) -> dict[str, str]:
     ler(REPOSITORIO, r'private static void replaceUsers\(Connection c, String uid, List<SimutUser> users\) throws SQLException \{\s+try \(PreparedStatement delete = '
                      r'c\.prepareStatement\("DELETE FROM (\w+) WHERE device_uid = \?"\)\)', "tabela_usuarios")
     ler(REPOSITORIO, r'public int saveReadings\(String uid, List<Reading> readings\) throws SQLException \{\s+return inTransaction\(c -> \{\s+int inserted = 0;'
-                     r'\s+try \(PreparedStatement ps = c\.prepareStatement\(\s+"INSERT INTO (\w+) \(device_uid, ts, channel, value\) VALUES \(\?, \?, \?, \?\) "\s+\+ "(ON CONFLICT DO NOTHING)"\)\)',
+                     r'\s+try \(PreparedStatement ps = c\.prepareStatement\(\s+"INSERT INTO (\w+) \(device_uid, ts, channel, value\) VALUES \(\?, \?, \?, \?\) "\s+\+ "(ON CONFLICT[^"]*)"\)\)',
         "tabela_leituras", "on_conflict")
     ler(REPOSITORIO, r'public int saveAlarmEvents\(String uid, List<AlarmEvent> events\) throws SQLException \{\s+return inTransaction\(c -> \{\s+int inserted = 0;'
                      r'\s+try \(PreparedStatement ps = c\.prepareStatement\(\s+"INSERT INTO (\w+) \(device_uid, ts, seq, channel_id, code, val, lo, hi, until_ts, "'
-                     r'\s+\+ "username, raw\) VALUES \(\?, \?, \?, \?, \?, \?, \?, \?, \?, \?, \?::jsonb\) (ON CONFLICT DO NOTHING)"\)\)', "tabela_eventos", "on_conflict_eventos")
+                     r'\s+\+ "username, raw\) VALUES \(\?, \?, \?, \?, \?, \?, \?, \?, \?, \?, \?::jsonb\) (ON CONFLICT[^"]*)"\)\)', "tabela_eventos", "on_conflict_eventos")
     concordar("on_conflict", "on_conflict_eventos", f"{REPOSITORIO}: the readings and the events")
+    # the tables the repository writes are tables the schema creates (the names are read from the repository; the figure draws the schema's)
+    tabelas = f["tabelas"].split("\n")
+    for chave in ("tabela_aparelhos", "tabela_sensores", "tabela_usuarios", "tabela_leituras", "tabela_eventos"):
+        if f[chave] not in tabelas:
+            raise sa.Falta(f"{REPOSITORIO}: it writes the table {f[chave]}, which {SCHEMA} does not create (it creates {', '.join(tabelas)}): the figure draws the tables of the schema")
     # the helper that answers: the failure of the database is 503 with a Retry-After, or 500 when it is no failure of availability
     ler(HTTP, r'if \(unavailable\) \{\s+resp\.setHeader\("([A-Za-z-]+)", "(\d+)"\);\s+error\(resp, (\d+), "([a-z_]+)",[\s\S]*?\);\s+\} else \{\s+error\(resp, (\d+), "([a-z_]+)",',
         "cab_espera_banco", "espera_banco", "st_banco", "cod_banco", "st_interno", "cod_interno")
@@ -1128,6 +1205,9 @@ def desenhar_todas(fonte: sa.Fonte, figuras: Sequence[Figura] | None = None) -> 
     figure) for a layout that does not fit or a drawing that is no valid SVG."""
     figuras = FIGURAS if figuras is None else figuras
     cores, familias = sa.tokens(fonte, LAB)
+    for rel, padrao in list(fonte.padroes):
+        if rel == LAB:
+            contar(fonte, rel, padrao)  # the builder reads the tokens with a plain search: a second block of tokens would be ignored without a word
     desenhados: dict[str, str] = {}
     for fig in figuras:
         for tema in TEMAS:
@@ -1147,9 +1227,47 @@ def desenhar_todas(fonte: sa.Fonte, figuras: Sequence[Figura] | None = None) -> 
     return desenhados
 
 
+def _num(valor: str | None) -> float | None:
+    try:
+        return None if valor is None else float(valor)
+    except ValueError:
+        return None
+
+
+def _geometria(e: ET.Element, etiqueta: str) -> list[str]:
+    """The faults of one element's corner radius and coordinates, read back from the file: the builder refuses them when it draws, but a file edited by hand is not drawn by it."""
+    falhas: list[str] = []
+
+    def fora(nome: str, desvio: float = 0) -> None:
+        valor = e.get(nome)
+        v = _num(valor)
+        if valor is not None and (v is None or (v - desvio) % sa.GRADE):
+            falhas.append(f'<{etiqueta} {nome}="{valor}">: off the {sa.GRADE} px grid')
+
+    if etiqueta == "rect":
+        rx = e.get("rx")
+        if _num(rx) not in RAIOS:
+            falhas.append(f'<rect rx="{rx}">: a corner radius that is neither 6 nor 12')
+        for nome, desvio in (("x", 0.5), ("y", 0.5), ("width", -1), ("height", -1)):  # a 1 px line is drawn inside its box: at x + .5 and a width less 1
+            fora(nome, desvio)
+    elif etiqueta == "text":
+        fora("x")
+        fora("y")
+    elif etiqueta == "circle":
+        fora("cx")
+        fora("cy")
+    elif etiqueta == "polyline":
+        pontos = e.get("points") or ""
+        if any(v is None or v % sa.GRADE for v in (_num(parte) for parte in re.split(r"[\s,]+", pontos.strip()) if parte)):
+            falhas.append(f'<polyline points="{pontos}">: a point off the {sa.GRADE} px grid')
+    return falhas
+
+
 def falhas_do_svg(texto: str, permitidas: Collection[str]) -> list[str]:
     """The faults of one drawing as an <img> shows it: [] when it is well-formed XML, LARGURA wide, with a <title> and a <style>, no colour but the values of its theme's token
-    block (`permitidas`), none outside the <style>, no var( ) left in it (an <img> sees no property of the page) and a rule in the <style> for every class an element uses."""
+    block (`permitidas`) written as a hex value, none as a function (rgb( ), hsl( ), hwb( ), lab( ), lch( ), oklab( ), oklch( ), color( ), color-mix( )) or as a name, none outside the
+    <style>, no var( ) left in it (an <img> sees no property of the page), a rule in the <style> for every class an element uses, every corner radius 6 or 12 and every coordinate
+    on the 4 px grid (the builder holds these when it draws; this reads the file again)."""
     try:
         raiz = ET.fromstring(texto)  # noqa: S314 - our own drawing and the file written from it
     except ET.ParseError as erro:
@@ -1167,7 +1285,10 @@ def falhas_do_svg(texto: str, permitidas: Collection[str]) -> list[str]:
     for cor in re.findall(r"(?<!url\()#[0-9a-fA-F]{3,8}\b", "\n".join([regras, *atributos])):
         if cor not in permitidas:
             falhas.append(f"the colour {cor} is no value of the theme's tokens")
-    if re.search(r"\b(?:rgb|rgba|hsl|hsla)\(", regras + "\n".join(atributos)):
+    for nome_da_cor in COR_NO_ESTILO.findall(regras):
+        if nome_da_cor.lower() in NOMES_DE_COR:
+            falhas.append(f"the colour name {nome_da_cor} in the <style>: the colour of a drawing is a token of its theme")
+    if FUNCAO_DE_COR.search(regras):
         falhas.append("a colour written as a function")
     if "var(" in texto:
         falhas.append("a var( ) left in the file")
@@ -1182,6 +1303,7 @@ def falhas_do_svg(texto: str, permitidas: Collection[str]) -> list[str]:
             neutro = valor in ("none", "currentColor", "inherit") or valor.startswith("url(#")  # a value that is no colour
             if nome == "style" or not neutro:
                 falhas.append(f'<{etiqueta} {nome}="{valor}">: a colour outside the <style>')
+        falhas += _geometria(e, etiqueta)
     com_regra = set(re.findall(r"\.(dg-[\w-]+)", regras))
     for c in sorted({c for e in raiz.iter() if e is not raiz for c in e.get("class", "").split()} - com_regra):
         falhas.append(f"the class {c} has no rule in the <style>")
@@ -1412,7 +1534,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--docs", default=str(ROOT), help="the root the documents of FIGURAS are read under (default: the repository)")
     ap.add_argument("--fonte", default=str(ROOT), help="the root of the tree the facts are read from (default: the repository)")
     a = ap.parse_args(argv)
-    if a.preview:
+    reconfigurar = getattr(sys.stdout, "reconfigure", None)
+    if reconfigurar is not None:
+        reconfigurar(errors="backslashreplace")  # a finding with an accent must not stop on a stdout that is not UTF-8
+    try:
+        return _executar(a)
+    except Exception as e:  # noqa: BLE001 - whatever else goes wrong is a refusal to draw (2), and never the 1 that means "there are findings"
+        print(f"diagramas: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+
+
+def _executar(a: argparse.Namespace) -> int:
+    if a.preview is not None:
+        if not a.preview.strip():
+            print("diagramas: --preview needs the name of the folder the pages are written into", file=sys.stderr)
+            return 2
         try:
             paginas = previa(a.preview, a.images, FIGURAS)
         except sa.Falta as e:
