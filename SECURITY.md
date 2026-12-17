@@ -110,7 +110,7 @@ No Maven Central, cada arquivo, o pom também, tem o seu `.asc` ao lado, conferi
 
 ## Versões suportadas
 
-Só a versão mais recente do `simut-sdk` recebe correções de segurança (hoje, a 0.1.x), dentro do [escopo de suporte](README.md#escopo-de-suporte): firmware simut-pro v3.0.4-pro ou mais novo e o ambiente Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL.
+Só a versão mais recente do `simut-sdk` recebe correções de segurança, dentro do [escopo de suporte](README.md#escopo-de-suporte): firmware simut-pro v3.0.4-pro ou mais novo e o ambiente Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL.
 
 ## Reportando vulnerabilidades
 
