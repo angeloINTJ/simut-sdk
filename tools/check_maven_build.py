@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -40,13 +41,19 @@ MISSING_MAVEN = (
 )
 
 
+def maven_version_key(path: Path) -> tuple[int, ...]:
+    """Numeric version tuple from an apache-maven-<ver>/bin/mvn path so 3.9.16 sorts above 3.9.9."""
+    folder = path.parent.parent.name
+    return tuple(int(part) for part in re.findall(r"\d+", folder))
+
+
 def maven_candidates() -> list[str | None]:
     """Where mvn may be, the explicit choice first; find_maven keeps the first that is an executable file."""
     home_opt = Path.home() / ".local" / "opt"
     return [
         os.environ.get("MAVEN_CMD"),
         shutil.which("mvn"),
-        *sorted((str(p) for p in home_opt.glob("apache-maven-*/bin/mvn")), reverse=True),
+        *(str(p) for p in sorted(home_opt.glob("apache-maven-*/bin/mvn"), key=maven_version_key, reverse=True)),
     ]
 
 
@@ -108,6 +115,28 @@ def project_version(pom: Path) -> str:
     return rest.split("<version>", 1)[1].split("</version>", 1)[0].strip()
 
 
+def example_sdk_version(pom: Path) -> str | None:
+    """The version of io.github.angelointj:simut-sdk requested by the example's pom.xml, or None if absent."""
+    text = pom.read_text(encoding="utf-8")
+    match = re.search(
+        r"<groupId>\s*io\.github\.angelointj\s*</groupId>\s*"
+        r"<artifactId>\s*simut-sdk\s*</artifactId>\s*"
+        r"<version>\s*([^<\s]+)\s*</version>",
+        text,
+    )
+    return match.group(1).strip() if match else None
+
+
+def check_example_version(sdk_version: str, example_pom: Path) -> list[str]:
+    """Ensure the example's pom.xml asks for the same simut-sdk version that java/pom.xml builds."""
+    found = example_sdk_version(example_pom)
+    if found is None:
+        return [f"{example_pom.name}: missing io.github.angelointj:simut-sdk dependency version"]
+    if found != sdk_version:
+        return [f"{example_pom.name}: depends on simut-sdk {found}, expected {sdk_version} (java/pom.xml)"]
+    return []
+
+
 def copy_tree(src: Path, dst: Path) -> Path:
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns("target"))
     return dst
@@ -139,6 +168,11 @@ def main(argv: Sequence[str] = ()) -> int:
         print(MISSING_MAVEN, file=sys.stderr, flush=True)
         return 2
     version = project_version(SDK_DIR / "pom.xml")
+    version_findings = check_example_version(version, EXAMPLE_DIR / "pom.xml")
+    if version_findings:
+        for finding in version_findings:
+            print(f"FAIL: {finding}", file=sys.stderr)
+        return 1
     names = artifact_names(version)
     with tempfile.TemporaryDirectory(prefix="simut-maven-gate-") as tmp:
         builds: list[Path] = []

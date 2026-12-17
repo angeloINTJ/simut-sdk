@@ -114,6 +114,40 @@ class ProjectVersionTests(unittest.TestCase):
             ["simut-sdk-1.2.3.jar", "simut-sdk-1.2.3-sources.jar", "simut-sdk-1.2.3-javadoc.jar"],
         )
 
+    def test_maven_version_key_sorts_numerically(self) -> None:
+        paths = [
+            Path("/opt/apache-maven-3.9.9/bin/mvn"),
+            Path("/opt/apache-maven-3.9.16/bin/mvn"),
+            Path("/opt/apache-maven-3.10.0/bin/mvn"),
+        ]
+        ordered = [p.parent.parent.name for p in sorted(paths, key=gate.maven_version_key, reverse=True)]
+        self.assertEqual(ordered, ["apache-maven-3.10.0", "apache-maven-3.9.16", "apache-maven-3.9.9"])
+
+    def test_example_version_matches_sdk_and_rejects_mismatch_or_missing(self) -> None:
+        sdk_version = gate.project_version(gate.SDK_DIR / "pom.xml")
+        self.assertEqual(gate.check_example_version(sdk_version, gate.EXAMPLE_DIR / "pom.xml"), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pom = Path(tmp) / "pom.xml"
+            pom.write_text(
+                "<project><dependencies><dependency>"
+                "<groupId>io.github.angelointj</groupId>"
+                "<artifactId>simut-sdk</artifactId>"
+                "<version>0.2.0</version>"
+                "</dependency></dependencies></project>",
+                encoding="utf-8",
+            )
+            findings = gate.check_example_version("0.2.1", pom)
+            self.assertEqual(len(findings), 1)
+            self.assertIn("0.2.0", findings[0])
+            self.assertIn("0.2.1", findings[0])
+
+            pom.write_text("<project><dependencies></dependencies></project>", encoding="utf-8")
+            missing = gate.check_example_version("0.2.1", pom)
+            self.assertEqual(len(missing), 1)
+            self.assertIn("missing", missing[0])
+
+
 
 if __name__ == "__main__":
     unittest.main()
