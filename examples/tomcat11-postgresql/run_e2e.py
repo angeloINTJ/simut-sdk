@@ -15,8 +15,9 @@ For each PostgreSQL major, on 127.0.0.1 and on ports the kernel hands out:
      and its error codes;
   4b. checks that the front API is closed: no token or a wrong one gives 401 and leaves the device as it was; a second
      PUT to a device whose first PUT is retrying, and a burst of them, get 429 at once and cost the webhook nothing;
-     every PUT that reached the device left one audit line and no other request left one; the errors the container
-     makes (an unknown route, a body that stalls) are JSON without the server's name or a stack trace; nosniff is on;
+     every PUT that reached the device left one audit line and no other request left one; container errors
+     for an unknown route or wrong method are JSON without the server's name or a stack trace, and a body
+     that stalls gets 400 without the server's name or a stack trace; nosniff is on;
   4c. starts two more Tomcats, one without SIMUT_API_TOKEN and one with 31 characters of it, and checks that the front
      API answers 503 api_auth_not_configured to everything, that the webhook still answers, and that the log carries
      one WARNING about it and never the token;

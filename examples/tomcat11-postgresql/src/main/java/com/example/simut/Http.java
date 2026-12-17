@@ -82,23 +82,17 @@ final class Http {
 
     /**
      * The client stopped sending (a body that stalls until the connector's timeout) or is gone. An {@code IOException}
-     * that escapes {@code service()} makes Tomcat answer with its own HTML page, which carries a stack trace and the
-     * server version; answered here, the client gets a JSON 400 and the log one line without the stack. Once the
-     * response is committed nothing can be answered, and the exception goes on to the container.
-     *
-     * <p>The answer is flushed on purpose. A failed read leaves the request in error, and Tomcat's ErrorReportValve then
-     * replaces whatever is still in the response buffer with its own page; it leaves alone only a response that already
-     * wrote bytes. Without the flush the JSON is built and never sent (found with the stalled-body check of run_e2e.py).
+     * that escapes {@code service()} could log a stack trace; logging one clean line here and calling {@code sendError(400)}
+     * delegates the HTTP 400 page to Tomcat's {@code ErrorReportValve} (configured with {@code showReport="false"} and
+     * {@code showServerInfo="false"} so no stack trace or server version is sent). Once the connector times out reading
+     * the body, Tomcat 11 marks the processor in error state and serves that valve page regardless of servlet buffers.
      */
     static void ioFailure(HttpServletResponse resp, IOException failure) throws IOException {
         LOG.log(Level.WARNING, "Falha de E/S com o cliente: " + safe(describe(failure)));
         if (resp.isCommitted()) {
             throw failure;
         }
-        resp.resetBuffer();
-        error(resp, 400, "invalid_body", "O corpo do pedido não chegou inteiro ou a conexão caiu. Envie o corpo "
-            + "completo de uma vez e tente de novo.");
-        resp.flushBuffer();
+        resp.sendError(HttpServletResponse.SC_BAD_REQUEST);
     }
 
     /** Only the media type counts: {@code application/json; charset=utf-8} is JSON too. */

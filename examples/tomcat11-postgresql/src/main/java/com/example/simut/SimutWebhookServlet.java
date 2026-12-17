@@ -157,7 +157,7 @@ public final class SimutWebhookServlet extends HttpServlet {
         } catch (SQLException e) {
             Http.sqlFailure(resp, e);
         } catch (IOException e) {
-            // A body that stalls or is cut off: answered in JSON like every other refusal, never with Tomcat's own page.
+            // A body that stalls or is cut off: log one clean line and signal 400 (Tomcat's ErrorReportValve answers).
             Http.ioFailure(resp, e);
         } catch (RuntimeException e) {
             Http.internalError(resp, e);
