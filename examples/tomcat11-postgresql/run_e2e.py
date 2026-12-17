@@ -877,6 +877,25 @@ class Scenario:
                    statuses == {404} and len(messages) <= 1, f"{len(messages)} message(s), statuses {sorted(statuses)}")
         status, _, body = api(tomcat, "GET", "/devices/SIMU-NOT-REGISTERED/sensors")
         self.check("API with an unknown uid gives 404 device_not_found", status == 404 and json_error(body) == "device_not_found", f"HTTP {status}")
+
+        # A device inserted into simut_devices after startup is not in the registry yet: PUT must answer 503
+        # device_not_registered (not 404 sensor_not_found), and repeated webhooks must rate-limit the warning.
+        late_uid = "SIMU-LATE-0001"
+        pg.psql(DB_ROLE, "simut",
+                "INSERT INTO simut_devices (uid, host, port) VALUES (:'u', '127.0.0.1', 18080) ON CONFLICT DO NOTHING;",
+                u=late_uid)
+        status, _, body = put_alarms(tomcat, late_uid, 0, {"tempMin": 2.0, "tempMax": 8.0})
+        self.check("PUT for a device added after startup gives 503 device_not_registered",
+                   status == 503 and json_error(body) == "device_not_registered", f"HTTP {status} {json_error(body)}")
+        late_sizes = log_sizes(tomcat.log_dir)
+        late_statuses = [self.post(hook, late_uid, cfg, readings_body(self.next_ts()))[0] for _ in range(3)]
+        time.sleep(1.5)
+        late_msgs = {line.split(" WARNING ", 1)[-1] for line in new_log_lines(tomcat.log_dir, late_sizes)
+                     if f"Equalização de {late_uid}" in line}
+        self.check("3 webhooks for a device added after startup leave at most one WARNING asking to restart Tomcat",
+                   late_statuses == [200, 200, 200] and len(late_msgs) <= 1
+                   and (not late_msgs or all("reinicie o Tomcat" in m for m in late_msgs)),
+                   f"statuses={late_statuses}, msgs={len(late_msgs)}: {sorted(late_msgs)}")
         mark = tomcat.console_size()
         status, _, body = put_alarms(tomcat, DEVICE_UID, 0, b'{"tempMin":"cold"}')
         self.check("API with an invalid body gives 400 invalid_body", status == 400 and json_error(body) == "invalid_body", f"HTTP {status}")

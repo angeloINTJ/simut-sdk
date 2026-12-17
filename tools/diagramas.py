@@ -923,7 +923,7 @@ def fatos_equalizacao(fonte: sa.Fonte) -> dict[str, str]:
     exigir(fonte, WEBHOOK, r"if \(ts > System\.currentTimeMillis\(\) / 1000 \+ FUTURE_TOLERANCE_SECONDS\) \{\s+throw new InvalidBody\(", "the figure says a record dated too far ahead is one that is not valid")
     exigir(fonte, WEBHOOK, r"\} catch \(SQLException e\) \{\s+Http\.sqlFailure\(resp, e\);", "the figure says a failure of the database is answered by the HTTP helper")
     ler(WEBHOOK, r'CompletableFuture<Boolean> future = registry\.(syncIfConfigChangedAsync)\(uid, incomingCfg, knownCfg, store\);\s+// The answer is already on its way when this fails, '
-                 r'so the log is the only place the failure can show up\.\s+future\.whenComplete\(\(ran, error\) -> \{\s+if \(error != null\) \{\s+LOG\.log\(Level\.WARNING, "Equalização de "', "metodo_sync")
+                 r'so the log is the only place the failure can show up\.\s+future\.whenComplete\(\(ran, error\) -> \{\s+if \(error != null\) \{(?:(?!\n        \}\);)[\s\S])*?LOG\.log\(Level\.WARNING, "Equalização de "', "metodo_sync")
     # the registry, each premise in the method that makes it: an equal CRC stops syncIfConfigChangedAsync before anything is fetched and the cooldown holds the same device back
     # there, the stamp is set in run( ) once the re-read has ended, the follow-up starts from run( ) through start( ), and start( ) hands the re-read to the executor and never looks
     # at the cooldown (a premise that held anywhere in the file would pass with the line moved to another method)

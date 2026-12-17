@@ -334,7 +334,8 @@ De onde saem as exceções que a aplicação traduz nas respostas abaixo: o praz
 | `400`, `404`, `422` ou `429` | `device_refused` | O próprio aparelho recusou o pedido, com esse status | Mostra `message`; no `429`, tenta de novo mais tarde |
 | `429` | `device_busy` | Já há um `PUT` em andamento para esse aparelho | Tenta de novo depois de `Retry-After` segundos |
 | `502` | `device_auth_failed`, `device_password_change_required`, `device_api_error`, `device_unreachable` | Problema do servidor com o aparelho: senha da conta de serviço, permissão, rede | Avisa o operador; **não** o manda ao login |
-| `503` | `device_busy`, `database_unavailable`, `device_not_registered` | Alguém usa o display do aparelho, o banco não respondeu, o aparelho entrou depois da subida | Tenta de novo depois de `Retry-After` segundos, quando vier |
+| `503` | `device_busy`, `database_unavailable` | Alguém usa o display do aparelho ou o banco não respondeu | Tenta de novo depois de `Retry-After` segundos |
+| `503` | `device_not_registered` | O aparelho entrou em `simut_devices` depois da subida do Tomcat | Avisa o administrador para reiniciar o Tomcat (**não** tenta de novo) |
 | `503` | `api_auth_not_configured` | O servidor está sem `SIMUT_API_TOKEN` | Avisa o administrador: é configuração, não falha do usuário |
 | `504` | `device_timeout` | O aparelho não respondeu a tempo | Tenta de novo |
 | `500` | `internal_error` | Defeito no servidor | Mostra `message`; o detalhe está no log do Tomcat |

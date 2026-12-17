@@ -7,6 +7,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.angelointj.simut.SimutClientRegistry;
+import io.github.angelointj.simut.SimutException;
 import io.github.angelointj.simut.model.DeviceSnapshot;
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletException;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -302,6 +304,17 @@ public final class SimutWebhookServlet extends HttpServlet {
         // The answer is already on its way when this fails, so the log is the only place the failure can show up.
         future.whenComplete((ran, error) -> {
             if (error != null) {
+                Throwable cause = error instanceof CompletionException ce && ce.getCause() != null ? ce.getCause() : error;
+                if (cause instanceof SimutException && cause.getMessage() != null
+                    && cause.getMessage().contains("No SIMUT client registered")) {
+                    String line = rejections.admit("nao-registrado " + uid, "Equalização de " + Http.safe(uid)
+                        + " falhou: aparelho cadastrado depois da subida do Tomcat (reinicie o Tomcat para o servidor "
+                        + "passar a atendê-lo).", System.nanoTime());
+                    if (line != null) {
+                        LOG.log(Level.WARNING, line);
+                    }
+                    return;
+                }
                 LOG.log(Level.WARNING, "Equalização de " + uid + " falhou: " + Http.describe(error));
             }
         });

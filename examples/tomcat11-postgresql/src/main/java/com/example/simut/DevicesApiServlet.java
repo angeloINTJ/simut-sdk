@@ -241,6 +241,17 @@ public final class DevicesApiServlet extends HttpServlet {
             return;
         }
 
+        // Check the registry before reading sensors from the database: a device inserted into simut_devices after
+        // startup has no client in the registry yet, and waiting for its first webhook will not register it.
+        SimutClient client;
+        try {
+            client = registry.get(uid);
+        } catch (SimutException e) {
+            Http.error(resp, 503, "device_not_registered", "O aparelho está em simut_devices mas não foi carregado "
+                + "quando o Tomcat iniciou. Reinicie o Tomcat.");
+            return;
+        }
+
         // The firmware answers 200 and applies nothing to a slot without an active sensor (the SDK documents it and
         // does not ask the device, which would cost a request). The database copy answers for free; it can be a few
         // minutes behind, and the message says so.
@@ -260,15 +271,6 @@ public final class DevicesApiServlet extends HttpServlet {
         String singleBoundProblem = validateAgainstStoredLimits(body, target.get().limitsJson());
         if (singleBoundProblem != null) {
             Http.error(resp, 400, "invalid_body", singleBoundProblem);
-            return;
-        }
-
-        SimutClient client;
-        try {
-            client = registry.get(uid);
-        } catch (SimutException e) {
-            Http.error(resp, 503, "device_not_registered", "O aparelho está em simut_devices mas não foi carregado "
-                + "quando o Tomcat iniciou. Reinicie o Tomcat.");
             return;
         }
         // From here the device is asked. The audit line is written before the answer to the caller, so that a caller
