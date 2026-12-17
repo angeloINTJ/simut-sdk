@@ -38,13 +38,14 @@ O aparelho não assina criptograficamente o que envia, mas leva `t_key` no cabe�
 
 - pedido com `Origin` (vem de navegador);
 - `X-SIMUT-Uid` ausente ou fora de `simut_devices`;
+- `X-SIMUT-Cfg` ausente ou diferente de 8 dígitos hexadecimais (`400 invalid_cfg`);
 - IP de origem diferente do host cadastrado para aquele uid;
 - chave de telemetria ausente ou diferente de `SIMUT_WEBHOOK_KEY` (quando configurada, comparada em tempo constante);
 - corpo acima de 256 KiB, `Content-Type` que não é JSON e JSON malformado.
 
 Dentro de um lote aceito, um registro inválido é pulado e contado em `skipped`, e o resto é gravado. Isso vale também para o registro datado mais de 5 minutos à frente do relógio do servidor: a primeira cópia de cada leitura vence, para um reenvio não entrar duas vezes, e uma leitura com data no futuro, de um aparelho com o relógio adiantado ou de um envio forjado, tomaria o lugar da verdadeira. Registros antigos entram normalmente, porque o aparelho reenvia o que guardou durante uma queda. Cada leitura guarda em `received_at` quando chegou.
 
-Cada recusa vai para o log, uma linha por minuto para cada origem e motivo; as recusas seguintes da mesma origem só são contadas, e a próxima linha diz quantas ficaram de fora. A primeira sempre aparece na hora, com o uid, o que serve para achar o serial de um aparelho novo (passo 6).
+As recusas por uid desconhecido (`404`) e por IP de origem diferente (`403`) vão para o log do Tomcat, uma linha por minuto para cada origem e motivo; as recusas seguintes da mesma origem só são contadas, e a próxima linha diz quantas ficaram de fora. A primeira sempre aparece na hora, com o uid, o que serve para achar o serial de um aparelho novo (passo 6). As demais recusas (como `Origin`, `X-SIMUT-Uid` ausente, `X-SIMUT-Cfg` inválido, chave de telemetria, `Content-Type`, JSON malformado e corpo acima de 256 KiB) devolvem o status HTTP diretamente sem gravar linha no log.
 
 A resposta ao aparelho não espera a releitura: contra um aparelho falso que leva 6 s para responder, o POST que dispara a releitura foi respondido em 4 ms. Depois de cada releitura, o registry segura a próxima do mesmo aparelho por 5 s; mudanças que chegam durante uma releitura viram uma só releitura em seguida.
 
@@ -463,6 +464,7 @@ Se a equalização falha, a causa está num destes pontos: a recusa do webhook, 
 | Webhook `403` `forbidden_source` | O IP do aparelho mudou, ou há um proxy na frente | Corrija `host` em `simut_devices` e publique de novo; com proxy, configure o `RemoteIpValve` |
 | Webhook `404` `device_not_found` | O uid não está em `simut_devices` | Passo 6; o log mostra o uid recusado |
 | Nenhum `POST` do aparelho chega, e o log do Tomcat mostra `Invalid character found in method name [0x160x030x01...]` | A telemetria do aparelho usa TLS (`t_sec` `true` em `GET /api/config`), e o conector do exemplo é HTTP simples | Passo 7: mande `"t_sec": false` (o aparelho reinicia uma vez), ou ponha um proxy com TLS na frente do Tomcat |
+| Webhook `400` `invalid_cfg` | `X-SIMUT-Cfg` ausente ou fora de 8 dígitos hexadecimais | Confira se o firmware ou proxy não removeu/alterou o cabeçalho `X-SIMUT-Cfg` |
 | Webhook `415` ou `400` | O aparelho está em modo CSV ou personalizado (`t_mode` ou `a_mode` diferente de `0` em `GET /api/config`): `415` quando o corpo não se declara JSON, `400` quando se declara mas não é o array que o exemplo lê | Mande `"t_mode":0` e `"a_mode":0` no commit do passo 7, ou escolha JSON na interface web do aparelho; ele guarda o que não entregou e reenvia |
 | A API responde `502` `device_auth_failed` | O aparelho recusou a conta de serviço | Confira `SIMUT_SERVICE_USER`, `SIMUT_SERVICE_PASSWORD` e as permissões da conta |
 | A API responde `503` `api_auth_not_configured` | `SIMUT_API_TOKEN` ausente ou com menos de 32 caracteres | Gere um com `openssl rand -hex 32`, ponha no `/etc/simut/simut.env` e reinicie o Tomcat |
@@ -475,7 +477,7 @@ Se a equalização falha, a causa está num destes pontos: a recusa do webhook, 
 python3 examples/tomcat11-postgresql/run_e2e.py --postgres 16 18
 ```
 
-Precisa de JDK 21, Maven, Tomcat 11 (em `CATALINA_HOME` ou `~/.local/opt/tomcat-11`) e Docker (com o grupo `docker`, pelo `sg docker`). Para cada versão do PostgreSQL, o script compila o SDK e o WAR, sobe um contêiner, o simulador e um Tomcat só dele, em portas livres de `127.0.0.1`, e confere:
+Precisa de JDK 21, Maven, Tomcat 11 (em `CATALINA_HOME` ou `~/.local/opt/tomcat-11`) e Docker (com o grupo `docker`, pelo `sg docker`). O script compila o SDK e o WAR uma vez com JDK 21 e, para cada versão do PostgreSQL, sobe um contêiner, o simulador e um Tomcat só dele, em portas livres de `127.0.0.1`, e confere:
 
 - os webhooks, a equalização e as recusas;
 - a API e os seus erros;

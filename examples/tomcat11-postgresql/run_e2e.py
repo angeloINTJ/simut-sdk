@@ -3,8 +3,8 @@
 
     python3 examples/tomcat11-postgresql/run_e2e.py --postgres 16 18
 
-For each PostgreSQL major, on 127.0.0.1 and on ports the kernel hands out:
-  1. builds the SDK (`mvn install`) and this example's WAR (`mvn package`) with a JDK 21;
+First, the script builds the SDK (`mvn install`) and this example's WAR (`mvn package`) once with a JDK 21; then,
+for each PostgreSQL major, on 127.0.0.1 and on ports the kernel hands out:
   2. starts a `postgres:<major>` container, creates the application's role and database with a random password
      (never printed, never on a command line) and applies `sql/schema.sql`;
   3. starts the simulator and registers it in `simut_devices`, with two more devices: a decoy whose host is
@@ -1182,8 +1182,9 @@ def run_major(report: Report, major: int, args: argparse.Namespace, jdk: Path, w
         tomcat.start(tomcat_app_env(pg, api_token))
         assert tomcat.proc is not None
         cmdline = Path(f"/proc/{tomcat.proc.pid}/cmdline").read_bytes()
-        report.check(f"{label} the database password and the API token are not on Tomcat's command line",
-                     pg.app_password.encode() not in cmdline and api_token.encode() not in cmdline and b"org.apache.catalina.startup.Bootstrap" in cmdline,
+        report.check(f"{label} the database password, service password and API token are not on Tomcat's command line",
+                     pg.app_password.encode() not in cmdline and SERVICE_PASSWORD.encode() not in cmdline
+                     and api_token.encode() not in cmdline and b"org.apache.catalina.startup.Bootstrap" in cmdline,
                      f"{len(cmdline)} bytes of cmdline checked")
         tomcat.deploy(war)
         wait_for("application deployed", lambda: api(tomcat, "GET", "/devices")[0] == 200, 120)
