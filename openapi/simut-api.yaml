@@ -27,8 +27,10 @@ info:
       requisição, o aparelho ignora `Authorization`.
     - **Regra de subconjunto de permissões:** nenhuma conta pode conceder ou gerenciar
       permissões que ela própria não possua. Conta de serviço recomendada: `7433` (`0x1D09`).
-    - **`rejected` em HTTP 200:** em `POST /api/commit_all`, campos recusados mantêm o
-      valor anterior e retornam no array `rejected` dentro de HTTP `200`. Sempre leia `rejected`.
+    - **`rejected` em HTTP 200:** em `POST /api/commit_all`, campos recusados em geral mantêm o
+      valor anterior e retornam no array `rejected` dentro de HTTP `200`. Exceção: `alarms.sensors[].maint`
+      acima de 30 dias (`2592000` s) é cortado para `2592000`, aplicado e também listado em `rejected`.
+      Sempre leia `rejected`.
     - **UTF-8 direto:** envie strings UTF-8 sem escapes `\uXXXX` (ex.: `ensure_ascii=False`).
   license:
     name: MIT
@@ -517,8 +519,10 @@ paths:
 
         **Ações de `users` (todas as versões).** Cada pedido leva até **16** ações em `users.actions`.
         A 17ª e as seguintes são descartadas sem recusa, e `rejected` não as nomeia: confira o
-        resultado com `GET /api/users`. Uma ação recusada volta em `rejected` como `users.<campo>`
-        (por exemplo `users.id`, `users.name`, `users.perms`, `users.type`), dentro de HTTP `200`.
+        resultado com `GET /api/users`. Uma ação recusada volta em `rejected` dentro de HTTP `200`
+        (por exemplo `users.id`, `users.name`, `users.dup`, `users.full`, `users.perms`, `users.pin`,
+        `users.type`); nas demais seções podem ocorrer códigos como `slots.lim`, `maint`, `name`, `tz`,
+        `pin_min`, `log_n`, `t_port`, entre outros (lista aberta conforme o firmware).
 
         **Ação `perm` (v3.1.0-pro).** `{"type":"perm","id":<1..31>,"perms":<0..8191>}` grava os bits de
         permissão de uma conta e mais nada, sem reiniciar o aparelho. Quem pode mudar quem, e as
@@ -771,7 +775,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/CalibUpdateResponse"
         "400":
-          description: Corpo vazio, `hwId` inválido ou pontos de calibração inválidos
+          description: Corpo vazio, `hwId` com caracteres inválidos ou pontos de calibração inválidos (um `hwId` acima de 15 bytes é cortado pelo firmware em vez de recusado)
           content:
             application/json:
               schema:
@@ -1726,7 +1730,7 @@ components:
           type: integer
           minimum: 0
           maximum: 2592000
-          description: "Duração em segundos a partir de agora (`0` encerra; máximo 30 dias)."
+          description: "Duração em segundos a partir de agora (`0` encerra; máximo 30 dias). Acima de 2592000 s, o firmware corta para 2592000, aplica a janela e também lista `maint` em `rejected`."
 
     CommitPayload:
       type: object
@@ -1989,6 +1993,7 @@ components:
         hwId:
           type: string
           pattern: '^[A-Za-z0-9_-]{1,15}$'
+          description: "Até 15 bytes (`^[A-Za-z0-9_-]{1,15}$`); em `/api/calib` o firmware corta o excedente (`jsonExtractCStr`) em vez de recusar, e caracteres fora do padrão continuam recusados com `400`."
         refs:
           type: object
           additionalProperties:
