@@ -14,6 +14,7 @@ line: no firmware file is that long. `String.cpp` is the ArduinoCore-API's, whic
 from __future__ import annotations
 
 import io
+import os
 import re
 import subprocess
 import tokenize
@@ -23,7 +24,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 N = r"(?:[1-9]\d{0,2}|[1-3]\d{3})"
-FILE_LINE = re.compile(rf"(?P<file>[A-Za-z_][\w-]*\.(?:cpp|h|hpp|ino|inc)):{N}")
+_FW_FILE = r"(?P<file>[A-Za-z_][\w-]*\.(?:cpp|h|hpp|ino|inc))"
+FILE_LINE = re.compile(rf"{_FW_FILE}(?::{N}|#L{N}(?:-L?{N})?|\({N}(?:-{N})?\))")
 BARE_LINE = re.compile(rf"(?<![\w/.:\]\)\"\[{{'\\])(?<!localhost):{N}(?:-{N})?(?![\d-])")
 FILE_THEN_LINE = re.compile(rf"(?P<file>[A-Za-z_][\w-]*\.(?:cpp|h|hpp|ino|inc))`?\s*(?:,|\be\b|\band\b)\s*{N}(?:[-/]{N})*(?![\w.])")
 LINE_WORD = re.compile(rf"\b(?:lines?|linhas?)\s+{N}(?:\s*-\s*{N})?(?![\w.])", re.I)
@@ -62,14 +64,27 @@ def findings(rel: str, src: str) -> list[str]:
     return out
 
 
+def list_tracked_files(root: Path = ROOT) -> list[str]:
+    """List tracked and unignored files using -z so non-ASCII filenames are never quoted or escaped."""
+    out = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    return [os.fsdecode(raw) for raw in out.split(b"\0") if raw]
+
+
 class NoFirmwareLineNumbersTests(unittest.TestCase):
     def test_the_repository_cites_no_firmware_line(self) -> None:
-        files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--cached", "--others", "--exclude-standard"],
-                               capture_output=True, text=True, check=True).stdout.splitlines()
         found: list[str] = []
-        for rel in files:
-            if re.search(r"\.(py|java|js|md|yaml|yml|html)$", rel) and (ROOT / rel).is_file():
-                found += findings(rel, (ROOT / rel).read_text(encoding="utf-8", errors="replace"))
+        for rel in list_tracked_files(ROOT):
+            path = ROOT / rel
+            if not path.is_file():
+                continue
+            raw = path.read_bytes()
+            if b"\x00" in raw:
+                continue
+            found += findings(rel, raw.decode("utf-8", errors="replace"))
         self.assertEqual(found, [], "firmware line numbers: name the file or the function (only one the open-source simut has)")
 
     def test_a_line_reference_is_caught_in_every_kind_of_file(self) -> None:
@@ -82,10 +97,20 @@ class NoFirmwareLineNumbersTests(unittest.TestCase):
         self.assertTrue(findings("a.md", "(WebManager_Core.cpp, WebManager_Calib.cpp e 927/964/971)"))
         self.assertEqual(len(findings("a.md", "`SIMUT_PARSE_BUDGET_MS` na linha 50 e `SIMUT_BODY_BUDGET_MS` nas linhas 134-138")), 2)
         self.assertTrue(findings("a.py", 'def f():\n    \"\"\"See line 42 of the parser.\"\"\"\n'))
+        # Additional file types, non-ASCII paths, #L<n>, GitHub links, and (<n>) forms.
+        self.assertTrue(findings("build.sh", "# WebManager_Auth.cpp:12\n"))
+        self.assertTrue(findings("pom.xml", "<!-- WebManager_Commit.cpp:45 -->\n"))
+        self.assertTrue(findings("schema.sql", "-- StorageManager.cpp:88\n"))
+        self.assertTrue(findings("docs/Visão.md", "veja WebManager_Auth.cpp#L42"))
+        self.assertTrue(
+            findings("a.md", "https://github.com/angeloINTJ/simut/blob/main/src/WebManager_Auth.cpp#L42-L50")
+        )
+        self.assertTrue(findings("a.md", "veja WebManager_Commit.cpp(128)"))
 
     def test_ports_times_slices_code_and_public_files_are_not_lines(self) -> None:
         self.assertEqual(findings("a.md", "simuladores em `:18081` e `:18082`, http://localhost:8080 e 127.0.0.1:5432"), [])
         self.assertEqual(findings("a.md", "às 22:34:01, `ArduinoCore-API String.cpp:465-467`"), [])
+        self.assertEqual(findings("a.md", "`ArduinoCore-API String.cpp#L465` e `String.cpp(465)`"), [])
         self.assertEqual(findings("a.py", 'body = data[:160]\nmsg = f"{x[:220]}"\nport = ":80"\n'), [])
         self.assertEqual(findings("A.java", 'String s = "{\\"seq\\":12}"; int y = a ? 1 :23;\n'), [])
         self.assertEqual(findings("a.md", "128 linhas \"at ...\" e 168 KB; (`WebManager_Commit.cpp`, slots pass 2); (Commit.cpp). Era um 400"), [])
