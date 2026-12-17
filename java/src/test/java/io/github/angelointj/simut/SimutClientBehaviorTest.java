@@ -1,6 +1,7 @@
 package io.github.angelointj.simut;
 
 import io.github.angelointj.simut.SimutException.SimutApiException;
+import io.github.angelointj.simut.SimutException.SimutAuthException;
 import io.github.angelointj.simut.SimutException.SimutBusyException;
 import io.github.angelointj.simut.SimutException.SimutRejectedException;
 import io.github.angelointj.simut.model.AlarmLimitsUpdate;
@@ -116,6 +117,13 @@ public final class SimutClientBehaviorTest {
         testResetUserPasswordOnOwnAccountAdoptsNewPassword();
         testUpdateUserPermissionsOnOwnAccountAdoptsNewPassword();
         testCommitAllSectionNamesAreRefusedInUserAndSensorNames();
+        testCommitAllPayloadLimitAndFlags();
+        testChangePasswordAdoptsOnlyExactUsernameMatch();
+        testRenameSensorsLiveRetriesOn429();
+        testUpdateUserPermissionsDryRunToleratesUsersPin();
+        testClearUserPinAndUpdateAlarmsThrowOnRejected();
+        testLoginRejectsMissingCookieAndLockedLoginInit();
+        testBusyRetriesRespectExactMaxBusyRetries();
         System.out.println("ALL JAVA CLIENT BEHAVIOUR TESTS PASSED.");
     }
 
@@ -180,15 +188,25 @@ public final class SimutClientBehaviorTest {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.createContext("/api/login_init", ex -> {
                 loginInits.incrementAndGet();
+                if (answeredByScript(ex, "")) {
+                    return;
+                }
                 send(ex, loginInitStatus,
                     loginInitStatus == 200 ? "{\"nonce\":\"n0\",\"locked\":false}" : "{\"error\":\"rebooting\"}", null);
             });
             server.createContext("/api/login", ex -> {
                 int n = logins.incrementAndGet();
                 lastLoginPass = readForm(ex).getOrDefault("pass", "");
+                if (answeredByScript(ex, "")) {
+                    return;
+                }
                 currentToken = "tok" + n;
                 ex.getResponseHeaders().add("Set-Cookie", "SIMUTSESS=tok" + n + "; Path=/; HttpOnly");
                 send(ex, 200, "{\"ok\":true,\"redirect\":\"" + loginRedirect + "\"}", null);
+            });
+            server.createContext("/api/login_chpass", ex -> {
+                readForm(ex);
+                send(ex, 200, "{\"ok\":true}", null);
             });
             server.createContext("/api/force_chpass", ex -> {
                 forcedChanges.incrementAndGet();
@@ -1974,6 +1992,127 @@ public final class SimutClientBehaviorTest {
                 SimutClient.validateUserName(ok);
                 SimutClient.validateSensorName(ok);
             }
+        }
+    }
+
+    private static void testCommitAllPayloadLimitAndFlags() throws Exception {
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            // Exact 6144 UTF-8 bytes succeeds; 6145 bytes is refused before any network request.
+            String prefix = "{\"sys\":{\"name\":\"";
+            String suffix = "\"}}";
+            int padLen = 6144 - prefix.length() - suffix.length();
+            String exact = prefix + "a".repeat(padLen) + suffix;
+            String tooLong = prefix + "a".repeat(padLen + 1) + suffix;
+            client.commitAll(exact, false, false, false);
+            assertTrue(dev.commits.get() == 1, "6144-byte payload must be sent");
+            expectIae(() -> client.commitAll(tooLong, false, false, false), "6145-byte payload");
+            assertTrue(dev.commits.get() == 1, "6145-byte payload must not reach /api/commit_all");
+
+            // _nosave and _reboot flags must be sent when requested and omitted otherwise.
+            client.commitAll("{\"sys\":{\"name\":\"x\"}}", false, true, false);
+            assertTrue("1".equals(dev.lastCommitForm.get("_nosave"))
+                && !dev.lastCommitForm.containsKey("_reboot")
+                && !dev.lastCommitForm.containsKey("_dry"), "expected only _nosave=1: " + dev.lastCommitForm);
+            client.commitAll("{\"sys\":{\"name\":\"x\"}}", false, false, true);
+            assertTrue("1".equals(dev.lastCommitForm.get("_reboot"))
+                && !dev.lastCommitForm.containsKey("_nosave")
+                && !dev.lastCommitForm.containsKey("_dry"), "expected only _reboot=1: " + dev.lastCommitForm);
+            client.commitAll("{\"sys\":{\"name\":\"x\"}}", false, true, true);
+            assertTrue("1".equals(dev.lastCommitForm.get("_nosave"))
+                && "1".equals(dev.lastCommitForm.get("_reboot")), "expected both _nosave=1 and _reboot=1");
+        }
+    }
+
+    private static void testChangePasswordAdoptsOnlyExactUsernameMatch() throws Exception {
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            client.getStatus();
+            int loginsBefore = dev.logins.get();
+
+            // Different case must NOT adopt the password or drop the token.
+            client.changePassword("SERVER", "Server1234", "OtherPass1");
+            client.getStatus();
+            assertTrue(dev.logins.get() == loginsBefore, "changePassword with different case must keep session");
+
+            // Exact match adopts the new password and drops the token.
+            client.changePassword("server", "Server1234", "NewPass2");
+            client.getStatus();
+            assertTrue(dev.logins.get() == loginsBefore + 1, "changePassword on own account must drop token");
+            assertTrue(dev.lastLoginPass.equals(SimutClient.sha256Latin1Hex("NewPass2")),
+                "next login must use new password hash, got " + dev.lastLoginPass);
+        }
+    }
+
+    private static void testRenameSensorsLiveRetriesOn429() throws Exception {
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(1))) {
+            dev.script("/api/calib", 429, "{\"error\":\"Rate limited\"}", "1");
+            dev.script("/api/calib", 200, "{\"ok\":true}", null);
+            client.renameSensorsLive(Map.of(0, "Probe 1"));
+            assertTrue(dev.calibs.get() == 2, "renameSensorsLive must retry 429 once, calibs=" + dev.calibs.get());
+        }
+    }
+
+    private static void testUpdateUserPermissionsDryRunToleratesUsersPin() throws Exception {
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            dev.script("/api/commit_all", 200,
+                "{\"status\":\"dry\",\"reboot\":false,\"applied\":[\"users\"],\"rejected\":[\"users.pin\"]}", null);
+            dev.script("/api/commit_all", 200,
+                "{\"status\":\"ok\",\"reboot\":false,\"applied\":[\"users\"],\"rejected\":[\"users.pin\"],"
+                    + "\"creds\":[{\"u\":\"ana\",\"p\":\"TempPin1\"}]}", null);
+            CreatedUser created = client.updateUserPermissions(3, "ana", SimutPermissions.PANEL_OPERATOR, "1234");
+            assertTrue(created.username().equals("ana") && created.pinRejected(),
+                "users.pin in dry run must proceed to live commit and report pinRejected=true: " + created);
+            assertTrue(dev.commits.get() == 2, "expected dry run + live commit, got " + dev.commits.get());
+        }
+    }
+
+    private static void testClearUserPinAndUpdateAlarmsThrowOnRejected() throws Exception {
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            dev.script("/api/commit_all", 200,
+                "{\"status\":\"ok\",\"reboot\":false,\"applied\":[],\"rejected\":[\"users.id\"]}", null);
+            try {
+                client.clearUserPin(2);
+                throw new AssertionError("clearUserPin must throw SimutRejectedException when rejected");
+            } catch (SimutRejectedException expected) {
+                assertTrue(expected.getRejectedFields().equals(List.of("users.id")), "rejected=" + expected.getRejectedFields());
+            }
+
+            dev.script("/api/commit_all", 200,
+                "{\"status\":\"ok\",\"reboot\":false,\"applied\":[\"alarms\"],\"rejected\":[\"maint\"]}", null);
+            try {
+                client.updateAlarms(List.of(AlarmLimitsUpdate.forSlot(0).maintSeconds(60).build()));
+                throw new AssertionError("updateAlarms must throw SimutRejectedException when rejected");
+            } catch (SimutRejectedException expected) {
+                assertTrue(expected.getRejectedFields().equals(List.of("maint")), "rejected=" + expected.getRejectedFields());
+            }
+        }
+    }
+
+    private static void testLoginRejectsMissingCookieAndLockedLoginInit() throws Exception {
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            dev.script("/api/login", 200, "{\"ok\":true,\"redirect\":\"/\"}", null);
+            Throwable noCookie = capture(client::login);
+            assertTrue(noCookie instanceof SimutException && noCookie.getMessage().contains("SIMUTSESS"),
+                "login without SIMUTSESS cookie must fail, got " + noCookie);
+
+            int loginsBefore = dev.logins.get();
+            dev.script("/api/login_init", 200, "{\"nonce\":\"n0\",\"locked\":true,\"lockSec\":15}", null);
+            Throwable locked = capture(client::login);
+            assertTrue(locked instanceof SimutAuthException auth && auth.getStatusCode() == 403 && auth.getLockSec() == 15,
+                "locked login_init must throw SimutAuthException(403, lockSec=15), got " + locked);
+            assertTrue(dev.logins.get() == loginsBefore, "locked login_init must not send password hash to /api/login");
+        }
+    }
+
+    private static void testBusyRetriesRespectExactMaxBusyRetries() throws Exception {
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(1))) {
+            client.login();
+            dev.script("/api/commit_all", 503, DISPLAY_IN_USE, "1");
+            dev.script("/api/commit_all", 503, DISPLAY_IN_USE, "1");
+            dev.script("/api/commit_all", 200, "{\"status\":\"ok\",\"reboot\":false,\"applied\":[\"sys\"]}", null);
+            Throwable err = capture(() -> client.commitAll("{\"sys\":{\"name\":\"x\"}}", false, false, false));
+            assertTrue(err instanceof SimutBusyException, "expected SimutBusyException, got " + err);
+            assertTrue(dev.commits.get() == 2,
+                "maxBusyRetries=1 must make 1 initial + 1 retry = 2 attempts, got " + dev.commits.get());
         }
     }
 

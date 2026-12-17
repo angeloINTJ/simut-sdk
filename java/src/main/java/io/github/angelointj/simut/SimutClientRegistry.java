@@ -497,4 +497,9 @@ public final class SimutClientRegistry implements AutoCloseable {
             SimutClient.abortOwnedHttpClient(sharedHttpClient);
         }
     }
+
+    /** Package-private for lifecycle tests verifying that a registry-owned executor is shut down on {@link #close()}. */
+    boolean isExecutorShutdown() {
+        return executor.isShutdown();
+    }
 }

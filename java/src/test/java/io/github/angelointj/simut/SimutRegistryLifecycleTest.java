@@ -45,6 +45,9 @@ public final class SimutRegistryLifecycleTest {
         run("a board that says another serial gets no password", SimutRegistryLifecycleTest::otherSerialRefused, failures);
         run("the same serial in other letter case, or none at all, logs in", SimutRegistryLifecycleTest::sameOrNoSerialLogsIn, failures);
         run("an HttpClient that follows redirects is refused", SimutRegistryLifecycleTest::redirectsRefused, failures);
+        run("remove(uid) closes the removed client", SimutRegistryLifecycleTest::removeClosesClient, failures);
+        run("register(uid) closes the replaced client", SimutRegistryLifecycleTest::registerClosesReplacedClient, failures);
+        run("close() shuts down the registry-owned executor", SimutRegistryLifecycleTest::closeShutsDownOwnedExecutor, failures);
         if (!failures.isEmpty()) {
             System.err.println("FAILED " + failures.size() + " registry lifecycle case(s):");
             failures.forEach(f -> System.err.println("  - " + f));
@@ -254,5 +257,47 @@ public final class SimutRegistryLifecycleTest {
             return;
         }
         throw new AssertionError(what + " was accepted: a redirect would carry the password hash to another host");
+    }
+
+    private static void removeClosesClient() throws Exception {
+        try (Device d = new Device("SIMU000000000001"); SimutClientRegistry registry = new SimutClientRegistry()) {
+            d.release.countDown();
+            SimutClient client = registry.register("SIMU000000000001", d.config());
+            check(client.login(), "login before remove");
+            registry.remove("SIMU000000000001");
+            check(d.logouts.get() == 1, "remove(uid) must close and log out the client, logouts=" + d.logouts.get());
+            boolean closed = false;
+            try {
+                client.login();
+            } catch (SimutException e) {
+                closed = e.getMessage().contains("closed");
+            }
+            check(closed, "removed client must be closed");
+        }
+    }
+
+    private static void registerClosesReplacedClient() throws Exception {
+        try (Device d = new Device("SIMU000000000001"); SimutClientRegistry registry = new SimutClientRegistry()) {
+            d.release.countDown();
+            SimutClient first = registry.register("SIMU000000000001", d.config());
+            check(first.login(), "first client login");
+            SimutClient second = registry.register("SIMU000000000001", d.config());
+            check(first != second, "register must return a new client");
+            check(d.logouts.get() == 1, "register(uid) must close and log out the replaced client, logouts=" + d.logouts.get());
+            boolean closed = false;
+            try {
+                first.login();
+            } catch (SimutException e) {
+                closed = e.getMessage().contains("closed");
+            }
+            check(closed, "replaced client must be closed");
+        }
+    }
+
+    private static void closeShutsDownOwnedExecutor() {
+        SimutClientRegistry registry = new SimutClientRegistry();
+        check(!registry.isExecutorShutdown(), "owned executor must be active before close()");
+        registry.close();
+        check(registry.isExecutorShutdown(), "close() must shut down the executor created by the registry");
     }
 }

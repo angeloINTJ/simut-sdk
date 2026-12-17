@@ -125,12 +125,16 @@ public final class SimutUnitAndFuzzTest {
     private static void testPinPolicy() {
         PinPolicy digits = new PinPolicy(4, 8, 3, 0);
         assertTrue(digits.isValidPin("1234"), "4 digits valid");
+        assertTrue(digits.isValidPin("12345678"), "8 digits (maxLen) valid");
+        assertTrue(!digits.isValidPin("123456789"), "9 digits (above maxLen) invalid");
         assertTrue(!digits.isValidPin("123"), "3 digits invalid");
         assertTrue(!digits.isValidPin("12AB"), "Letters invalid when alphabet=0");
 
         PinPolicy alnum = new PinPolicy(6, 12, 2, 1);
         assertTrue("ABC123".equals(alnum.normalizePin(" abc123 ")), "normalizePin must trim and uppercase");
         assertTrue(alnum.isValidPin("ABC123"), "6 alnum chars valid");
+        assertTrue(alnum.isValidPin("ABC123456789"), "12 alnum chars (maxLen) valid");
+        assertTrue(!alnum.isValidPin("ABC1234567890"), "13 alnum chars (above maxLen) invalid");
         assertTrue(!alnum.isValidPin("abc123"), "Lowercase must fail isValidPin");
     }
 
@@ -326,7 +330,7 @@ public final class SimutUnitAndFuzzTest {
             try {
                 SimutJson.parse(input);
             } catch (SimutException ex) {
-                threwSimut = true;
+                threwSimut = !("0123".equals(input) || "-01".equals(input)) || ex.getMessage().contains("Leading zeros");
             }
             assertTrue(threwSimut, "Strict JSON parser must reject with SimutException: " + input);
         }
@@ -465,7 +469,7 @@ public final class SimutUnitAndFuzzTest {
 
     private static void testPasswordValidation() throws Exception {
         // C0 (\n), DEL and C1 (U+0085) controls, a character above U+00FF, and the firmware floor (8, letter, digit)
-        String[] alwaysBad = {"a", "12345678", "abcdefgh", "ab\ncd1234", "abc\u007F1234", "ab\u0085cd1234", "abc€1234"};
+        String[] alwaysBad = {"a", "Abcdef1", "12345678", "abcdefgh", "ab\ncd1234", "abc\u007F1234", "ab\u0085cd1234", "abc€1234"};
         for (String pw : alwaysBad) {
             boolean threw = false;
             try {
@@ -475,6 +479,7 @@ public final class SimutUnitAndFuzzTest {
             }
             assertTrue(threw, "Weak/invalid password must be rejected: " + pw.replace("\n", "\\n"));
         }
+        SimutClient.validateNewPassword("Abcdef12");
         SimutClient.validateNewPassword("senhã123");
         SimutClient.validateNewPassword("NovaSenha42");
 
