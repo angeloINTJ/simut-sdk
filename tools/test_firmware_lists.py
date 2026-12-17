@@ -1,9 +1,10 @@
-"""The firmware versions the simulator reproduces are written out by hand in three other places; these tests keep them equal.
+"""The firmware versions the simulator reproduces are written out by hand in four other places; these tests keep them equal.
 
 - java/build_and_test.sh runs the Java integration suite once per version (run_integration "<version>" "<uid>"), each run
   with its own UID;
 - examples/tomcat11-postgresql/run_e2e.py offers each version in --firmware;
-- simulator/docker-compose.yml runs only versions the simulator reproduces, the newest among them.
+- simulator/docker-compose.yml runs only versions the simulator reproduces, the newest among them;
+- simulator/README.md lists the reproduced versions in the `--firmware` row of its flags table.
 
 Why: on 2026-12-13 the simulator gained v3.1.1-pro, and nothing failed for a script that kept running only the older
 versions; the Java suite's own version check had compared by name and was found only because 3.1.1-pro was added to
@@ -51,7 +52,22 @@ def compose_versions(text: str) -> list[str]:
     return [str(s["environment"]["SIMUT_FIRMWARE"]) for s in services.values()]
 
 
-def findings(versions: tuple[str, ...], runs: list[tuple[str, str]], choices: list[str], compose: list[str]) -> list[str]:
+def sim_readme_versions(text: str) -> list[str]:
+    """The firmware versions listed in the description cell of `--firmware` in simulator/README.md."""
+    for line in text.splitlines():
+        if line.lstrip().startswith("| `--firmware`"):
+            desc = line.rstrip().rstrip("|").rsplit("|", 1)[-1]
+            return re.findall(r"\b\d+\.\d+\.\d+-pro\b", desc)
+    raise AssertionError("simulator/README.md has no `--firmware` table row")
+
+
+def findings(
+    versions: tuple[str, ...],
+    runs: list[tuple[str, str]],
+    choices: list[str],
+    compose: list[str],
+    readme_versions: list[str],
+) -> list[str]:
     """What differs from the simulator's list, one line per problem."""
     out = []
     ran = [v for v, _ in runs]
@@ -66,6 +82,8 @@ def findings(versions: tuple[str, ...], runs: list[tuple[str, str]], choices: li
         out.append(f"docker-compose.yml runs {compose}, not all reproduced by the simulator {list(versions)}")
     if versions and versions[0] not in compose:
         out.append(f"docker-compose.yml does not run the newest version, {versions[0]}")
+    if sorted(readme_versions) != sorted(versions):
+        out.append(f"simulator/README.md --firmware lists {readme_versions}, the simulator reproduces {list(versions)}")
     return out
 
 
@@ -75,12 +93,24 @@ class FirmwareListsTests(unittest.TestCase):
         self.script = (ROOT / "java" / "build_and_test.sh").read_text(encoding="utf-8")
         self.e2e = (ROOT / "examples" / "tomcat11-postgresql" / "run_e2e.py").read_text(encoding="utf-8")
         self.compose = (ROOT / "simulator" / "docker-compose.yml").read_text(encoding="utf-8")
+        self.sim_readme = (ROOT / "simulator" / "README.md").read_text(encoding="utf-8")
 
-    def _findings(self, script: str | None = None, e2e: str | None = None, compose: str | None = None) -> list[str]:
-        return findings(self.versions, integration_runs(script or self.script), e2e_choices(e2e or self.e2e),
-                        compose_versions(compose or self.compose))
+    def _findings(
+        self,
+        script: str | None = None,
+        e2e: str | None = None,
+        compose: str | None = None,
+        sim_readme: str | None = None,
+    ) -> list[str]:
+        return findings(
+            self.versions,
+            integration_runs(script or self.script),
+            e2e_choices(e2e or self.e2e),
+            compose_versions(compose or self.compose),
+            sim_readme_versions(sim_readme or self.sim_readme),
+        )
 
-    def test_the_four_lists_agree(self) -> None:
+    def test_the_five_lists_agree(self) -> None:
         self.assertGreaterEqual(len(self.versions), 2)
         self.assertEqual(self._findings(), [])
 
@@ -90,14 +120,17 @@ class FirmwareListsTests(unittest.TestCase):
         choices = re.search(r'add_argument\("--firmware", choices=\[[^\]]*\]', self.e2e)
         assert choices
         fewer = choices.group(0).replace(f', "{oldest}"', "").replace(f'"{oldest}", ', "")
+        readme_row = next(r for r in self.sim_readme.splitlines() if r.lstrip().startswith("| `--firmware`"))
+        mutated_row = readme_row.replace(f" ou `{oldest}`", "").replace(f"`{oldest}`, ", "")
         mutants = {
             "a version build_and_test.sh no longer runs": {"script": self.script.replace(line + "\n", "")},
             "two runs with the same UID": {"script": re.sub(r'(run_integration "[^"]+" )"[^"]+"', r'\1"SIMU000000000009"',
                                                             self.script)},
             "a version run_e2e.py no longer offers": {"e2e": self.e2e.replace(choices.group(0), fewer)},
             "the Compose file without the newest version": {"compose": self.compose.replace(f'"{newest}"', f'"{oldest}"')},
+            "simulator/README.md without one version": {"sim_readme": self.sim_readme.replace(readme_row, mutated_row)},
         }
-        original = {"script": self.script, "e2e": self.e2e, "compose": self.compose}
+        original = {"script": self.script, "e2e": self.e2e, "compose": self.compose, "sim_readme": self.sim_readme}
         for name, change in mutants.items():
             with self.subTest(name):
                 for key, text in change.items():

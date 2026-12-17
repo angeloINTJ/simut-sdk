@@ -12,7 +12,7 @@ Contribuições valem para o [escopo de suporte](README.md#escopo-de-suporte): f
    - [`simulator/simut_sim.py`](simulator/simut_sim.py)
    - [`java/`](java/README.md)
 3. **Zero dependências no SDK Java:** mantenha o código de produção em `java/src/main/java` restrito à biblioteca padrão do JDK (`--release 17`) para evitar conflitos no Tomcat 11.
-4. **Valide tudo localmente antes de abrir PR,** com um JDK 21 instalado (no Ubuntu, `sudo apt install openjdk-21-jdk`; sem ele, a rodada reprova):
+4. **Valide tudo localmente antes de abrir PR,** com JDK 21, Maven, `uv` (para `ruff`/`mypy` em versão fixa), Node.js 20+ e as dependências de `tools/requirements-ci.txt` instalados (no Ubuntu, `sudo apt install openjdk-21-jdk maven` e `python3 -m pip install -r tools/requirements-ci.txt`; sem JDK 21, `uv` ou Node.js, a rodada reprova):
    ```bash
    python3 tools/ci_local.py
    ```

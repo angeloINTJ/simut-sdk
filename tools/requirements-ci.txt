@@ -1,5 +1,6 @@
 # Python packages the gates import: PyYAML in openapi/validate_openapi.py, tools/check_openapi_mutants.py,
-# tools/test_openapi_prose.py, tools/bench_openapi_parity.py and simulator/test_simut_sim.py; jsonschema in
+# tools/test_openapi_prose.py, tools/test_firmware_lists.py, tools/test_workflows.py,
+# tools/bench_openapi_parity.py and simulator/test_simut_sim.py; jsonschema in
 # openapi/validate_openapi.py. The simulator itself needs only the standard library.
 # Pinned to the versions the gates were proven with (Ubuntu 26.04 packages, 2026-12-10). Install with:
 #   python3 -m pip install -r tools/requirements-ci.txt
