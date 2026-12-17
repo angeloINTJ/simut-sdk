@@ -1655,6 +1655,13 @@ class BackendTest(unittest.TestCase):
         self.assertEqual(self.update_alarm_traces(), updates_before, "um pedido recusado deixou um trace de atualização")
         self.assertTrue(stack.device(UID2)["sensors"][0]["alarmsActive"], "o alarme do slot 0 foi desligado por um pedido recusado")
 
+    def test_32b_renomear_slot_inativo_devolve_400_sem_chamar_calib(self) -> None:
+        device_before = self.stack.sim_state(1)["cfg"]
+        resp = self.stack.api("POST", f"/api/lab/devices/{UID2}/sensors/9/rename", {"name": "Fantasma"})
+        self.assertEqual(resp.status, 400, resp.text[:300])
+        self.assertIn("não tem sensor ativo", resp.json()["error"])
+        self.assertEqual(self.stack.sim_state(1)["cfg"], device_before)
+
     def test_32_alarmes_aplicam_so_o_que_o_pedido_manda_e_dizem_isso(self) -> None:
         """Achado 1, controles positivos: o que é válido continua passando, e a resposta e o trace listam só os campos
         que o pedido mandou aplicar (o texto fixo "Limites/alarme/manutenção atualizados" afirmava os três sempre)."""

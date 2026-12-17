@@ -723,6 +723,8 @@ public final class SimutLabServer {
             int slot = parseIntParam(parts[2], "slot");
             Map<String, Object> json = parseJsonObject(body);
             String name = requireString(json, "name");
+            // O aparelho pula um slot vazio e responde 200; sem esta leitura o lab diria "Renomeado ao vivo".
+            requireActiveSensor(client.listSensors(), slot);
             client.renameSensorsLive(Map.of(slot, name));
             addTrace("SDK -> SIMUT", "client.renameSensorsLive(" + slot + ", \"" + name + "\")",
                 elapsedMs(reqStart), "Renomeado ao vivo via /api/calib sem reboot", true);
