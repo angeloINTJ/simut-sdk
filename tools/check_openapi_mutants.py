@@ -480,6 +480,11 @@ def external_ref_in_parameter(doc: dict[str, Any]) -> None:
     doc["paths"]["/api/status"]["get"]["parameters"].append({"$ref": "other.yaml#/components/parameters/Quiet"})
 
 
+@mutant("refs_resolve", "schemas_valid")
+def non_string_ref_in_schema(doc: dict[str, Any]) -> None:
+    doc["components"]["schemas"]["Probe"] = {"$ref": 5}
+
+
 @mutant("refs_resolve")
 def relative_ref_without_hash(doc: dict[str, Any]) -> None:
     # Dropping the first two characters would turn this into the valid pointer "components/responses/...".
@@ -615,6 +620,22 @@ def keyword_typo_in_additional_properties(doc: dict[str, Any]) -> None:
 def keyword_typo_in_webhook_body(doc: dict[str, Any]) -> None:
     body = doc["webhooks"]["alarmLineEvent"]["post"]["requestBody"]["content"]["application/json"]["schema"]
     body["minItem"] = 1
+
+
+@mutant("schema_keywords")
+def keyword_typo_in_default_response(doc: dict[str, Any]) -> None:
+    doc["paths"]["/api/status"]["get"]["responses"]["default"] = {
+        "description": "Unexpected error",
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "requird": ["error"],
+                    "properties": {"error": {"type": "string", "maxLenght": 3}},
+                }
+            }
+        },
+    }
 
 
 @mutant("schema_keywords")
@@ -996,14 +1017,36 @@ def relaxed_pin_uppercase(doc: dict[str, Any]) -> None:
     del doc["components"]["schemas"]["UserActionAdd"]["properties"]["pin"]["pattern"]
 
 
+@mutant("negative_pin_uppercase")
+def relaxed_user_action_pin_uppercase(doc: dict[str, Any]) -> None:
+    doc["components"]["schemas"]["UserActionPin"]["properties"]["pin"]["pattern"] = "^([0-9A-Za-z]{4,16})?$"
+
+
 @mutant("negative_slot_range")
 def relaxed_slot_range(doc: dict[str, Any]) -> None:
     doc["components"]["schemas"]["SlotEditItem"]["properties"]["i"]["maximum"] = 99
 
 
+@mutant("negative_slot_range")
+def relaxed_calib_slot_range(doc: dict[str, Any]) -> None:
+    doc["components"]["schemas"]["CalibSensorEdit"]["properties"]["slot"]["maximum"] = 99
+
+
+@mutant("negative_slot_range")
+def relaxed_action_slot_param_range(doc: dict[str, Any]) -> None:
+    params = doc["paths"]["/api/action"]["post"]["parameters"]
+    slot_param = next(p for p in params if p.get("name") == "slot")
+    slot_param["schema"]["maximum"] = 99
+
+
 @mutant("negative_hwid_charset")
 def relaxed_hwid_charset(doc: dict[str, Any]) -> None:
     del doc["components"]["schemas"]["SlotEditItem"]["properties"]["hwId"]["pattern"]
+
+
+@mutant("negative_hwid_charset")
+def relaxed_calib_hwid_charset(doc: dict[str, Any]) -> None:
+    del doc["components"]["schemas"]["CalibSensorEdit"]["properties"]["hwId"]["pattern"]
 
 
 @mutant("negative_maint_window")

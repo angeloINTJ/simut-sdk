@@ -194,14 +194,28 @@ class ResponseBodyOf:
         return f"{self.method.upper()} {self.path} -> {self.status} ({self.media})"
 
 
-# A sample is aimed at the name of a schema in components/schemas, at the request body of an operation or at one of
-# its response bodies.
-SampleTarget = str | RequestBodyOf | ResponseBodyOf
+@dataclass(frozen=True)
+class ParameterOf:
+    """A sample target for an operation's parameter schema (query, path, header, or cookie)."""
+
+    path: str
+    name: str
+    method: str = "post"
+    location: str = "query"
+
+    def __str__(self) -> str:
+        return f"{self.method.upper()} {self.path} param {self.location}:{self.name}"
+
+
+# A sample is aimed at the name of a schema in components/schemas, at the request body or response body of an
+# operation, or at one of its parameter schemas.
+SampleTarget = str | RequestBodyOf | ResponseBodyOf | ParameterOf
 
 LOGIN_BODY = RequestBodyOf("/api/login")
 LOGIN_CHPASS_BODY = RequestBodyOf("/api/login_chpass")
 COMMIT_ALL_BODY = RequestBodyOf("/api/commit_all")
 COMMIT_ALL_FORBIDDEN = ResponseBodyOf("/api/commit_all", "403")
+ACTION_SLOT_PARAM = ParameterOf("/api/action", "slot", method="post", location="query")
 
 _SHA256_HEX = "0123456789abcdef" * 4  # 64 hex digits: what `pass`, `oldpass` and `newpass` carry over HTTP
 
@@ -507,6 +521,8 @@ POSITIVE_CASES: list[tuple[SampleTarget, Any]] = [
     ("ConfigResponse", CONFIG_V304_BODY),
     ("ConfigResponse", {**CONFIG_V310_BODY, "log_n": 2, "t_port": 65535}),
     ("ConfigResponse", {**CONFIG_V310_BODY, "log_n": 64}),
+    # The parameter schema of POST /api/action?slot=... (0..15).
+    (ACTION_SLOT_PARAM, 15),
     # The body of each closed answer, on the schema of its own (its negative samples differ from it by one change).
     *[(schema, body) for schema, body, _ in CLOSED_ANSWERS],
 ]
@@ -516,8 +532,12 @@ POSITIVE_CASES: list[tuple[SampleTarget, Any]] = [
 NEGATIVE_CASES: list[tuple[str, SampleTarget, Any, str]] = [
     ("perms_ceiling", "UserActionAdd", {"type": "add", "name": "joao", "perms": 65535}, "perms acima de 8191"),
     ("pin_uppercase", "UserActionAdd", {"type": "add", "name": "joao", "pin": "abcd"}, "PIN em minúsculas"),
+    ("pin_uppercase", "UserActionPin", {"type": "pin", "id": 3, "pin": "abcd"}, "PIN em minúsculas em UserActionPin"),
     ("slot_range", "SlotEditItem", {"i": 16, "name": "Sensor"}, "slot acima de 15"),
+    ("slot_range", "CalibSensorEdit", {"slot": 16, "name": "Sensor"}, "slot acima de 15 em CalibSensorEdit"),
+    ("slot_range", ACTION_SLOT_PARAM, 16, "parâmetro slot de /api/action acima de 15"),
     ("hwid_charset", "SlotEditItem", {"i": 0, "hwId": "BAD ID!"}, "hwId com caracteres inválidos"),
+    ("hwid_charset", "CalibSensorEdit", {"slot": 0, "hwId": "BAD ID!"}, "hwId com caracteres inválidos em CalibSensorEdit"),
     ("maint_window", "AlarmSensorEdit", {"idx": 0, "maint": 2592001}, "maint acima de 30 dias"),
     # The five bodies of the /api/action 200 are closed and exclusive: a body that mixes two of them is none of them.
     ("action_body_mixed", "ActionResponse", {"ok": True, "busy": True}, "corpo de /api/action que mistura duas formas"),
@@ -785,6 +805,8 @@ def load_spec(text: str) -> tuple[dict[str, Any], list[Finding]]:
 
 
 def resolve_pointer(doc: dict[str, Any], ref: str) -> Any:
+    if not isinstance(ref, str):
+        raise ValueError(f"$ref deve ser texto interno '#/...' (recebido {type(ref).__name__}: {ref!r})")
     if not ref.startswith("#/"):
         raise ValueError(f"Unsupported external $ref: {ref}")
     cur: Any = doc
@@ -796,17 +818,21 @@ def resolve_pointer(doc: dict[str, Any], ref: str) -> Any:
     return cur
 
 
-def collect_refs(node: Any, path: str = "") -> list[tuple[str, str]]:
-    refs: list[tuple[str, str]] = []
+def collect_ref_entries(node: Any, path: str = "") -> list[tuple[str, Any]]:
+    refs: list[tuple[str, Any]] = []
     if isinstance(node, dict):
-        if "$ref" in node and isinstance(node["$ref"], str):
+        if "$ref" in node:
             refs.append((path or "<root>", node["$ref"]))
         for k, v in node.items():
-            refs.extend(collect_refs(v, f"{path}.{k}" if path else str(k)))
+            refs.extend(collect_ref_entries(v, f"{path}.{k}" if path else str(k)))
     elif isinstance(node, list):
         for idx, item in enumerate(node):
-            refs.extend(collect_refs(item, f"{path}[{idx}]"))
+            refs.extend(collect_ref_entries(item, f"{path}[{idx}]"))
     return refs
+
+
+def collect_refs(node: Any, path: str = "") -> list[tuple[str, str]]:
+    return [(where, ref) for where, ref in collect_ref_entries(node, path) if isinstance(ref, str)]
 
 
 def dereference_schema(doc: dict[str, Any], node: Any, seen: set[str] | None = None) -> Any:
@@ -864,7 +890,9 @@ def iter_responses(doc: dict[str, Any]) -> Iterator[tuple[str, Any]]:
 
 
 # Values under these keys are example payloads or enumerated data, never schemas or objects to inspect.
-_DATA_KEYS = frozenset({"example", "examples", "default", "enum", "const"})
+# Note: "default" is intentionally NOT here because walk() stops at `schema` and never enters JSON Schema keywords;
+# outside `schema:`, "default" is the HTTP response code under `responses:` whose schema must be validated.
+_DATA_KEYS = frozenset({"example", "examples", "enum", "const"})
 
 
 def iter_schema_roots(doc: dict[str, Any]) -> Iterator[tuple[str, Any]]:
@@ -1221,7 +1249,7 @@ def rule_refs_present(doc: dict[str, Any], rep: Report) -> None:
 
 
 def rule_refs_resolve(doc: dict[str, Any], rep: Report) -> None:
-    for where, ref in collect_refs(doc):
+    for where, ref in collect_ref_entries(doc):
         try:
             resolve_pointer(doc, ref)
         except (KeyError, ValueError) as exc:
@@ -1457,7 +1485,20 @@ def _brief(exc: Exception) -> str:
     return str(exc.args[0] if exc.args else exc)[:160]
 
 
-def _absence_is_reported_elsewhere(doc: dict[str, Any], target: RequestBodyOf | ResponseBodyOf) -> bool:
+def build_parameter_validator(doc: dict[str, Any], target: ParameterOf) -> Any:
+    """The validator of the schema that an operation (or its path item) declares for a parameter."""
+    path_item = doc["paths"][target.path]
+    operation = path_item[target.method]
+    candidates = [*_parameters_of(doc, operation), *_parameters_of(doc, path_item)]
+    for param in candidates:
+        if param.get("name") == target.name and param.get("in") == target.location:
+            resolved = dereference_schema(doc, param["schema"])
+            check_schema_cached(resolved)
+            return ByteAwareValidator(resolved)
+    raise KeyError(f"Parameter {target.location}:{target.name} not found on {target.method.upper()} {target.path}")
+
+
+def _absence_is_reported_elsewhere(doc: dict[str, Any], target: RequestBodyOf | ResponseBodyOf | ParameterOf) -> bool:
     """True when what a body target hangs from is absent and the inventory rules already report it.
 
     A deleted operation is one defect with one rule (operations_inventory), and so is a deleted status that the
@@ -1489,6 +1530,8 @@ def sample_findings(doc: dict[str, Any]) -> list[Finding]:
             try:
                 if isinstance(target, str):
                     built[target] = build_validator(doc, target)
+                elif isinstance(target, ParameterOf):
+                    built[target] = build_parameter_validator(doc, target)
                 else:
                     built[target] = build_body_validator(doc, target)
             except (KeyError, TypeError, ValueError, SchemaError) as exc:
