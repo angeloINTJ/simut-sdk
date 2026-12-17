@@ -2394,8 +2394,8 @@ class SimutFirmwareVersionTests(unittest.TestCase):
     # The version the v3.1.0-pro behaviours run on; SimutFirmwareV311Tests runs them all again on v3.1.1-pro.
     V310 = "3.1.0-pro"
 
-    def _start(self, ver: str, https_mode: bool = False) -> tuple[SimutDevice, HttpHelper]:
-        device = SimutDevice(reboot_ms=150, ver=ver, https_mode=https_mode)
+    def _start(self, ver: str, https_mode: bool = False, env: str = "releasetwo") -> tuple[SimutDevice, HttpHelper]:
+        device = SimutDevice(reboot_ms=150, ver=ver, https_mode=https_mode, env=env)
         server = SimutServer("127.0.0.1", 0, device, verbose=False)
         server.start_background()
         self.addCleanup(server.stop)
@@ -2762,6 +2762,61 @@ class SimutFirmwareVersionTests(unittest.TestCase):
         self.assertEqual(st, 200)
         cfg_after = client.get_json("/api/status", auth)[2]["sys"]["cfg"]
         self.assertNotEqual(cfg_after, cfg_before)
+
+    def test_issue06_panelless_alpha_and_air_variants(self) -> None:
+        doc = yaml.safe_load((ROOT / "openapi" / "simut-api.yaml").read_text(encoding="utf-8"))
+        config_validator = build_validator(doc, "ConfigResponse")
+
+        # alpha: panel-less, so GET /api/config omits pin_* and sys.pin_* is ignored without rejected,
+        # while _dry=1 and _nosave=1 remain available.
+        alpha_dev, alpha_client = self._start(self.V310, env="alpha")
+        alpha_auth = self._auth(alpha_client, "admin", "admin1234")
+        st, _, alpha_cfg = alpha_client.get_json("/api/config", alpha_auth)
+        self.assertEqual(st, 200)
+        for key in ("pin_min", "pin_max", "pin_kb", "pin_alpha"):
+            self.assertNotIn(key, alpha_cfg)
+        config_validator.validate(alpha_cfg)
+
+        st, _, res = alpha_client.post_form(
+            "/api/commit_all",
+            {"_payload": json.dumps({"sys": {"pin_min": 6, "pin_kb": 2, "pin_alpha": 1}})},
+            alpha_auth,
+        )
+        self.assertEqual((st, res.get("applied"), res.get("rejected")), (200, [], None))
+        self.assertEqual(alpha_dev._cfg["pin_min"], 4)
+
+        st, _, dry_res = alpha_client.post_form(
+            "/api/commit_all?_dry=1",
+            {"_payload": json.dumps({"sys": {"tz": -4}})},
+            alpha_auth,
+        )
+        self.assertEqual((st, dry_res["status"]), (200, "dry"))
+
+        # air: also omits pin_* and ignores sys.pin_*, and refuses both _dry=1 and _nosave=1 with 400.
+        air_dev, air_client = self._start(self.V310, env="air")
+        air_auth = self._auth(air_client, "admin", "admin1234")
+        st, _, air_cfg = air_client.get_json("/api/config", air_auth)
+        self.assertEqual(st, 200)
+        for key in ("pin_min", "pin_max", "pin_kb", "pin_alpha"):
+            self.assertNotIn(key, air_cfg)
+        config_validator.validate(air_cfg)
+
+        st, _, res = air_client.post_form(
+            "/api/commit_all",
+            {"_payload": json.dumps({"sys": {"pin_min": 6}})},
+            air_auth,
+        )
+        self.assertEqual((st, res.get("applied"), res.get("rejected")), (200, [], None))
+        self.assertEqual(air_dev._cfg["pin_min"], 4)
+
+        for flag in ("_dry=1", "_nosave=1"):
+            st, _, err = air_client.post_form(
+                f"/api/commit_all?{flag}",
+                {"_payload": json.dumps({"sys": {"tz": -4}})},
+                air_auth,
+            )
+            self.assertEqual((st, err), (400, {"error": "dry run not available on this build"}), flag)
+
 
 
 class SimutFirmwareV311Tests(SimutFirmwareVersionTests):

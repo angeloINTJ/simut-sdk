@@ -44,7 +44,7 @@ Para usar a `server`, entre como `admin` e mande `{"users":{"actions":[{"type":"
 | `--port` | `SIMUT_PORT` | `18080` | Porta HTTP |
 | `--uid` | `SIMUT_UID` | `SIMU000000000001` | Serial retornado em `sys.uid` e `X-SIMUT-Uid` |
 | `--name` | `SIMUT_NAME` | `simut-sim` | Nome do aparelho |
-| `--env` | `SIMUT_ENV` | `releasetwo` | `releasetwo`, `release`, `alpha` ou `air` |
+| `--env` | `SIMUT_ENV` | `releasetwo` | `releasetwo`, `release`, `alpha` ou `air` (`alpha` e `air` não têm painel: omitem `pin_*` em `/api/config` e ignoram `sys.pin_*`; `air` também recusa `_dry=1` e `_nosave=1` com `400`) |
 | `--https-mode` | `SIMUT_HTTPS_MODE` | `0` | `1` ativa validação em texto puro em `force_chpass` e `login_chpass` |
 | `--reboot-ms` | `SIMUT_REBOOT_MS` | `800` | Duração simulada do reboot (ms) |
 | `--webhook-url` | `SIMUT_WEBHOOK_URL` | — | URL para envio de `AlarmLineEvent` ao usar `/_sim/panel_edit` |

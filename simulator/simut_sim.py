@@ -1569,14 +1569,15 @@ class SimutDevice:
             "t_port": self._cfg["t_port"],
             "ntp_enabled": self._cfg["ntp_enabled"],
             "now_epoch": self._now_epoch(),
-            "pin_min": self._cfg["pin_min"],
-            "pin_max": PIN_MAX_BY_KB[self._cfg["pin_kb"]],
-            "pin_kb": self._cfg["pin_kb"],
-            "pin_alpha": self._cfg["pin_alpha"],
             "t_key": masked_tk,
             "serial": self.uid,
             "sensors": summary,
         }
+        if self._has_panel():
+            body["pin_min"] = self._cfg["pin_min"]
+            body["pin_max"] = PIN_MAX_BY_KB[self._cfg["pin_kb"]]
+            body["pin_kb"] = self._cfg["pin_kb"]
+            body["pin_alpha"] = self._cfg["pin_alpha"]
         if self._since("3.1.0-pro"):
             # The board sends it after h_int, which the simulator does not model; v3.0.4-pro does not send it.
             body["log_n"] = _log_n_read(self._cfg["log_n"])
@@ -1686,6 +1687,9 @@ class SimutDevice:
         no_save = form.get("_nosave") == "1"
         force_reboot = form.get("_reboot") == "1"
         on_copy = dry or no_save
+
+        if on_copy and self.env == "air":
+            return json_resp(400, {"error": "dry run not available on this build"})
 
         if on_copy:
             for sec in present:
@@ -2067,7 +2071,7 @@ class SimutDevice:
             else:
                 reject("tz")
 
-        if any(k in sys_sec for k in ("pin_min", "pin_kb", "pin_alpha")):
+        if self._has_panel() and any(k in sys_sec for k in ("pin_min", "pin_kb", "pin_alpha")):
             # parseIntStrict(jsonRawToken()) of each key that is there: "5" is 5 and `true` is no number; one
             # that is no number refuses the whole set (the three travel together)
             p_min = _json_int(sys_sec.get("pin_min", cfg_work["pin_min"]))
