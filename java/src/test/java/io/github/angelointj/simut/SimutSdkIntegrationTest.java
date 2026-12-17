@@ -355,11 +355,21 @@ public final class SimutSdkIntegrationTest {
             client.renameSensorsLive(Map.of(0, "Câmara DS18B20"));
             assertTrue(client.listSensors().get(0).name().equals("Câmara DS18B20"), "Live DS18B20 rename failed");
 
-            // Rename non-ROM sensor (slot 1 DHT22) via slots -> triggers reboot, waits for online, re-auths
+            // Rename non-ROM sensor (slot 1 DHT22) -> triggers reboot without waiting, verify unreachable (SimutException, not 503), then waitForOnline
             String oldCfg = client.getStatus().cfgCrc();
-            CommitResult ren = client.renameSensors(Map.of(1, "Ambiente Novo"), true);
+            CommitResult ren = client.renameSensors(Map.of(1, "Ambiente Novo"), false);
             assertTrue(ren.reboot(), "Renaming sensor must trigger reboot");
             assertTrue(ren.rebootFor().contains("slots"), "reboot_for must contain slots");
+            try {
+                client.getStatus();
+                // Reboot window may have finished on a slow host; only assert exception type if it threw.
+            } catch (SimutException rebootEx) {
+                assertTrue(rebootEx.getStatusCode() == 0
+                        && !(rebootEx instanceof SimutException.SimutApiException)
+                        && !(rebootEx instanceof SimutException.SimutBusyException),
+                    "Rebooting device must fail as unreachable I/O (statusCode 0), got " + rebootEx);
+            }
+            client.waitForOnline(Duration.ofSeconds(5));
 
             DeviceStatus statusAfter = client.getStatus();
             assertTrue(!statusAfter.cfgCrc().equals(oldCfg), "cfgCrc must change after rename");

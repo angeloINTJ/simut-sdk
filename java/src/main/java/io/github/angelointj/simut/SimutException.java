@@ -160,7 +160,10 @@ public class SimutException extends RuntimeException {
         }
     }
 
-    /** Raised on HTTP 503 when display is in use or device is rebooting. */
+    /**
+     * Raised on HTTP 503 with {@code Retry-After} (display in use) after busy retries are exhausted.
+     * During a reboot the device is unreachable and calls fail with {@link SimutException}.
+     */
     public static final class SimutBusyException extends SimutException {
         private static final long serialVersionUID = 1L;
         /** The seconds to wait before trying again, from the {@code Retry-After} header or an SDK default. */

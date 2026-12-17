@@ -2636,6 +2636,37 @@ class SimutFirmwareVersionTests(unittest.TestCase):
         st, _, res = client.post_form("/api/commit_all", {"_payload": json.dumps({"sys": {"log_n": 1}})}, mgr)
         self.assertEqual((st, res.get("rejected"), res["reboot"]), (200, None, False))
 
+    def test_reboot_window_drops_connections_without_http_503(self) -> None:
+        device = SimutDevice(reboot_ms=400)
+        srv = SimutServer("127.0.0.1", 0, device)
+        srv.start_background()
+        try:
+            client = HttpHelper(f"http://127.0.0.1:{srv.server_address[1]}")
+            _, _, _, tok = client.login("admin", "admin1234")
+            auth = {"Authorization": f"Bearer {tok}"}
+
+            st, hdrs, data = client.post_form("/api/action?op=reboot", {}, auth)
+            self.assertEqual((st, data), (200, {"ok": True}))
+            self.assertEqual(hdrs.get("connection"), "close")
+
+            for route in ("/api/login_init", "/api/status", "/nao-existe"):
+                with self.assertRaises(Exception) as ctx:
+                    client.request("GET", route, auth if route == "/api/status" else None)
+                self.assertIsInstance(ctx.exception, (OSError, http.client.HTTPException))
+
+            st_sim, _, state = client.get_json("/_sim/state")
+            self.assertEqual(st_sim, 200)
+            self.assertTrue(state["rebooting"])
+
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline:
+                if not client.get_json("/_sim/state")[2]["rebooting"]:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(client.get_json("/api/login_init")[0], 200)
+        finally:
+            srv.stop()
+
     def test_login_chpass_over_https_reads_a_64_character_current_password_as_the_digest_on_v310(self) -> None:
         digest = sha256_latin1("servidor1234")
         for ver, expected in ((self.V310, 200), ("3.0.4-pro", 401)):

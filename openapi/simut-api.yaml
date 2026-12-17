@@ -567,7 +567,7 @@ paths:
                   description: "`1` grava e força reinício mesmo se as mudanças aplicassem ao vivo"
       responses:
         "200":
-          description: Processado. Sempre verifique `rejected`, `reboot`, `reboot_for` e `creds`.
+          description: Processado. Sempre verifique `rejected`, `reboot`, `reboot_for` e `creds`. Quando `reboot` é `true`, o aparelho fecha a conexão após responder e fica inacessível (sem resposta HTTP) durante o reinício até `GET /api/login_init` voltar a responder `200`.
           content:
             application/json:
               schema:
@@ -723,7 +723,8 @@ paths:
             Duas causas, que o header `Retry-After` distingue. **Com ele** (`op=reboot`), o painel físico
             está em uso (< 5 s desde o último toque): repita depois do prazo. **Sem ele**, o módulo não
             existe nesta imagem (`unavailable`, em `tel_sync`, `sensor_scan` e `scan_results`): condição
-            durável, não repita em laço.
+            durável, não repita em laço. (Quando `op=reboot` responde `200`, o aparelho fecha a conexão
+            e fica inacessível sem resposta HTTP durante o reinício.)
           headers:
             Retry-After:
               description: Segundos até tentar de novo; presente só com o painel em uso (`5`) e ausente em `unavailable`

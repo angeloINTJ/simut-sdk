@@ -132,6 +132,10 @@ def forced_change_blocks_api(uri: str, has_session: bool, must_change: bool) -> 
     return uri not in FORCED_CHANGE_ALLOWED_URIS
 
 
+class DeviceRebootingError(ConnectionResetError):
+    """Raised when a non-/_sim/ request arrives during the simulated reboot window."""
+
+
 def _reject_non_finite_json(token: str) -> Any:
     raise ValueError(f"Non-finite JSON constant: {token}")
 
@@ -906,6 +910,8 @@ class SimutDevice:
         after every section applied."""
         try:
             return self._route_request(method, raw_path, headers, body, client_ip)
+        except DeviceRebootingError:
+            raise
         except Exception as exc:
             print(
                 f"[simut_sim] internal error on {method} {raw_path!r}: {exc!r}\n{traceback.format_exc()}",
@@ -934,7 +940,9 @@ class SimutDevice:
         with self._lock:
             cors = self._cors_headers(headers)
             if self._is_rebooting():
-                return json_resp(503, {"error": "Rebooting"}, cors)
+                # On the board, commit_all/action answers, stops the client and reboots (WebManager_Commit.cpp):
+                # there is no HTTP 503 "Rebooting" response; callers see a closed/refused connection until boot finishes.
+                raise DeviceRebootingError("device is rebooting")
 
             if method == "OPTIONS":
                 if not self.cors_origin:
@@ -2480,13 +2488,20 @@ class _SimutHTTPHandler(BaseHTTPRequestHandler):
         else:
             body = b""
         headers = {k: v for k, v in self.headers.items()}
-        resp = self.server.device.handle_request(
-            method=method,
-            raw_path=self.path,
-            headers=headers,
-            body=body,
-            client_ip=self.client_address[0],
-        )
+        try:
+            resp = self.server.device.handle_request(
+                method=method,
+                raw_path=self.path,
+                headers=headers,
+                body=body,
+                client_ip=self.client_address[0],
+            )
+        except DeviceRebootingError:
+            self.close_connection = True
+            return
+        if not self.path.startswith("/_sim/") and self.server.device._is_rebooting():
+            # The request that triggered a reboot answers first and then drops the connection (client().stop()).
+            self.close_connection = True
         self.send_response(resp.status)
         self.send_header("Content-Type", resp.content_type)
         self.send_header("Content-Length", str(len(resp.body)))
