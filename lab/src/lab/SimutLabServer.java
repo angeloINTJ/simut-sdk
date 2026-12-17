@@ -2364,25 +2364,26 @@ public final class SimutLabServer {
                         case 'r' -> sb.append('\r');
                         case 't' -> sb.append('\t');
                         case 'u' -> {
-                            if (pos + 4 > src.length()) {
-                                throw new IllegalArgumentException("Escape \\uXXXX incompleto");
-                            }
-                            // Exatamente 4 dígitos hexadecimais: Integer.parseInt aceitaria um sinal ("\\u+041", "\\u-001").
-                            int code = 0;
-                            for (int k = 0; k < 4; k++) {
-                                char h = src.charAt(pos + k);
-                                int digit = (h >= '0' && h <= '9') ? h - '0'
-                                    : (h >= 'a' && h <= 'f') ? h - 'a' + 10
-                                    : (h >= 'A' && h <= 'F') ? h - 'A' + 10
-                                    : -1;
-                                if (digit < 0) {
-                                    throw new IllegalArgumentException("Escape \\uXXXX inválido em " + (pos - 2)
-                                        + ": são exatamente 4 dígitos hexadecimais (0-9, A-F)");
+                            char code = (char) readHex4();
+                            if (Character.isHighSurrogate(code)) {
+                                // Substitutos isolados não podem ser gravados em UTF-8 no db_state.json (Files.writeString falha).
+                                if (pos + 2 > src.length() || src.charAt(pos) != '\\' || src.charAt(pos + 1) != 'u') {
+                                    throw new IllegalArgumentException(
+                                        "Escape \\uXXXX de substituto (surrogate) sem par em " + (pos - 6));
                                 }
-                                code = (code << 4) | digit;
+                                pos += 2;
+                                char low = (char) readHex4();
+                                if (!Character.isLowSurrogate(low)) {
+                                    throw new IllegalArgumentException(
+                                        "Escape \\uXXXX de substituto (surrogate) sem par em " + (pos - 6));
+                                }
+                                sb.append(code).append(low);
+                            } else if (Character.isLowSurrogate(code)) {
+                                throw new IllegalArgumentException(
+                                    "Escape \\uXXXX de substituto (surrogate) sem par em " + (pos - 6));
+                            } else {
+                                sb.append(code);
                             }
-                            sb.append((char) code);
-                            pos += 4;
                         }
                         default -> throw new IllegalArgumentException("Escape inválido: \\" + esc);
                     }
@@ -2395,6 +2396,28 @@ public final class SimutLabServer {
                 }
             }
             throw new IllegalArgumentException("String JSON não fechada");
+        }
+
+        private int readHex4() {
+            if (pos + 4 > src.length()) {
+                throw new IllegalArgumentException("Escape \\uXXXX incompleto");
+            }
+            // Exatamente 4 dígitos hexadecimais: Integer.parseInt aceitaria um sinal ("\\u+041", "\\u-001").
+            int code = 0;
+            for (int k = 0; k < 4; k++) {
+                char h = src.charAt(pos + k);
+                int digit = (h >= '0' && h <= '9') ? h - '0'
+                    : (h >= 'a' && h <= 'f') ? h - 'a' + 10
+                    : (h >= 'A' && h <= 'F') ? h - 'A' + 10
+                    : -1;
+                if (digit < 0) {
+                    throw new IllegalArgumentException("Escape \\uXXXX inválido em " + (pos - 2)
+                        + ": são exatamente 4 dígitos hexadecimais (0-9, A-F)");
+                }
+                code = (code << 4) | digit;
+            }
+            pos += 4;
+            return code;
         }
 
         private Boolean readBoolean() {

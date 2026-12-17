@@ -931,6 +931,40 @@ class BackendTest(unittest.TestCase):
         # O arquivo é o "banco": o evento aceito tem de estar nele, não só na memória.
         self.assertIn(marker, stack.db_file.read_text(encoding="utf-8"))
 
+    def test_13b_webhook_com_surrogate_isolado_retorna_400_e_preserva_o_banco(self) -> None:
+        stack = self.stack
+        cfg = stack.db_cfg(UID2)
+        for bad_raw in ('[{"msg":"\\ud800"}]', '[{"msg":"\\udc00"}]', '[{"msg":"\\ud800a"}]'):
+            resp = request(
+                stack.lab_port,
+                "POST",
+                "/webhook/simut",
+                headers={
+                    "Content-Type": "application/json",
+                    "X-SIMUT-Uid": UID2,
+                    "X-SIMUT-Cfg": cfg,
+                },
+                body=bad_raw.encode("utf-8"),
+            )
+            self.assertEqual(resp.status, 400, f"{bad_raw}: {resp.status} {resp.text}")
+        # db_state.json continua íntegro para os pedidos seguintes.
+        sync_resp = stack.api("POST", f"/api/lab/devices/{UID2}/sync")
+        self.assertEqual(sync_resp.status, 200, sync_resp.text)
+
+        # Par substituto válido continua aceito.
+        ok_resp = request(
+            stack.lab_port,
+            "POST",
+            "/webhook/simut",
+            headers={
+                "Content-Type": "application/json",
+                "X-SIMUT-Uid": UID2,
+                "X-SIMUT-Cfg": cfg,
+            },
+            body=b'[{"msg":"\\ud83d\\ude00"}]',
+        )
+        self.assertEqual(ok_resp.status, 200, ok_resp.text)
+
     def test_14_webhook_forjado_respeita_o_cooldown_do_registry(self) -> None:
         stack = self.stack
 
