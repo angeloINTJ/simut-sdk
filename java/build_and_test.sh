@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 TARGET_DIR="${SCRIPT_DIR}/target"
 CLASSES_DIR="${TARGET_DIR}/classes"
 TEST_CLASSES_DIR="${TARGET_DIR}/test-classes"
-JAR_PATH="${TARGET_DIR}/simut-sdk-0.2.1.jar"
+JAR_PATH="${TARGET_DIR}/simut-sdk-0.2.2.jar"
 
 JAVAC_BIN="${JAVAC_BIN:-$(command -v javac)}"
 JAR_BIN="${JAR_BIN:-$(command -v jar)}"

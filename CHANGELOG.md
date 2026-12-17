@@ -2,6 +2,29 @@
 
 Todas as mudanças relevantes deste repositório são registradas aqui. As versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/): enquanto a versão for 0.x, uma versão menor pode mudar a API, e esta página diz o que muda para quem chama o SDK.
 
+## [0.2.2] — 2026-12-17
+
+Versão de correção (sem quebra na API pública Java) reunindo as 33 correções da auditoria de 2026-12-16:
+
+### SDK Java
+- **Senha emitida no reset/recriação da própria conta:** `SimutClient` adota a senha de uso único recém-emitida quando reseta ou recria a própria conta de serviço.
+- **Nomes de seção em `commit_all`:** `SimutClient` recusa nomes de usuário e de sensor iguais às seções de `commit_all`, evitando falso positivo no `commitScanSections` do firmware.
+- **Testes de mutação e Javadoc:** 19 testes novos matam mutantes sobreviventes do SDK, `SimutException` esclarece quedas durante reboot, e o Javadoc de `SimutSensor`, `SimutClient`, `SimutClientRegistry` e `SimutPermissions` foi alinhado ao código e ao firmware.
+
+### Simulador e Contrato OpenAPI
+- **Alinhamento com o firmware:** durante a janela de reboot o simulador derruba conexões sem responder HTTP; webhooks enviam `t_key` no cabeçalho; `GET /api/sensors` devolve `"0000000000000000"` para slots sem ROM; `_dry=1` inclui classes com reinício em `applied`; `scan_results` entrega resultado uma vez por varredura; `GET /api/config` devolve `t_port`; trocar `slots[].t` zera `rom` e atualiza `pe`; `lockSec` no `403` usa divisão inteira; `_cfg_crc` cobre hashes de senha; e `--env alpha` / `--env air` reproduzem as variantes sem painel.
+- **Contrato e validador (`openapi/`):** documentados `users.dup`, `users.full`, `slots.lim`, exceção de corte de `maint > 2592000` e corte de `hwId` em `/api/calib`; o validador cobre todos os esquemas que repetem limites (`ParameterOf` incluso), schemas sob `responses.default` e `$ref` não textual (373/373 mutantes, 53/53 regras).
+
+### Exemplo Tomcat 11 + PostgreSQL
+- **Segurança e robustez:** leituras/eventos com `U+0000` são pulados; limites unilaterais em `PUT .../alarms` são validados contra o limite oposto guardado; dispositivos adicionados após a subida devolvem `503 device_not_registered` com limitação de log; erros de E/S em corpo travado são tratados sem stack trace; e `run_e2e.py` isola variáveis `SIMUT_*`, exige o primeiro `WARNING` de uid desconhecido e verifica `SIMUT_SERVICE_PASSWORD` fora da linha de comando do Tomcat.
+
+### Laboratório, Portões de CI e Documentação
+- **Laboratório (`lab/`):** renomear slot inativo devolve `400`; simulador fora do ar em `sim/reset` e `sim/panel-edit` devolve `502 SimulatorError`; corrigidas mensagens contraditórias da interface web, validações prévias e verificação de portas sem `.pid` em `start_lab.sh`/`stop_lab.sh`, além de checagem de sintaxe e contrato JS com Node.js.
+- **Portões e documentação:** endurecidos `release.yml`/`release_notes.py`, `scan_secrets.py`, `check_maven_build.py` (versão do exemplo + ordem numérica do Maven), `test_no_firmware_line_numbers.py` (`-z`, todos os arquivos de texto, `#L` e `(<n>)`), `check_docs_index.py` (`srcset` e coluna `Documento`), `test_firmware_lists.py`, `SECURITY.md`, `docs/MANUAL.md`, `java/README.md`, `simulator/README.md`, `CONTRIBUTING.md` e `README.md`.
+
+### Verificação
+- Validado localmente no **simulador e E2E local** (`tools/ci_local.py` e `examples/tomcat11-postgresql/run_e2e.py`); a validação em placa física SIMUT fica pendente antes do envio para publicação ([`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
+
 ## [0.2.1] — 2026-12-13
 
 No Maven Central (`io.github.angelointj:simut-sdk:0.2.1`) e no GitHub, com o JAR, as fontes, o Javadoc e o `SHA256SUMS`, cada JAR assinado pela mesma chave da 0.1.0 e da 0.2.0 ([como conferir](SECURITY.md#conferir-o-que-você-baixou)). É uma versão de correção: a API do SDK não muda.

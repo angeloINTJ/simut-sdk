@@ -1,14 +1,16 @@
 # Verificação (`VERIFICATION.md`)
 
-**Classificação:** Living · **Última atualização:** 2026-12-13
+**Classificação:** Living · **Última atualização:** 2026-12-17
 
 Este documento registra apenas o que foi **efetivamente executado e medido**, separando explicitamente o que rodou no **simulador local** do que rodou em **hardware físico SIMUT**.
 
 Os commits citados aqui são do histórico anterior a 2026-12-10, que citava o firmware fechado e ficou guardado pelo mantenedor, fora do repositório público. O histórico público recomeça num commit só, com os mesmos arquivos do último commit daquele histórico.
 
-## Status geral (2026-12-13)
+## Status geral (2026-12-17)
 
 | Ambiente | Estado | Observação |
+|---|---|---|
+| **Release 0.2.2 (preparação local)** | **APROVADO no simulador e E2E local em 2026-12-17** (tag local `v0.2.2`, sem push; bancada física pendente) | 33 issues da auditoria corrigidas; `ci_local.py` (11/11) e `run_e2e.py` (175/175 no PostgreSQL 16 e 18) verdes ([detalhes](#preparação-da-022-2026-12-17-host-e-simulador)) |
 |---|---|---|
 | **Compatibilidade com a v3.1.1-pro** (desde a 0.2.1) | **APROVADO no simulador e na Pico 2 W em 2026-12-13** | A v3.1.1-pro não muda nenhuma rota, campo ou resposta da API; o simulador a reproduz por padrão, e a suíte de integração Java passa nas três versões ([detalhes](#compatibilidade-com-a-v311-pro-2026-12-13-host-e-simulador)). Na Pico 2 W, a bancada completa passou, com o exemplo, e a carga que a reiniciava na v3.1.0-pro não a reiniciou ([bancada](#medições-na-bancada-física-2026-12-13-pico-2-w-v311-pro)) |
 | **Compatibilidade com a v3.1.0-pro** (desde a 0.2.0) | **APROVADO no simulador e na Pico W em 2026-12-12** | Contrato, simulador e SDK descrevem a v3.1.0-pro e a v3.0.4-pro, e a suíte de integração Java passa contra o simulador nas duas ([detalhes](#compatibilidade-com-a-v310-pro-2026-12-12-host-e-simulador)). Na Pico W com a v3.1.0-pro, as suítes de bancada passaram por HTTP e por HTTPS, e a flash foi restaurada byte a byte ([bancada](#medições-na-bancada-física-2026-12-12-pico-w-v310-pro)) |
@@ -28,12 +30,23 @@ Os commits citados aqui são do histórico anterior a 2026-12-10, que citava o f
 
 ### O que ainda não rodou
 
+- **Bancada física na 0.2.2:** todas as validações da 0.2.2 até agora rodaram no **simulador local** e no **E2E local**; nenhuma placa SIMUT física foi testada após as 33 correções da auditoria de 2026-12-16.
+
 - **A v3.1.1-pro na Pico W:** a bancada da v3.1.1-pro rodou só na Pico 2 W, que era a placa reiniciada pelo watchdog na v3.1.0-pro ([detalhes](#medições-na-bancada-física-2026-12-13-pico-2-w-v311-pro)). A Pico W segue provada na v3.1.0-pro, em 2026-12-12 ([detalhes](#medições-na-bancada-física-2026-12-12-pico-w-v310-pro)).
 - **O exemplo Tomcat 11 + PostgreSQL no pacote `tomcat11` do Ubuntu:** os arneses usam o tarball da Apache ([detalhes](#exemplo-tomcat-11--postgresql-2026-12-09-host-e-simulador)).
 - **As correções da revisão de 2026-12-10, uma a uma, na placa:** o prazo e o teto das respostas, o fechamento em paralelo, a recusa de redirecionamento e a recusa de um serial diferente foram provados contra aparelhos falsos ([detalhes](#preparação-da-010-2026-12-10-host)). Na placa rodou o caminho feliz: as suítes e o exemplo rodaram com elas no código, e o exemplo, que cadastra a placa pelo serial, entrou com a conferência ligada.
 - **As correções da segunda e da terceira revisão e da revisão do ramo (2026-12-09), uma a uma, na placa, fora os limites de alarme:** provadas contra o simulador, aparelhos falsos e o código-fonte do firmware ([segunda](#segunda-revisão-2026-12-09-host-e-simulador), [terceira](#terceira-revisão-2026-12-09-host-e-simulador)); na placa rodaram as suítes de bancada, por último com o código da 0.1.0 ([detalhes](#medições-na-bancada-física-2026-12-10-pico-w-candidata-010)). Os limites de alarme foram medidos na placa um a um ([detalhes](#medições-na-bancada-física-2026-12-09-pico-w-limites-de-alarme)).
 - **Queda de 30 ms com outro cliente esperando** (`REVIEW 5b`): nenhuma execução na placa reproduziu a corrida; nas três de 2026-12-10, 40 de 40 POSTs puros e 40 de 40 pelo SDK passaram, sem erro do segundo cliente. O reenvio nesse caminho segue provado só no servidor de teste; a queda por ociosidade (5 s), essa sim, foi reproduzida na placa, por HTTP e por HTTPS.
 - **O toque por HTTPS:** o `SimutBenchTouchTest` só rodou por HTTP.
+
+## Preparação da 0.2.2 (2026-12-17, host e simulador)
+
+Preparação local da versão `0.2.2` após a correção das 33 issues da auditoria de 2026-12-16 (sem push, aguardando cota do GitHub Actions e eventual bancada em placa física).
+
+- **Tamanho do JAR (JDK 21.0.13.1, Maven 3.9.16):** `build_and_test.sh` gera `simut-sdk-0.2.2.jar` com `59.087 B` (33 entradas, SHA-256 `32369aa2b0d735bc…`); o build de release (`mvn -Prelease -Dgpg.skip=true -DskipTests package`) gera `simut-sdk-0.2.2.jar` com `69.394 B` (38 entradas, SHA-256 `713fda6db4e6a5b8…`), `simut-sdk-0.2.2-sources.jar` com `54.754 B` (28 entradas, SHA-256 `ff3247c3cb70464d…`) e `simut-sdk-0.2.2-javadoc.jar` com `264.383 B` (96 entradas, SHA-256 `78019bf36a2a6a9f…`).
+- **Portões locais (`python3 tools/ci_local.py`):** **11/11 portões PASS** em `336 s` (JDK 21.0.13.1, `ruff`/`mypy`, `373/373` mutantes OpenAPI, simulador `90` testes sem warnings, suítes Java nas versões `3.1.1-pro`/`3.1.0-pro`/`3.0.4-pro`, `14` arquivos `.md` com `427` links e `125` âncoras, laboratório `73` testes incluindo JS/Node e build Maven reproduzível).
+- **Exemplo Tomcat 11 + PostgreSQL (`run_e2e.py --postgres 16 18`):** **175/175 checagens PASS** em `154 s` (Tomcat 11.0.30, JDK 21.0.13.1, PostgreSQL 16.16 e 18.7, com 3 ciclos de undeploy/redeploy em cada).
+- **Notas da release (`python3 tools/release_notes.py 0.2.2`):** saída `0`, seção `0.2.2` extraída com links absolutos para `v0.2.2`.
 
 ## Publicação da 0.2.1 (2026-12-13)
 

@@ -4,7 +4,7 @@
 # Variáveis opcionais:
 #   LAB_PORT, SIM1_PORT, SIM2_PORT  portas do painel e dos simuladores (padrão 8090, 18081, 18082).
 #                                   O SimutLabServer recebe as mesmas três: nada fica fixo no Java.
-#   SIMUT_SDK_JAR                   JAR do SDK (padrão: java/target/simut-sdk-0.2.1.jar).
+#   SIMUT_SDK_JAR                   JAR do SDK (padrão: java/target/simut-sdk-0.2.2.jar).
 #   LAB_BUILD_DIR                   classes, logs, .pid e db_state.json (padrão: lab/build).
 #
 # Trava: um flock em ${LAB_BUILD_DIR}/.lab.lock, tomado no descritor 9 durante toda a subida, impede dois start_lab.sh (ou
@@ -20,7 +20,7 @@ set -euo pipefail
 LAB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${LAB_DIR}/.." && pwd)"
 BUILD_DIR="${LAB_BUILD_DIR:-${LAB_DIR}/build}"
-DEFAULT_SDK_JAR="${ROOT_DIR}/java/target/simut-sdk-0.2.1.jar"
+DEFAULT_SDK_JAR="${ROOT_DIR}/java/target/simut-sdk-0.2.2.jar"
 SDK_JAR="${SIMUT_SDK_JAR:-${DEFAULT_SDK_JAR}}"
 
 LAB_PORT="${LAB_PORT:-8090}"

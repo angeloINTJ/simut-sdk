@@ -2,7 +2,7 @@
 
 Especificação **OpenAPI 3.1** ([`simut-api.yaml`](simut-api.yaml)) focada nas rotas usadas pela integração entre servidor e aparelhos SIMUT.
 
-Descreve o firmware simut-pro **v3.0.4-pro**, a primeira versão suportada ([escopo de suporte](../README.md#escopo-de-suporte)), a **v3.1.0-pro**, de 2026-12-12, e a **v3.1.1-pro**, de 2026-12-13, que não mudou a API. Onde a v3.0.4-pro e as mais novas diferem, o contrato marca a versão em que cada comportamento começou, e a marca vale também para as versões seguintes; o que não traz marca vale em todas. A versão do contrato (`info.version`) é a do `simut-sdk` que o traz: hoje, `0.2.1`.
+Descreve o firmware simut-pro **v3.0.4-pro**, a primeira versão suportada ([escopo de suporte](../README.md#escopo-de-suporte)), a **v3.1.0-pro**, de 2026-12-12, e a **v3.1.1-pro**, de 2026-12-13, que não mudou a API. Onde a v3.0.4-pro e as mais novas diferem, o contrato marca a versão em que cada comportamento começou, e a marca vale também para as versões seguintes; o que não traz marca vale em todas. A versão do contrato (`info.version`) é a do `simut-sdk` que o traz: hoje, `0.2.2`.
 
 ## Como validar localmente
 

@@ -1,6 +1,6 @@
 # Manual de Uso e Integração do `simut-sdk`
 
-**Classificação:** Living · **Versão:** 0.2.1
+**Classificação:** Living · **Versão:** 0.2.2
 
 Este manual orienta desenvolvedores e integradores a conectar um servidor backend (**Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL**) e um painel web (**React / TypeScript**) aos aparelhos **SIMUT** usando o **`simut-sdk`**. Ele vale para aparelhos com o firmware **simut-pro v3.0.4-pro ou mais novo** e para esse ambiente, o único suportado por enquanto ([escopo de suporte](../README.md#escopo-de-suporte)).
 
@@ -68,7 +68,7 @@ Depois do login e das chamadas, a equalização: o aparelho envia o `POST` com o
 
 - **Contrato OpenAPI 3.1** ([`../openapi/simut-api.yaml`](../openapi/simut-api.yaml)): 16 operações (15 rotas em `paths` e o webhook `alarmLineEvent`) e 49 schemas, validados contra JSON Schema 2020-12.
 - **Simulador local** ([`../simulator/README.md`](../simulator/README.md)): servidor em Python 3 stdlib (zero dependências externas) + Docker Compose com dois aparelhos virtuais e rotas `/_sim/*` para injeção de falhas e simulação do display.
-- **SDK Java sem dependências** ([`../java/README.md`](../java/README.md)): `simut-sdk-0.2.1.jar` (58.643 B quando o `build_and_test.sh` o monta com o `javac` 21.0.13.1, e 68.942 B o do build de release do Maven, que vai ao Maven Central e leva as informações de depuração completas e o pom; medidos em 2026-12-13), compilado com `--release 17` (as três suítes de `build_and_test.sh`, compiladas pelo `javac` 21, passaram nos runtimes 21.0.13, o do ambiente suportado, 17.0.21 e 25.0.5 em 2026-12-09), usando apenas `java.net.http.HttpClient` e parser/escritor JSON RFC 8259 próprios.
+- **SDK Java sem dependências** ([`../java/README.md`](../java/README.md)): `simut-sdk-0.2.2.jar` (59.087 B quando o `build_and_test.sh` o monta com o `javac` 21.0.13.1, e 69.394 B o do build de release do Maven, que vai ao Maven Central e leva as informações de depuração completas e o pom; medidos em 2026-12-17), compilado com `--release 17` (as três suítes de `build_and_test.sh`, compiladas pelo `javac` 21, passaram nos runtimes 21.0.13, o do ambiente suportado, 17.0.21 e 25.0.5 em 2026-12-09), usando apenas `java.net.http.HttpClient` e parser/escritor JSON RFC 8259 próprios.
 
 ---
 
@@ -160,7 +160,7 @@ No `pom.xml` do seu backend (WAR para Tomcat 11):
 <dependency>
     <groupId>io.github.angelointj</groupId>
     <artifactId>simut-sdk</artifactId>
-    <version>0.2.1</version>
+    <version>0.2.2</version>
 </dependency>
 ```
 
@@ -184,9 +184,9 @@ O Maven precisa de um JDK completo, com `javac`: o do ambiente suportado é o 21
 bash java/build_and_test.sh
 ```
 
-O script compila os fontes com `javac --release 17 -Xlint:all -Werror`, empacota `java/target/simut-sdk-0.2.1.jar` (58.643 B com o `javac` 21.0.13.1 em 2026-12-13, e o tamanho muda com a versão do `javac`; zero dependências externas) e executa os testes unitários/fuzz e de integração contra o simulador local.
+O script compila os fontes com `javac --release 17 -Xlint:all -Werror`, empacota `java/target/simut-sdk-0.2.2.jar` (59.087 B com o `javac` 21.0.13.1 em 2026-12-17, e o tamanho muda com a versão do `javac`; zero dependências externas) e executa os testes unitários/fuzz e de integração contra o simulador local.
 
-Para deploy manual sem Maven, copie `java/target/simut-sdk-0.2.1.jar` diretamente para `WEB-INF/lib/` do seu aplicativo no Tomcat 11.
+Para deploy manual sem Maven, copie `java/target/simut-sdk-0.2.2.jar` diretamente para `WEB-INF/lib/` do seu aplicativo no Tomcat 11.
 
 ---
 

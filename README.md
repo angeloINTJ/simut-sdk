@@ -16,6 +16,7 @@ O `simut-sdk` é uma cortesia gratuita, sob a licença MIT, para quem integra se
 
 | `simut-sdk` | Firmware testado | Ambiente testado |
 |---|---|---|
+| 0.2.2 | simut-pro `3.1.1-pro`, `3.1.0-pro` e `3.0.4-pro`: simulador e E2E local em 2026-12-17; bancada física pendente | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
 | 0.2.1 | simut-pro `3.1.1-pro`: Pico 2 W em 2026-12-13, com a bancada completa e o exemplo, e simulador em 2026-12-13. `3.1.0-pro`: simulador em 2026-12-13 e Pico W em 2026-12-12, com o código da 0.2.0. `3.0.4-pro`: simulador em 2026-12-13 | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
 | 0.2.0 | simut-pro `3.1.0-pro`: Pico W em 2026-12-12; na Pico 2 W, só a suíte de verificação, porque o watchdog do firmware reiniciou a placa durante as outras. `3.0.4-pro`: simulador em 2026-12-12 e Pico W em 2026-12-10, com o código da 0.1.0 | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
 | 0.1.0 | simut-pro `3.0.4-pro`: Pico W em 2026-12-10; Pico 2 W em 2026-12-08, com o código de antes das revisões | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
@@ -50,7 +51,7 @@ O SDK está no Maven Central. No `pom.xml` do seu backend:
 <dependency>
     <groupId>io.github.angelointj</groupId>
     <artifactId>simut-sdk</artifactId>
-    <version>0.2.1</version>
+    <version>0.2.2</version>
 </dependency>
 ```
 
