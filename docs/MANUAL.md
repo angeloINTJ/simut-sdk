@@ -66,7 +66,7 @@ Depois do login e das chamadas, a equalização: o aparelho envia o `POST` com o
 
 ### O que o `simut-sdk` entrega
 
-- **Contrato OpenAPI 3.1** ([`../openapi/simut-api.yaml`](../openapi/simut-api.yaml)): 16 operações, 47 schemas e o webhook `alarmLineEvent`, validados contra JSON Schema 2020-12.
+- **Contrato OpenAPI 3.1** ([`../openapi/simut-api.yaml`](../openapi/simut-api.yaml)): 16 operações (15 rotas em `paths` e o webhook `alarmLineEvent`) e 49 schemas, validados contra JSON Schema 2020-12.
 - **Simulador local** ([`../simulator/README.md`](../simulator/README.md)): servidor em Python 3 stdlib (zero dependências externas) + Docker Compose com dois aparelhos virtuais e rotas `/_sim/*` para injeção de falhas e simulação do display.
 - **SDK Java sem dependências** ([`../java/README.md`](../java/README.md)): `simut-sdk-0.2.1.jar` (58.643 B quando o `build_and_test.sh` o monta com o `javac` 21.0.13.1, e 68.942 B o do build de release do Maven, que vai ao Maven Central e leva as informações de depuração completas e o pom; medidos em 2026-12-13), compilado com `--release 17` (as três suítes de `build_and_test.sh`, compiladas pelo `javac` 21, passaram nos runtimes 21.0.13, o do ambiente suportado, 17.0.21 e 25.0.5 em 2026-12-09), usando apenas `java.net.http.HttpClient` e parser/escritor JSON RFC 8259 próprios.
 
@@ -196,7 +196,7 @@ Para deploy manual sem Maven, copie `java/target/simut-sdk-0.2.1.jar` diretament
 
 **Nunca** instancie `new SimutClient(...)` dentro de um controller/servlet a cada requisição vinda do React:
 - Se duas requisições simultâneas criarem dois clientes para a mesma conta `server`, a segunda derruba o token da primeira.
-- Um `SimutClient` não fechado acumula sessões até atingir o limite de 3 sessões do aparelho.
+- Um `SimutClient` não fechado de **contas diferentes** (ou com operadores na interface web) acumula sessões até atingir o limite de 3 sessões do aparelho; na mesma conta `server`, um login novo derruba a sessão anterior e desperdiça logins a cada pedido.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/arquitetura-dark.svg">
@@ -299,17 +299,18 @@ O que acontece quando o `X-SIMUT-Cfg` difere do CRC guardado: o webhook chama `s
 
 - **`HttpClient` compartilhado:** o `SimutClientRegistry` cria e compartilha **uma única instância de `java.net.http.HttpClient`** entre todos os aparelhos registrados, evitando abrir centenas de threads `SelectorManager`. Para aparelhos HTTPS com CA interna/certificado próprio, passe um `HttpClient` com `SSLContext` customizado:
   ```java
+  ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
   HttpClient customHttp = HttpClient.newBuilder()
       .version(HttpClient.Version.HTTP_1_1)
       .sslContext(seuSslContext)
       .connectTimeout(Duration.ofSeconds(10))
       .build();
   SimutClientRegistry registry = new SimutClientRegistry(
-      Executors.newVirtualThreadPerTaskExecutor(),
+      executor,
       customHttp
   );
   ```
-  Um `HttpClient` passado no construtor continua seu: no `contextDestroyed`, depois de `registry.close()`, feche-o com `customHttp.close()` (Java 21), senão a thread seletora dele sobrevive ao undeploy. O `registry.close()` só fecha o `HttpClient` que o próprio registry criou.
+  Um `ExecutorService` e um `HttpClient` passados no construtor continuam seus: no `contextDestroyed`, depois de `registry.close()`, feche-os com `executor.shutdown()` e `customHttp.close()` (Java 21), senão as threads deles sobrevivem ao undeploy. O `registry.close()` só fecha o `executor` e o `HttpClient` que o próprio registry criou.
 
   Cada placa gera o próprio certificado autoassinado. Confie só nele, nunca num `TrustManager` que aceita tudo:
   ```java

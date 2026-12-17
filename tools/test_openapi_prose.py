@@ -198,5 +198,18 @@ class LoginInitNameAndSerialTests(unittest.TestCase):
             self.assertNotIn("opcional em firmwares recentes", text, field)
 
 
+class ManualContractCountsTests(unittest.TestCase):
+    def test_manual_states_the_current_operation_and_schema_counts(self) -> None:
+        doc = load_spec()
+        ops = sum(1 for _ in vo.iter_operations(doc))
+        schemas = len(doc["components"]["schemas"])
+        manual = (ROOT / "docs" / "MANUAL.md").read_text(encoding="utf-8")
+        self.assertRegex(
+            manual,
+            rf"\b{ops} operações\b[^\n]*\b{schemas} schemas\b",
+            f"docs/MANUAL.md must match openapi/simut-api.yaml ({ops} operações, {schemas} schemas)",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -90,8 +90,8 @@ public class SimutBootstrap implements ServletContextListener {
         executor = Executors.newVirtualThreadPerTaskExecutor();
         registry = new SimutClientRegistry(executor);
         registry.setSyncCooldown(Duration.ofSeconds(5)); // o padrão é sem intervalo (SECURITY.md, item 4)
-        // Registre os aparelhos cadastrados no PostgreSQL:
-        // registry.register(uid, SimutConfig.http(ip, "servidor", servicePass));
+        // Registre os aparelhos cadastrados no PostgreSQL (conta "server" nos aparelhos v3.1.x; no simulador local, "servidor"):
+        // registry.register(uid, SimutConfig.http(ip, "server", servicePass));
         sce.getServletContext().setAttribute("simutRegistry", registry);
     }
 
