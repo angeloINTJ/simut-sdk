@@ -1958,10 +1958,26 @@ class BackendTest(unittest.TestCase):
                             self.assertIn(needle, resp.json()["error"])
             self.assertNotIn("l2pin", [u["name"] for u in stack.device(UID2)["users"]], "um PIN que não é texto criou o usuário")
             self.assertFalse(user_row()["hasPin"], "um PIN que não é texto foi gravado")
-            # Controle: o PIN como texto passa, e o texto em branco continua sendo "sem PIN".
+            # Controle: o PIN como texto passa; chave errada, corpo vazio ou null dão 400 sem apagar o PIN.
             self.assertEqual(stack.api("POST", f"{base}/users/{user_id}/pin", {"pin": "5678"}).status, 200)
             self.assertTrue(user_row()["hasPin"])
+            for bad_body in ({"Pin": "5678"}, {}, {"pin": None}, {"pin": "5678", "extra": 1}):
+                r_bad = stack.api("POST", f"{base}/users/{user_id}/pin", bad_body)
+                self.assertEqual(r_bad.status, 400, f"{bad_body}: {r_bad.status} {r_bad.text}")
+                self.assertTrue(user_row()["hasPin"], f"{bad_body} apagou o PIN")
+            r_empty = request(
+                stack.lab_port,
+                "POST",
+                f"/api/lab/devices/{UID2}/users/{user_id}/pin",
+                headers={"X-Requested-With": "SimutLab", "Content-Type": "application/json"},
+                body=b"",
+            )
+            self.assertEqual(r_empty.status, 400, r_empty.text)
+            self.assertTrue(user_row()["hasPin"], "corpo vazio apagou o PIN")
             self.assertEqual(stack.api("POST", f"{base}/users/{user_id}/pin", {"pin": "  "}).status, 200)
+            self.assertFalse(user_row()["hasPin"])
+            self.assertEqual(stack.api("POST", f"{base}/users/{user_id}/pin", {"pin": "5678"}).status, 200)
+            self.assertEqual(stack.api("POST", f"{base}/users/{user_id}/pin", {"pin": ""}).status, 200)
             self.assertFalse(user_row()["hasPin"])
         finally:
             stack.api("DELETE", f"{base}/users/{user_id}")

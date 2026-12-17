@@ -795,14 +795,21 @@ public final class SimutLabServer {
         if (route == DeviceRoute.USER_PIN) {
             int userId = parseIntParam(parts[2], "userId");
             Map<String, Object> json = parseJsonObject(body);
-            String pin = optionalPin(json);
-            if (pin == null) {
+            if (!json.containsKey("pin") || json.size() != 1) {
+                throw new IllegalArgumentException("Corpo deve conter apenas a chave \"pin\" (texto; \"\" remove o PIN)");
+            }
+            Object rawPinObj = json.get("pin");
+            if (!(rawPinObj instanceof String rawPin)) {
+                throw new IllegalArgumentException("Campo \"pin\" deve ser texto (string JSON; \"\" remove o PIN)");
+            }
+            String trimmedPin = rawPin.trim();
+            if (trimmedPin.isEmpty()) {
                 client.clearUserPin(userId);
                 addTrace("SDK -> SIMUT", "client.clearUserPin(" + userId + ")",
                     elapsedMs(reqStart), "PIN do painel removido", true);
             } else {
                 try {
-                    client.setUserPin(userId, pin);
+                    client.setUserPin(userId, trimmedPin);
                 } catch (SimutException e) {
                     throw explainPinFailure(e, uid, client);
                 }
