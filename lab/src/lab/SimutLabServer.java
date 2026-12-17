@@ -912,7 +912,18 @@ public final class SimutLabServer {
 
         // POST /api/lab/devices/{uid}/sim/reset
         if (route == DeviceRoute.SIM_RESET) {
-            HttpResponse<String> resetResp = callSimulator("POST", target.baseUrl() + "/_sim/reset", "");
+            HttpResponse<String> resetResp;
+            try {
+                resetResp = callSimulator("POST", target.baseUrl() + "/_sim/reset", "");
+            } catch (IOException e) {
+                sendJsonError(
+                    ex,
+                    502,
+                    "SimulatorError",
+                    "O simulador de " + uid + " não respondeu (" + e.getMessage() + "). Reinicie o laboratório com bash lab/start_lab.sh."
+                );
+                return;
+            }
             if (resetResp.statusCode() != 200) {
                 sendJsonError(ex, 502, "SimulatorError", "Falha ao resetar simulador");
                 return;
@@ -937,7 +948,18 @@ public final class SimutLabServer {
             ? "{\"slot\":0,\"temp\":[3.0,7.0],\"maint\":300,\"user\":\"display\"}"
             : LabJson.stringify(parseJsonObject(rawBody));
         String beforeCfg = getCurrentCfgCrc(uid);
-        HttpResponse<String> simResp = callSimulator("POST", target.baseUrl() + "/_sim/panel_edit", payload);
+        HttpResponse<String> simResp;
+        try {
+            simResp = callSimulator("POST", target.baseUrl() + "/_sim/panel_edit", payload);
+        } catch (IOException e) {
+            sendJsonError(
+                ex,
+                502,
+                "SimulatorError",
+                "O simulador de " + uid + " não respondeu (" + e.getMessage() + "). Reinicie o laboratório com bash lab/start_lab.sh."
+            );
+            return;
+        }
         boolean simOk = simResp.statusCode() == 200;
         Object simJson = parseLenient(simResp.body());
         String deviceCfg = (simJson instanceof Map<?, ?> m && m.get("cfg") != null) ? String.valueOf(m.get("cfg")) : null;

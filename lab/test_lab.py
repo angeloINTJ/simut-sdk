@@ -3749,6 +3749,30 @@ class NoSnapshotTest(unittest.TestCase):
         self.assertIs(data["alarm_after"], False, "o touch-test ligou o alarme do slot 0")
 
 
+class SimulatorOfflineTest(unittest.TestCase):
+    def test_sim_reset_and_panel_edit_return_502_when_simulator_is_offline(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="simut-lab-offline-") as tmp:
+            work = Path(tmp)
+            stack = Stack(work)
+            stack.sim_ports = free_ports(2)
+            stack.compile()
+            stack.lab = stack.start_lab()
+            try:
+                for path, body in (
+                    (f"/api/lab/devices/{UID1}/sim/reset", None),
+                    (f"/api/lab/devices/{UID1}/sim/panel-edit", {"slot": 0, "temp": [3.0, 7.0], "user": "display"}),
+                ):
+                    with self.subTest(path=path):
+                        resp = stack.api("POST", path, body)
+                        self.assertEqual(resp.status, 502, resp.text[:300])
+                        err = resp.json()
+                        self.assertEqual(err.get("type"), "SimulatorError")
+                        self.assertIn("não respondeu", err.get("error", ""))
+                self.assertNotIn("ConnectException", stack.lab_log)
+            finally:
+                stack.stop()
+
+
 # --------------------------------------------------------------------------------------------------
 # Scripts start_lab.sh e stop_lab.sh, numa cópia da árvore (nunca tocam em lab/build de verdade)
 # --------------------------------------------------------------------------------------------------
