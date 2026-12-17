@@ -916,12 +916,9 @@ public final class SimutLabServer {
             try {
                 resetResp = callSimulator("POST", target.baseUrl() + "/_sim/reset", "");
             } catch (IOException e) {
-                sendJsonError(
-                    ex,
-                    502,
-                    "SimulatorError",
-                    "O simulador de " + uid + " não respondeu (" + e.getMessage() + "). Reinicie o laboratório com bash lab/start_lab.sh."
-                );
+                String message = simulatorUnreachableMessage(uid, e);
+                addTrace("Browser -> Simulador", "POST /_sim/reset", elapsedMs(reqStart), message, false);
+                sendJsonError(ex, 502, "SimulatorError", message);
                 return;
             }
             if (resetResp.statusCode() != 200) {
@@ -952,12 +949,9 @@ public final class SimutLabServer {
         try {
             simResp = callSimulator("POST", target.baseUrl() + "/_sim/panel_edit", payload);
         } catch (IOException e) {
-            sendJsonError(
-                ex,
-                502,
-                "SimulatorError",
-                "O simulador de " + uid + " não respondeu (" + e.getMessage() + "). Reinicie o laboratório com bash lab/start_lab.sh."
-            );
+            String message = simulatorUnreachableMessage(uid, e);
+            addTrace("Browser -> Simulador", "POST /_sim/panel_edit", elapsedMs(reqStart), message, false);
+            sendJsonError(ex, 502, "SimulatorError", message);
             return;
         }
         boolean simOk = simResp.statusCode() == 200;
@@ -1660,6 +1654,19 @@ public final class SimutLabServer {
             list.add(m);
         }
         return list;
+    }
+
+    /**
+     * O simulador do aparelho não respondeu ao controle direto (`/_sim/...`), que não passa pelo SDK: a falha de rede
+     * não é do pedido nem um erro inesperado do lab, então vira 502 SimulatorError em vez de 500 com pilha no log, e a
+     * mensagem diz o que fazer. As rotas que falam pelo SDK já respondem 502 SimutException nesse caso.
+     */
+    private static String simulatorUnreachableMessage(String uid, IOException e) {
+        String detail = (e.getMessage() != null && !e.getMessage().isBlank())
+            ? e.getMessage()
+            : e.getClass().getSimpleName();
+        return "O simulador do aparelho " + uid + " não respondeu (" + detail
+            + "). Suba o simulador de novo com bash lab/start_lab.sh e repita a ação.";
     }
 
     private HttpResponse<String> callSimulator(String method, String url, String jsonBody) throws IOException {

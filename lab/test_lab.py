@@ -3758,17 +3758,42 @@ class SimulatorOfflineTest(unittest.TestCase):
             stack.compile()
             stack.lab = stack.start_lab()
             try:
-                for path, body in (
+                cases: tuple[tuple[str, dict[str, Any] | None], ...] = (
                     (f"/api/lab/devices/{UID1}/sim/reset", None),
-                    (f"/api/lab/devices/{UID1}/sim/panel-edit", {"slot": 0, "temp": [3.0, 7.0], "user": "display"}),
-                ):
+                    (
+                        f"/api/lab/devices/{UID1}/sim/panel-edit",
+                        {"slot": 0, "temp": [3.0, 7.0], "maint": 300, "user": "display"},
+                    ),
+                )
+                for path, body in cases:
                     with self.subTest(path=path):
                         resp = stack.api("POST", path, body)
                         self.assertEqual(resp.status, 502, resp.text[:300])
                         err = resp.json()
-                        self.assertEqual(err.get("type"), "SimulatorError")
-                        self.assertIn("não respondeu", err.get("error", ""))
-                self.assertNotIn("ConnectException", stack.lab_log)
+                        self.assertEqual(err.get("type"), "SimulatorError", err)
+                        msg = str(err.get("error", ""))
+                        self.assertIn("não respondeu", msg)
+                        self.assertIn("start_lab.sh", msg)
+                        self.assertNotIn("(null)", msg)
+                        self.assertNotIn("Erro interno no servidor", resp.text)
+
+                sync = stack.api("POST", f"/api/lab/devices/{UID1}/sync")
+                self.assertEqual(sync.status, 502, sync.text[:300])
+                self.assertEqual(sync.json().get("type"), "SimutException", sync.text[:300])
+                self.assertEqual(stack.api("GET", "/api/lab/health").status, 200)
+
+                overview = stack.api("GET", "/api/lab/overview")
+                self.assertEqual(overview.status, 200, overview.text[:300])
+                trace = overview.json()["traceLog"]
+                for method in ("POST /_sim/reset", "POST /_sim/panel_edit"):
+                    entries = [t for t in trace if t["sdkMethod"] == method]
+                    self.assertEqual(len(entries), 1, method)
+                    self.assertFalse(entries[0]["ok"], entries[0])
+                    self.assertIn("não respondeu", entries[0]["summary"])
+
+                log = stack.lab_log
+                self.assertNotIn("ConnectException", log)
+                self.assertNotIn("Erro interno", log)
             finally:
                 stack.stop()
 
