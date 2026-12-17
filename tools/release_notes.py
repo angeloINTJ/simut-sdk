@@ -38,7 +38,7 @@ def absolute_links(text: str, version: str) -> str:
 
 def notes(changelog: str, version: str) -> str | None:
     text = section(changelog, version)
-    if text is None:
+    if not text:
         return None
     text = absolute_links(text, version)
     coordinates = (

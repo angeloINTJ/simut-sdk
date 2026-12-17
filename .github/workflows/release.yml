@@ -60,6 +60,19 @@ jobs:
             echo "::error::tag ${GITHUB_REF_NAME}, but java/pom.xml says ${version}"
             exit 1
           fi
+          python - "${version}" "${GITHUB_REF_NAME}" <<'PY'
+          import re, sys, yaml
+          from pathlib import Path
+          version, tag = sys.argv[1], sys.argv[2]
+          pom = Path("java/pom.xml").read_text(encoding="utf-8")
+          scm_tag = re.search(r"<scm>[\s\S]*?<tag>([^<]+)</tag>[\s\S]*?</scm>", pom)
+          if not scm_tag or scm_tag.group(1).strip() != tag:
+            sys.exit(f"::error::java/pom.xml <scm><tag> is {scm_tag.group(1).strip() if scm_tag else 'missing'}, expected {tag}")
+          spec = yaml.safe_load(Path("openapi/simut-api.yaml").read_text(encoding="utf-8"))
+          if str(spec.get("info", {}).get("version", "")) != version:
+            sys.exit(f"::error::openapi/simut-api.yaml info.version is {spec.get('info', {}).get('version')!r}, expected {version!r}")
+          PY
+          python tools/release_notes.py "${version}" > "${RUNNER_TEMP}/notes.md"
 
       - name: Gates
         run: python tools/ci_local.py
@@ -87,7 +100,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python tools/release_notes.py "${GITHUB_REF_NAME#v}" > "${RUNNER_TEMP}/notes.md"
           gh release create "${GITHUB_REF_NAME}" --verify-tag \
             --title "simut-sdk ${GITHUB_REF_NAME#v}" --notes-file "${RUNNER_TEMP}/notes.md" \
             java/target/simut-sdk-*.jar java/target/simut-sdk-*.jar.asc java/target/SHA256SUMS

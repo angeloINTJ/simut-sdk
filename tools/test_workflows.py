@@ -72,6 +72,10 @@ class CommandsTests(unittest.TestCase):
     def test_the_release_checks_the_tag_and_runs_the_gates_before_publishing(self) -> None:
         runs = [step.get("run", "") for step in steps(load("release.yml"))]
         tag = next(i for i, run in enumerate(runs) if "--print-version" in run)
+        tag_run = runs[tag]
+        for required in ("GITHUB_REF_NAME", "exit 1", "<scm>", "<tag>", "info.version", "release_notes.py"):
+            self.assertIn(required, tag_run, f"tag step must check {required}")
+        self.assertNotIn("exit 0", tag_run)
         gates = runs.index("python tools/ci_local.py")
         deploy = next(i for i, run in enumerate(runs) if "-Prelease" in run and "deploy" in run)
         release = next(i for i, run in enumerate(runs) if "gh release create" in run)
@@ -85,11 +89,33 @@ class CommandsTests(unittest.TestCase):
         self.assertNotIn("<autoPublish>true</autoPublish>", pom)
 
     def test_secrets_reach_only_the_step_that_needs_them(self) -> None:
-        for step in steps(load("release.yml")):
-            env = step.get("env", {})
-            secret_vars = [k for k, v in env.items() if "secrets." in str(v)]
-            if secret_vars:
-                self.assertIn("-Prelease", step.get("run", ""), step.get("name"))
+        ci_text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"secrets\.\w+", ci_text), [], "ci.yml must not reference any secrets")
+
+        release_data = load("release.yml")
+        all_secrets = re.findall(r"secrets\.\w+", (WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
+        self.assertTrue(all_secrets, "release.yml must use Maven Central / GPG secrets in the deploy step")
+        deploy_steps = [
+            step for step in steps(release_data) if "-Prelease" in str(step.get("run", "")) and "deploy" in str(step.get("run", ""))
+        ]
+        self.assertEqual(len(deploy_steps), 1)
+        deploy_secrets = re.findall(r"secrets\.\w+", yaml.safe_dump(deploy_steps[0]))
+        self.assertEqual(sorted(all_secrets), sorted(deploy_secrets), "secrets must appear only in the deploy step")
+
+    def test_version_parity_across_pom_openapi_and_changelog(self) -> None:
+        pom = (ROOT / "java" / "pom.xml").read_text(encoding="utf-8")
+        ver_match = re.search(r"<artifactId>simut-sdk</artifactId>\s*<version>([^<]+)</version>", pom)
+        self.assertIsNotNone(ver_match)
+        assert ver_match is not None
+        version = ver_match.group(1).strip()
+
+        scm_match = re.search(r"<scm>[\s\S]*?<tag>([^<]+)</tag>[\s\S]*?</scm>", pom)
+        self.assertIsNotNone(scm_match)
+        assert scm_match is not None
+        self.assertEqual(scm_match.group(1).strip(), f"v{version}")
+
+        spec = yaml.safe_load((ROOT / "openapi" / "simut-api.yaml").read_text(encoding="utf-8"))
+        self.assertEqual(str(spec["info"]["version"]), version)
 
 
 if __name__ == "__main__":
