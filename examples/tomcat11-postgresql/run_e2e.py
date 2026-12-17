@@ -728,6 +728,29 @@ class Scenario:
         self.check("a bad record is skipped, not the whole batch",
                    answer.get("stored") == 1 and answer.get("skipped") == 1 and pg.query(READINGS) == "4", f"HTTP {status}, {answer}")
 
+        nul_readings = json.dumps([
+            {"ts": self.next_ts(), "tSTM0001": 21.5},
+            {"ts": self.next_ts(), "tA\u0000B": 1.0},
+        ]).encode()
+        status, _, body = self.post("/webhook/simut", DEVICE_UID, device_cfg, nul_readings)
+        answer = json.loads(body) if status == 200 else {}
+        self.check("a telemetry record with U+0000 in a channel key is skipped, not the whole batch",
+                   status == 200 and answer.get("stored") == 1 and answer.get("skipped") == 1 and pg.query(READINGS) == "5",
+                   f"HTTP {status}, {answer}")
+
+        nul_events = json.dumps([
+            {"ts": self.next_ts(), "id": "tSTM0001", "alarm": "alarm", "seq": 9001},
+            {"ts": self.next_ts(), "id": "tA\u0000B", "alarm": "alarm", "seq": 9002},
+            {"ts": self.next_ts(), "id": "tSTM0001", "alarm": "alarm", "user": "jo\u0000ao", "seq": 9003},
+            {"ts": self.next_ts(), "id": "tSTM0001", "alarm": "alarm", "extra": "x\u0000y", "seq": 9004},
+        ]).encode()
+        status, _, body = self.post("/webhook/simut/alarm", DEVICE_UID, device_cfg, nul_events)
+        answer = json.loads(body) if status == 200 else {}
+        self.check("an alarm event with U+0000 in id, user or extra JSON is skipped, not the whole batch",
+                   status == 200 and answer.get("stored") == 1 and answer.get("skipped") == 3
+                   and pg.query(EVENTS, code="alarm") == "1",
+                   f"HTTP {status}, {answer}")
+
         posted = sim.sim("panel_edit", {"slot": 0, "temp": [3.0, 7.0], "user": "operador"}).get("events", [])
         ok = self.equalize_until("display edit reaches the database", lambda: self.limits_are(0, 3.0, 7.0))
         self.check("an edit on the display reaches the database", ok, pg.query(LIMITS, slot=0)[:160])

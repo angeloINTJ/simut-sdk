@@ -332,6 +332,9 @@ public final class SimutWebhookServlet extends HttpServlet {
         for (Map.Entry<String, JsonNode> field : item.properties()) {
             String key = field.getKey();
             JsonNode value = field.getValue();
+            if (key.indexOf('\0') >= 0) {
+                throw new InvalidBody("O item " + i + " tem um nome de canal com caractere nulo (U+0000).");
+            }
             // "ts" starts with t like a temperature channel, but it is the instant of the record.
             if (key.equals("ts") || key.length() < 2 || key.length() > MAX_CHANNEL_LENGTH
                 || CHANNEL_PREFIXES.indexOf(key.charAt(0)) < 0 || !value.isNumber()) {
@@ -391,12 +394,39 @@ public final class SimutWebhookServlet extends HttpServlet {
     }
 
     /**
+     * PostgreSQL rejects U+0000 in UTF-8 text and {@code jsonb} columns ({@code 22P05}); skipping the record here keeps
+     * one bad item from failing the whole batch with 500 on every device resend.
+     */
+    private static boolean containsNullChar(JsonNode node) {
+        if (node.isTextual()) {
+            return node.textValue().indexOf('\0') >= 0;
+        }
+        if (node.isObject()) {
+            for (Map.Entry<String, JsonNode> entry : node.properties()) {
+                if (entry.getKey().indexOf('\0') >= 0 || containsNullChar(entry.getValue())) {
+                    return true;
+                }
+            }
+        } else if (node.isArray()) {
+            for (JsonNode child : node) {
+                if (containsNullChar(child)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * Through {@link Http#MAPPER}, never {@code JsonNode.toString()}: that one writes with Jackson's internal mapper,
      * whose buffer recycler sits in a {@code ThreadLocal} of the Tomcat thread that served the request and keeps this
      * application's class loader reachable after an undeploy. Tomcat does not report it (the value is a soft
      * reference); run_e2e.py counts the class loaders and saw them pile up, one per redeploy (2026-12-09).
      */
     private static String rawJson(JsonNode item, int index) throws InvalidBody {
+        if (containsNullChar(item)) {
+            throw new InvalidBody("O item " + index + " contém caractere nulo (U+0000), que o banco recusa em JSONB.");
+        }
         try {
             return Http.MAPPER.writeValueAsString(item);
         } catch (JsonProcessingException e) {
@@ -426,9 +456,9 @@ public final class SimutWebhookServlet extends HttpServlet {
     private static String text(JsonNode node, String field, int index, int maxLength, boolean notEmpty)
         throws InvalidBody {
         if (node == null || !node.isTextual() || node.textValue().length() > maxLength
-            || (notEmpty && node.textValue().isBlank())) {
+            || (notEmpty && node.textValue().isBlank()) || node.textValue().indexOf('\0') >= 0) {
             throw new InvalidBody("O campo " + field + " do item " + index + " precisa ser um texto de até "
-                + maxLength + " caracteres.");
+                + maxLength + " caracteres sem caractere nulo.");
         }
         return node.textValue();
     }
