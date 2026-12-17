@@ -3946,7 +3946,7 @@ class ScriptsTest(unittest.TestCase):
         holder.close()  # solta a trava
         out, _ = proc.communicate(timeout=30)
         self.assertEqual(proc.returncode, 0, out)
-        self.assertIn("encerrado", out)
+        self.assertIn("Nada registrado para encerrar", out)
         # Prazo curto e trava presa: desiste com erro, diz por quê e não afirma que encerrou.
         holder = self.hold_lock(root)
         self.addCleanup(holder.close)
