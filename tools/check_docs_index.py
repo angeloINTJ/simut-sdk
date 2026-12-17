@@ -71,6 +71,7 @@ class Doc:
     links: list[Link]
     anchors: set[str]
     findings: list[Finding] = field(default_factory=list)  # found while parsing (malformed link, open fence)
+    definitions: dict[str, str] = field(default_factory=dict)
 
 
 # --- markdown parsing --------------------------------------------------------------------------
@@ -89,6 +90,7 @@ LINE_ANCHOR_RE = re.compile(r"L\d+(?:C\d+)?(?:-L\d+(?:C\d+)?)?")  # GitHub blob-
 TABLE_DELIMITER_RE = re.compile(r"^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$")
 CLASS_WORD_RE = re.compile(r"\b(?:" + "|".join(CLASSIFICATIONS) + r")\b")
 HTML_LINK_ATTR_RE = re.compile(r"""(?<![\w-])(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""", re.IGNORECASE)
+HTML_SRCSET_ATTR_RE = re.compile(r"""(?<![\w-])srcset\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""", re.IGNORECASE)
 HTML_ANCHOR_TAG_RE = re.compile(r"<a\b[^<>]*>", re.IGNORECASE)
 HTML_ANCHOR_ATTR_RE = re.compile(r"""(?<![\w-])(?:id|name)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""", re.IGNORECASE)
 ATX_RE = re.compile(r"^ {0,3}(?:>[ \t]*)*#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
@@ -262,6 +264,13 @@ def html_links(text: str, line_of: Callable[[int], int]) -> list[Link]:
         for attr in HTML_LINK_ATTR_RE.finditer(tag.group(0)):
             value = next(g for g in attr.groups() if g is not None)
             links.append(Link(line_of(tag.start() + attr.start()), value, "html"))
+        for attr in HTML_SRCSET_ATTR_RE.finditer(tag.group(0)):
+            value = next(g for g in attr.groups() if g is not None)
+            line = line_of(tag.start() + attr.start())
+            for candidate in value.split(","):
+                parts = candidate.strip().split()
+                if parts:
+                    links.append(Link(line, parts[0], "html"))
     return links
 
 
@@ -364,7 +373,7 @@ def parse_markdown(path: str, text: str) -> Doc:
     for tag in HTML_ANCHOR_TAG_RE.finditer(body):
         for attr in HTML_ANCHOR_ATTR_RE.finditer(tag.group(0)):
             anchors.add(next(g for g in attr.groups() if g is not None))
-    return Doc(path, lines, links, {unicodedata.normalize("NFC", a) for a in anchors}, findings)
+    return Doc(path, lines, links, {unicodedata.normalize("NFC", a) for a in anchors}, findings, definitions)
 
 
 # --- checks ------------------------------------------------------------------------------------
@@ -409,19 +418,27 @@ def strip_accents(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFD", text) if unicodedata.category(ch) != "Mn")
 
 
-def classification_cell(lines: Sequence[str], index: int) -> str:
-    """The 'Classificação' cell of the table row lines[index]. Empty for the header, the delimiter or a
-    table that has no such column: only that cell can classify a document (a file name or a description
-    that says "Snapshot" must not)."""
+def table_cell(lines: Sequence[str], index: int, header_prefix: str) -> str:
+    """The cell of the table row lines[index] whose column header starts with `header_prefix` (accent-insensitive)."""
     start = index
     while start > 0 and lines[start - 1].lstrip().startswith("|"):
         start -= 1
     if index < start + 2 or not TABLE_DELIMITER_RE.match(lines[start + 1]):
         return ""
     headers = split_cells(lines[start])
-    column = next((i for i, header in enumerate(headers) if "classifica" in strip_accents(header).lower()), None)
+    column = next((i for i, header in enumerate(headers) if header_prefix in strip_accents(header).lower()), None)
     cells = split_cells(lines[index])
     return cells[column] if column is not None and column < len(cells) else ""
+
+
+def classification_cell(lines: Sequence[str], index: int) -> str:
+    """The 'Classificação' cell of the table row lines[index]."""
+    return table_cell(lines, index, "classifica")
+
+
+def document_cell(lines: Sequence[str], index: int) -> str:
+    """The 'Documento' cell of the table row lines[index]."""
+    return table_cell(lines, index, "documento")
 
 
 class Checker:
@@ -476,20 +493,30 @@ class Checker:
         return out
 
     def check_index(self, markdown: Sequence[str]) -> list[Finding]:
-        """Every docs/**/*.md except docs/README.md is linked from a table row of docs/README.md that says
-        Living or Snapshot."""
+        """Every docs/**/*.md except docs/README.md is linked from the Documento column of a table row of
+        docs/README.md that says Living or Snapshot."""
         index = self.load(INDEX)
         rows: dict[str, tuple[int, bool]] = {}  # target -> (first line, some row classifies it)
-        for link in index.links:
-            row = index.lines[link.line - 1]
-            parsed = parse_target(link.target)
-            if not row.lstrip().startswith("|") or parsed is None or not parsed[0]:
+        for line_num, row in enumerate(index.lines, 1):
+            if not row.lstrip().startswith("|"):
                 continue
-            rel = resolve(INDEX, parsed[0])
-            if rel is None:
+            doc_cell = document_cell(index.lines, line_num - 1)
+            if not doc_cell:
                 continue
-            first, classified = rows.get(rel, (link.line, False))
-            rows[rel] = (first, classified or bool(CLASS_WORD_RE.search(classification_cell(index.lines, link.line - 1))))
+            def _row_line(_offset: int, ln: int = line_num) -> int:
+                return ln
+
+            cell_links, _ = scan_inline(blank_code_spans(doc_cell), index.definitions, _row_line)
+            class_ok = bool(CLASS_WORD_RE.search(classification_cell(index.lines, line_num - 1)))
+            for link in cell_links:
+                parsed = parse_target(link.target)
+                if parsed is None or not parsed[0]:
+                    continue
+                rel = resolve(INDEX, parsed[0])
+                if rel is None:
+                    continue
+                first, classified = rows.get(rel, (line_num, False))
+                rows[rel] = (first, classified or class_ok)
         out: list[Finding] = []
         for rel in markdown:
             if not rel.startswith("docs/") or rel == INDEX:
@@ -698,9 +725,9 @@ MUTANTS: list[Mutant] = [
             "docs/README.md": INDEX_TEXT + "\n| Documento | Classificação |\n| texto | texto |\n| [`SemTabela.md`](SemTabela.md) | **Living** |\n",
         },
         (),
-        "index-class",
-        "docs/README.md",
-        19,
+        "index-missing",
+        "docs/SemTabela.md",
+        0,
     ),
     Mutant("link quebrado", appended("README.md", "[x](docs/NAO_EXISTE.md)\n"), (), "link-broken", "README.md", 4),
     Mutant("link para arquivo que existe mas o git ignora", appended("README.md", "[x](build/out.txt)\n"), (), "link-ignored", "README.md", 4),
@@ -711,6 +738,25 @@ MUTANTS: list[Mutant] = [
     Mutant("link por referência", appended("README.md", "\n[x][1]\n\n[1]: docs/NAO_EXISTE.md\n"), (), "link-broken", "README.md", 7),
     Mutant("HTML href sem aspas", appended("README.md", "<a href=docs/NAO_EXISTE.md>x</a>\n"), (), "link-broken", "README.md", 4),
     Mutant("HTML src", appended("README.md", '<img src="docs/NAO_EXISTE.png">\n'), (), "link-broken", "README.md", 4),
+    Mutant(
+        "HTML srcset com descritor",
+        appended("README.md", '<picture><source srcset="docs/img.png 1x, docs/NAO_EXISTE-dark.svg 2x"></picture>\n'),
+        (),
+        "link-broken",
+        "README.md",
+        4,
+    ),
+    Mutant(
+        "doc citado apenas na coluna Descrição da linha de outro documento",
+        {
+            "docs/NEWDOC.md": "# Novo\n",
+            "docs/README.md": INDEX_TEXT.replace("| manual |", "| manual e [NEWDOC](NEWDOC.md) |"),
+        },
+        (),
+        "index-missing",
+        "docs/NEWDOC.md",
+        0,
+    ),
     Mutant("link com espaço sem <...>", appended("README.md", "[x](docs/Meu Arquivo.txt)\n"), (), "link-malformed", "README.md", 4),
     Mutant("link que sai do repositório", appended("docs/REF.md", "[x](../../outside.md)\n"), (), "link-outside", "docs/REF.md", 2),
     Mutant("âncora inexistente em outro arquivo", appended("README.md", "[x](docs/MANUAL.md#nao-existe)\n"), (), "anchor-missing", "README.md", 4),
