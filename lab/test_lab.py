@@ -4249,5 +4249,79 @@ class ScriptsTest(unittest.TestCase):
             )
 
 
+def find_node() -> Path | None:
+    """Locate a Node.js binary (NODE_BIN, PATH, or ~/.nvm/versions/node/*/bin/node)."""
+    candidates: list[str | None] = [
+        os.environ.get("NODE_BIN"),
+        shutil.which("node"),
+    ]
+    nvm_dir = Path.home() / ".nvm" / "versions" / "node"
+    if nvm_dir.is_dir():
+        def _ver_key(p: Path) -> tuple[int, ...]:
+            return tuple(int(part) for part in re.findall(r"\d+", p.parent.parent.name))
+
+        candidates.extend(str(p) for p in sorted(nvm_dir.glob("*/bin/node"), key=_ver_key, reverse=True))
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
+            return Path(candidate)
+    return None
+
+
+class LabWebJsTests(unittest.TestCase):
+    def test_inline_scripts_pass_node_syntax_check(self) -> None:
+        node = find_node()
+        self.assertIsNotNone(node, "Node.js not found (NODE_BIN, PATH, or ~/.nvm)")
+        assert node is not None
+        html = (LAB_DIR / "web" / "index.html").read_text(encoding="utf-8")
+        blocks = InlineBlocks()
+        blocks.feed(html)
+        self.assertGreaterEqual(len(blocks.scripts), 2)
+
+        with tempfile.TemporaryDirectory(prefix="simut-js-syntax-") as tmp:
+            for idx, script in enumerate(blocks.scripts):
+                js_file = Path(tmp) / f"block_{idx}.js"
+                js_file.write_text(script, encoding="utf-8")
+                done = subprocess.run([str(node), "--check", str(js_file)], capture_output=True, text=True, timeout=30, check=False)
+                self.assertEqual(done.returncode, 0, f"SyntaxError in script block {idx}: {done.stderr}")
+
+            # Negative control: invalid JavaScript syntax must fail node --check.
+            bad_file = Path(tmp) / "bad.js"
+            bad_file.write_text('"use strict";\nthis is not valid javascript;\n', encoding="utf-8")
+            bad_done = subprocess.run([str(node), "--check", str(bad_file)], capture_output=True, text=True, timeout=30, check=False)
+            self.assertNotEqual(bad_done.returncode, 0)
+
+    def test_inline_script_contract_and_ui_behaviors(self) -> None:
+        node = find_node()
+        self.assertIsNotNone(node, "Node.js not found (NODE_BIN, PATH, or ~/.nvm)")
+        assert node is not None
+        index_html = LAB_DIR / "web" / "index.html"
+        server_java = LAB_DIR / "src" / "lab" / "SimutLabServer.java"
+        contract_mjs = LAB_DIR / "test_web_contract.mjs"
+
+        done = subprocess.run(
+            [str(node), str(contract_mjs), str(index_html), str(server_java)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+        # Negative control: mutating X-Requested-With header value must fail the contract test.
+        with tempfile.TemporaryDirectory(prefix="simut-js-mutant-") as tmp:
+            mutated = Path(tmp) / "index.html"
+            text = index_html.read_text(encoding="utf-8")
+            self.assertIn('"X-Requested-With": "SimutLab"', text)
+            mutated.write_text(text.replace('"X-Requested-With": "SimutLab"', '"X-Requested-With": "Errado"', 1), encoding="utf-8")
+            bad = subprocess.run(
+                [str(node), str(contract_mjs), str(mutated), str(server_java)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertNotEqual(bad.returncode, 0, "Mutating X-Requested-With should fail the JS contract check")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
