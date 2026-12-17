@@ -832,6 +832,7 @@ TEXTOS_EQUALIZACAO = {
         "{st_corpo} `{cod_corpo}`: o corpo passa de {corpo_kib} KiB (pelo `Content-Length`; sem ele, ao ler o corpo)\n"
         "{st_aparelho} `{cod_aparelho}`: o uid não está em `{tabela_aparelhos}`\n"
         "{st_fonte} `{cod_fonte}`: o IP de origem não é o host cadastrado; só vale o endereço TCP, nunca um cabeçalho\n"
+        "{st_chave} `{cod_chave}`: falta a chave de telemetria `{var_chave}` (quando definida)\n"
         "{st_json} `{cod_json}`: o corpo não é um JSON válido\n"
         "{st_array} `{cod_array}`: o corpo não é um array"
     ),
@@ -907,6 +908,8 @@ def fatos_equalizacao(fonte: sa.Fonte) -> dict[str, str]:
     ler(WEBHOOK, r'if \(found\.isEmpty\(\)\) \{(?:(?!\n        \}\n)[\s\S])*?Http\.error\(resp, (\d+), "([a-z_]+)",', "st_aparelho", "cod_aparelho")
     ler(WEBHOOK, r'if \(!sourceMatches\(req\.getRemoteAddr\(\), device\.host\(\)\)\) \{(?:(?!\n        \}\n)[\s\S])*?Http\.error\(resp, (\d+), "([a-z_]+)",', "st_fonte", "cod_fonte")
     exigir(fonte, WEBHOOK, r"Only the TCP peer address is trusted, never a header\.", "the figure says only the TCP address of the source counts, never a header")
+    ler(WEBHOOK, r'String key = SimutBootstrap\.env\("(SIMUT_WEBHOOK_KEY)"\);', "var_chave")
+    ler(WEBHOOK, r'if \(webhookHeaderName != null && !webhookAuthorized\(req\.getHeader\(webhookHeaderName\)\)\) \{(?:(?!\n        \}\n)[\s\S])*?Http\.error\(resp, (\d+), "([a-z_]+)",', "st_chave", "cod_chave")
     ler(WEBHOOK, r'root = Http\.MAPPER\.readTree\(body\);\s+\} catch \(IOException e\) \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "st_json", "cod_json")
     ler(WEBHOOK, r'if \(root == null \|\| !root\.isArray\(\)\) \{\s+Http\.error\(resp, (\d+), "([a-z_]+)",', "st_array", "cod_array")
     # what it stores (the first copy wins, a record that is not valid is skipped and counted), what it answers, and the re-read is started before the answer is written and does not hold it

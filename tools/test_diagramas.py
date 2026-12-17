@@ -206,7 +206,7 @@ for _slug, _, _lugares in FIGURAS_ESPERADAS:
 COMPARTILHADAS = tuple((doc, secao, prefixo, tuple(slugs)) for (doc, secao), (prefixo, slugs) in _SECOES.items() if len(slugs) > 1)
 # The watermark of each file, in bytes: what the first `--write` gave on 2026-12-10, rounded up to the next hundred. It goes down in the change that shrinks a file, and
 # a figure that grows past it says so here, on purpose, and not by surprise.
-MARCA = {AR_CLARO: 6900, AR_ESCURO: 6900, CLARO: 6400, ESCURO: 6400, CH_CLARO: 9900, CH_ESCURO: 9900, EQ_CLARO: 9400, EQ_ESCURO: 9400}  # chamada: 9829 bytes each on its first --write, arquitetura: 6263 bytes each (6272 before the unsourced "no build" left it), 2026-12-10, equalizacao: 8864 bytes each on its first --write, 2026-12-10; raised on 2026-12-10 when the cooldown text was made to match the code (the follow-up a burst queues does not wait): arquitetura 6313, equalizacao 9033 bytes each; raised again on 2026-12-10 when the corrections of the clean-context review were drawn: the arquitetura gained the box of the server of the front between the browser and the backend, the context on every route and the rule of the CRC dropped inside the interval (6809 bytes each), the equalizacao the 413 by the Content-Length, the webhook as the caller and the CRC dropped inside the interval (9336 bytes each); rounded up to the next hundred
+MARCA = {AR_CLARO: 6900, AR_ESCURO: 6900, CLARO: 6400, ESCURO: 6400, CH_CLARO: 9900, CH_ESCURO: 9900, EQ_CLARO: 9600, EQ_ESCURO: 9600}  # equalizacao: 9560 bytes each after adding the 401 SIMUT_WEBHOOK_KEY refusal (rounded up to the next hundred)
 RESUMO = re.compile(r"diagramas: (\d+) files drawn again from the sources and compared as text, (\d+) places read in the documents, (\d+) finding\(s\)")
 
 BASE = Path(".")
@@ -1235,7 +1235,7 @@ class ContentTests(Base):
     def test_the_equalizacao_draws_the_pieces_the_documents_name(self) -> None:
         webhook = (ROOT / WEBHOOK).read_text(encoding="utf-8")
         recusas = [(s, c) for s, c in re.findall(r'Http\.error\(resp, (\d+), "([a-z_]+)"', webhook) if c != "method_not_allowed"]
-        self.assertEqual(len(recusas), 9, recusas)  # the nine refusals the figure names: this test's own pattern finds them
+        self.assertEqual(len(recusas), 10, recusas)  # the ten refusals the figure names: this test's own pattern finds them
         tabelas = re.findall(r"^CREATE TABLE (\w+) \(", (ROOT / SCHEMA).read_text(encoding="utf-8"), re.M)
         self.assertEqual(len(tabelas), 5)
         esperados = [
