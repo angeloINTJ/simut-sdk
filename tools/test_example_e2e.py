@@ -395,6 +395,17 @@ class ApiTokenTests(unittest.TestCase):
         self.assertEqual(with_token["SIMUT_API_TOKEN"], "k" * 32)
         self.assertNotIn("SIMUT_API_TOKEN", E2E.tomcat_app_env(FakePg(), None), "absent means not set, not empty")
 
+    def test_clean_simut_env_strips_caller_simut_and_catalina_pid(self) -> None:
+        cleaned = E2E.clean_simut_env({
+            "PATH": "/usr/bin",
+            "SIMUT_API_TOKEN": "caller-token",
+            "SIMUT_FIRMWARE": "3.0.4-pro",
+            "SIMUT_HOST": "192.0.2.1",
+            "CATALINA_PID": "/var/run/catalina.pid",
+        })
+        self.assertEqual(cleaned, {"PATH": "/usr/bin"})
+
+
 
 if __name__ == "__main__":
     unittest.main()

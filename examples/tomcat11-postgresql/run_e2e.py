@@ -27,9 +27,9 @@ For each PostgreSQL major, on 127.0.0.1 and on ports the kernel hands out:
   6. stops the simulator and checks that the API reports the device as unreachable;
   7. stops and removes what it started: its Tomcats, its simulator, its container, its fake device, its directory.
 
-It never stops a process or a container it did not start. The exit status is 0 only when every check passed; every
-check runs even after one fails, and the summary lists them all. tools/test_example_e2e.py tests the parsers and the
-request helpers below.
+It never stops a process or a container it did not start. The exit status is 0 only when every check passed; failed
+assertions do not stop the run, whereas an unexpected exception or timeout aborts that PostgreSQL major's run, records
+a `run` failure, and proceeds to cleanup and the next major. tools/test_example_e2e.py tests the parsers and helpers.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from http.client import HTTPConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -321,6 +321,11 @@ class Postgres:
             self.started = False
 
 
+def clean_simut_env(base: Mapping[str, str]) -> dict[str, str]:
+    """Strip caller SIMUT_* and CATALINA_PID vars so child Tomcat and Simulator processes never inherit them."""
+    return {k: v for k, v in base.items() if not k.startswith("SIMUT_") and k != "CATALINA_PID"}
+
+
 class Simulator:
     def __init__(self, uid: str, port: int, webhook_url: str, log: Path, firmware: str | None = None) -> None:
         self.uid, self.port, self.webhook_url, self.log = uid, port, webhook_url, log
@@ -331,9 +336,10 @@ class Simulator:
         # Not --quiet: its request log is how a check sees that a request reached the device (see refusals()).
         with self.log.open("ab") as out:
             self.proc = subprocess.Popen(
-                [sys.executable, str(REPO / "simulator" / "simut_sim.py"), "--port", str(self.port), "--uid", self.uid,
+                [sys.executable, str(REPO / "simulator" / "simut_sim.py"), "--host", "127.0.0.1",
+                 "--port", str(self.port), "--uid", self.uid, "--service-pass", SERVICE_PASSWORD,
                  "--webhook-url", self.webhook_url, *(["--firmware", self.firmware] if self.firmware else [])],
-                stdout=out, stderr=subprocess.STDOUT,
+                env=clean_simut_env(os.environ), stdout=out, stderr=subprocess.STDOUT,
             )
         wait_for("simulator answering", lambda: self.state().get("uid") == self.uid, 20)
 
@@ -445,8 +451,7 @@ class Tomcat:
         shutil.copy2(driver_jar, self.base / "lib" / driver_jar.name)
 
     def start(self, extra_env: dict[str, str]) -> None:
-        env = {**os.environ, "JAVA_HOME": str(self.jdk), "CATALINA_HOME": str(self.home), "CATALINA_BASE": str(self.base), **extra_env}
-        env.pop("CATALINA_PID", None)
+        env = {**clean_simut_env(os.environ), "JAVA_HOME": str(self.jdk), "CATALINA_HOME": str(self.home), "CATALINA_BASE": str(self.base), **extra_env}
         # Tomcat ships translations (pt-BR among them) and JUL localizes level names: in English the log text the
         # checks look for ("SEVERE", "failed to stop it") is the same on every machine.
         env["CATALINA_OPTS"] = f"{env.get('CATALINA_OPTS', '')} -Duser.language=en -Duser.country=US".strip()
@@ -849,11 +854,17 @@ class Scenario:
         ]
         for name, expected_status, expected_error, send in cases:
             ts = self.next_ts()
+            mark = tomcat.console_size() if name == "webhook with an unknown uid" else None
             status, _, body = send(ts)
             stored = pg.query(ROWS_AT, ts=ts)
             self.check(f"{name} is refused and stores nothing",
                        status == expected_status and json_error(body) == expected_error and stored == "0",
                        f"HTTP {status} {json_error(body)}, {stored} rows; expected {expected_status} {expected_error}, 0 rows")
+            if mark is not None:
+                unknown_lines = [line for line in tomcat.console_lines_since(mark)
+                                 if "uid desconhecido" in line and "SIMU-NOT-REGISTERED" in line]
+                self.check("first unknown-uid webhook logs exactly one WARNING with its uid",
+                           len(unknown_lines) == 1, f"{len(unknown_lines)} line(s): {unknown_lines}")
         decoy = pg.query("SELECT (SELECT count(*) FROM simut_readings WHERE device_uid = :'decoy') "
                          "+ (SELECT count(*) FROM simut_alarm_events WHERE device_uid = :'decoy');", decoy=DECOY_UID)
         self.check("nothing was ever stored for the decoy", decoy == "0", f"{decoy} rows")
