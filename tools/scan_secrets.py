@@ -52,14 +52,14 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("private_key_pem", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")),
     # Real tokens are gh[pousr]_ followed by 36 base62 characters: no "_" inside, so identifiers such as
     # ghs_connection_timeout_seconds do not match.
-    ("github_token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}")),
-    ("github_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
+    ("github_token", re.compile(_NO_WORD_CHAR_BEFORE + r"gh[pousr]_[A-Za-z0-9]{36,}")),
+    ("github_pat", re.compile(_NO_WORD_CHAR_BEFORE + r"github_pat_[A-Za-z0-9_]{20,}" + _NO_WORD_CHAR_AFTER)),
     # AKIA: long-term access key id; ASIA: temporary (STS) credential, a secret as well.
     ("aws_access_key", re.compile(_NO_WORD_CHAR_BEFORE + r"(?:AKIA|ASIA)[0-9A-Z]{16}" + _NO_WORD_CHAR_AFTER)),
-    ("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("slack_token", re.compile(_NO_WORD_CHAR_BEFORE + r"xox[baprs]-[A-Za-z0-9-]{10,}" + _NO_KEY_CHAR_AFTER)),
     ("google_api_key", re.compile(_NO_WORD_CHAR_BEFORE + r"AIza[0-9A-Za-z_-]{35}" + _NO_KEY_CHAR_AFTER)),
-    ("jwt_token", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
-    ("anthropic_api_key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}")),
+    ("jwt_token", re.compile(_NO_WORD_CHAR_BEFORE + r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}" + _NO_KEY_CHAR_AFTER)),
+    ("anthropic_api_key", re.compile(_NO_WORD_CHAR_BEFORE + r"sk-ant-[A-Za-z0-9_-]{20,}")),
     # Vendors that mark their tokens with a prefix of their own, which keeps false positives rare. Length and alphabet
     # of each are the ones in the public rules of gitleaks (config/gitleaks.toml), read on 2026-12-09. A token of fixed
     # length ends where its alphabet ends (the lookahead), so a longer run is not read as a key; a family whose tail
@@ -235,14 +235,27 @@ _PEM = ("-----BEGIN " + "EC PRIVATE KEY-----\nMHcCAQEEIA==\n").encode()
 
 _TEXT_MUTANTS: list[tuple[str, str, str]] = [
     ("pem_key", "-----BEGIN " + "EC PRIVATE KEY-----", "private_key_pem"),
+    ("openssh_key", "-----BEGIN " + "OPENSSH PRIVATE KEY-----", "private_key_pem"),
+    ("rsa_key", "-----BEGIN " + "RSA PRIVATE KEY-----", "private_key_pem"),
     ("pgp_key", "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----", "private_key_pem"),
     ("gh_pat", "ghp_" + "A" * 36, "github_token"),
+    ("gh_oauth", "gho_" + "A" * 36, "github_token"),
+    ("gh_user", "ghu_" + "A" * 36, "github_token"),
+    ("gh_server", "ghs_" + "A" * 36, "github_token"),
+    ("gh_refresh", "ghr_" + "A" * 36, "github_token"),
+    ("gh_pat_after_accent", "é" + "ghp_" + "A" * 36, "github_token"),
     ("gh_fine", "github_pat_" + "B" * 24, "github_pat"),
+    ("gh_fine_after_accent", "é" + "github_pat_" + "B" * 24, "github_pat"),
     ("aws_key", "AKIA" + "1234567890ABCDEF", "aws_access_key"),
     # ASIA is the prefix of a temporary (STS) credential: as much a secret as AKIA.
     ("aws_temporary_key", "ASIA" + "1234567890ABCDEF", "aws_access_key"),
     ("aws_temporary_key_in_assignment", "AWS_ACCESS_KEY_ID=ASIA" + "1234567890ABCDEF\n", "aws_access_key"),
     ("slack", "xoxb-" + "123456789012", "slack_token"),
+    ("slack_app", "xoxa-" + "123456789012", "slack_token"),
+    ("slack_user", "xoxp-" + "123456789012", "slack_token"),
+    ("slack_refresh", "xoxr-" + "123456789012", "slack_token"),
+    ("slack_session", "xoxs-" + "123456789012", "slack_token"),
+    ("slack_after_accent", "é" + "xoxb-" + "123456789012", "slack_token"),
     ("google_api_key", "AIza" + "C" * 35, "google_api_key"),
     # One key in 64 ends in "-": \b needs a word character on one side, and "-" followed by the end of the text or
     # by a space has none, so the old pattern did not see these two.
@@ -252,7 +265,9 @@ _TEXT_MUTANTS: list[tuple[str, str, str]] = [
     # alphabet of the key (which has "-") stopped seeing a key that follows one, as in api-key-AIza...
     ("google_api_key_after_a_hyphen", "api-key-AIza" + "C" * 35, "google_api_key"),
     ("jwt", "eyJ" + "hbGciOiJIUzI1" + "." + "eyJzdWIiOiIx" + "." + "SflKxwRJSMeK", "jwt_token"),
+    ("jwt_after_accent", "é" + "eyJ" + "hbGciOiJIUzI1" + "." + "eyJzdWIiOiIx" + "." + "SflKxwRJSMeK", "jwt_token"),
     ("anthropic_key", "sk-ant-" + "D" * 24, "anthropic_api_key"),
+    ("anthropic_key_after_accent", "é" + "sk-ant-" + "D" * 24, "anthropic_api_key"),
     # Vendors that mark their tokens with a prefix of their own. Length and alphabet of each are the ones in the public
     # rules of gitleaks (config/gitleaks.toml), read on 2026-12-09.
     ("stripe_live_secret_key", "sk_live_" + "A" * 24, "stripe_live_key"),
@@ -341,6 +356,10 @@ _TEXT_CONTROLS: list[tuple[str, str]] = [
 _FIXTURE: dict[str, tuple[bytes, bool]] = {
     ".gitignore": (b"ignored.txt\n", True),
     "clean.txt": (b"nada a esconder\n", True),
+    "k.p8": (b"p8", True),
+    "k.key": (b"key", True),
+    "k.p12": (b"p12", True),
+    "k.pfx": (b"pfx", True),
     "k.jks": (b"keystore", True),
     "k.der": (b"der", True),
     ".keystore": (b"keystore do keytool", True),
@@ -357,6 +376,10 @@ _FIXTURE: dict[str, tuple[bytes, bool]] = {
 }
 _FIXTURE_ALLOWLIST = frozenset({"allowed.bin"})
 _FIXTURE_FINDINGS = {
+    ("k.p8", "forbidden_extension"),
+    ("k.key", "forbidden_extension"),
+    ("k.p12", "forbidden_extension"),
+    ("k.pfx", "forbidden_extension"),
     ("k.jks", "forbidden_extension"),
     ("k.der", "forbidden_extension"),
     (".keystore", "forbidden_extension"),
@@ -463,6 +486,8 @@ def run_selftest() -> tuple[int, list[str]]:
         else:
             check(False, f"{description}: o portão deveria sair com erro e seguiu adiante")
 
+    for ext in FORBIDDEN_EXTENSIONS:
+        check(any(name.endswith(ext) for name in _FIXTURE), f"extensão proibida sem fixture no selftest: {ext}")
     for label, payload, expected in _TEXT_MUTANTS:
         check(match_patterns(payload) == [expected], f"mutante de texto escapou: {label}")
     for label, payload in _TEXT_CONTROLS:
