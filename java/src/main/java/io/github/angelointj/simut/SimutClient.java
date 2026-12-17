@@ -44,6 +44,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
@@ -419,8 +420,10 @@ public final class SimutClient implements AutoCloseable {
      * is still created without a PIN and {@link CreatedUser#pinRejected()} is {@code true}.
      *
      * @param name the account name: 1 to 15 UTF-8 bytes once trimmed, with no control character, lone surrogate,
-     *     double quote, backslash, closing bracket or closing brace; must not be {@code null}. The device refuses
-     *     {@code admin} and, from firmware v3.1.0-pro on, {@code server}, in any case, with {@code users.name}
+     *     double quote, backslash, closing bracket or closing brace, and not one of the {@code commit_all} section names
+     *     ({@code sys}, {@code slots}, {@code calib}, {@code alarms}, {@code net}, {@code users}); must not be
+     *     {@code null}. The device refuses {@code admin} and, from firmware v3.1.0-pro on, {@code server}, in any case,
+     *     with {@code users.name}
      * @param perms the permission bits of the account, as in {@link SimutPermissions}
      * @param pin the panel PIN, or {@code null} or empty for an account without one; it is checked against the
      *     device's PIN policy or, if the account cannot read that policy, must be made of {@code [0-9A-Za-z]}
@@ -888,8 +891,9 @@ public final class SimutClient implements AutoCloseable {
      * @return the result of the commit; a name the device refuses is listed in {@link CommitResult#rejected()}
      *     and is not thrown
      * @throws IllegalArgumentException if {@code namesBySlot} is null or empty, a slot is outside 0..15 or a name is
-     *     not 1 to 31 UTF-8 bytes without control characters, commas, double quotes, backslashes or lone surrogates;
-     *     nothing is sent
+     *     not 1 to 31 UTF-8 bytes without control characters, commas, double quotes, backslashes or lone surrogates, or
+     *     is one of the {@code commit_all} section names ({@code sys}, {@code slots}, {@code calib}, {@code alarms},
+     *     {@code net}, {@code users}); nothing is sent
      * @throws SimutException if the request fails, the device answers with an error, the client is closed or the
      *     device is not back online within {@link SimutConfig#rebootTimeout()}
      */
@@ -927,8 +931,9 @@ public final class SimutClient implements AutoCloseable {
      *
      * @param namesBySlot the new name of each slot to rename, keyed by slot (0..15); must not be {@code null} or empty
      * @throws IllegalArgumentException if {@code namesBySlot} is null or empty, a slot is outside 0..15 or a name is
-     *     not 1 to 31 UTF-8 bytes without control characters, commas, double quotes, backslashes or lone surrogates;
-     *     nothing is sent
+     *     not 1 to 31 UTF-8 bytes without control characters, commas, double quotes, backslashes or lone surrogates, or
+     *     is one of the {@code commit_all} section names ({@code sys}, {@code slots}, {@code calib}, {@code alarms},
+     *     {@code net}, {@code users}); nothing is sent
      * @throws SimutException if the request fails, the device answers with an error (for example when the account
      *     lacks {@code CALIB} or the device clock is not synced) or the client is closed
      */
@@ -1454,16 +1459,29 @@ public final class SimutClient implements AutoCloseable {
     }
 
     /**
+     * Section names scanned as raw quoted substrings in {@code commit_all}'s {@code _payload}
+     * ({@code commitScanSections}, {@code WebCommitSections.h}): a user or sensor name equal to one of these
+     * appears as {@code "<section>"} in the payload and makes the firmware require that section's permission bit.
+     */
+    private static final Set<String> COMMIT_SECTION_NAMES = Set.of("sys", "slots", "calib", "alarms", "net", "users");
+
+    /**
      * Sensor names as they survive the firmware: 1..31 UTF-8 bytes, none of the characters its {@code sanitizeName}
      * (WebManager_Calib.cpp) rewrites to a space when a name is stored through {@code /api/calib} and when
      * {@code /api/sensors} and {@code /api/status} serve it (a control character, {@code ,}, {@code "} and
      * {@code \}), and no lone surrogate (the UTF-8 form encoding turns it into {@code ?}). The sensor would come
      * back under another name than the one asked, so both paths ({@code slots} of {@code commit_all} and
-     * {@code /api/calib}) refuse it.
+     * {@code /api/calib}) refuse it. Also refuses the six {@code commit_all} section names ({@link #COMMIT_SECTION_NAMES}).
      */
-    private static void validateSensorName(String name) {
+    static void validateSensorName(String name) {
         if (name == null || name.isEmpty() || name.getBytes(StandardCharsets.UTF_8).length > 31) {
             throw new IllegalArgumentException("Sensor name must be 1..31 UTF-8 bytes");
+        }
+        // Exact lowercase match on purpose: commitScanSections looks for lowercase "<section>" substrings.
+        if (COMMIT_SECTION_NAMES.contains(name)) {
+            throw new IllegalArgumentException(
+                "Sensor name must not be a commit_all section name (sys, slots, calib, alarms, net, users), "
+                    + "which the device reads as that section: " + name);
         }
         for (int i = 0; i < name.length(); i++) {
             char c = name.charAt(i);
@@ -1692,6 +1710,12 @@ public final class SimutClient implements AutoCloseable {
         String trimmed = name.substring(from, to);
         if (trimmed.isEmpty() || trimmed.getBytes(StandardCharsets.UTF_8).length > 15) {
             throw new IllegalArgumentException("User name must be 1..15 UTF-8 bytes: " + name);
+        }
+        // Exact lowercase match on purpose: commitScanSections looks for lowercase "<section>" substrings.
+        if (COMMIT_SECTION_NAMES.contains(trimmed)) {
+            throw new IllegalArgumentException(
+                "User name must not be a commit_all section name (sys, slots, calib, alarms, net, users), "
+                    + "which the device reads as that section: " + trimmed);
         }
         for (int i = 0; i < trimmed.length(); i++) {
             char c = trimmed.charAt(i);

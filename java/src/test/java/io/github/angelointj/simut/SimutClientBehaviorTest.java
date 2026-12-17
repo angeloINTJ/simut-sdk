@@ -115,6 +115,7 @@ public final class SimutClientBehaviorTest {
         testRefusedTaskFailsItsFutureAndLeavesNothingInFlight();
         testResetUserPasswordOnOwnAccountAdoptsNewPassword();
         testUpdateUserPermissionsOnOwnAccountAdoptsNewPassword();
+        testCommitAllSectionNamesAreRefusedInUserAndSensorNames();
         System.out.println("ALL JAVA CLIENT BEHAVIOUR TESTS PASSED.");
     }
 
@@ -1948,6 +1949,31 @@ public final class SimutClientBehaviorTest {
             int loginsAfterOther = dev.logins.get();
             client.getStatus();
             assertTrue(dev.logins.get() == loginsAfterOther, "updating another account must keep the session");
+        }
+    }
+
+    private static void testCommitAllSectionNamesAreRefusedInUserAndSensorNames() throws Exception {
+        String[] sections = {"sys", "slots", "calib", "alarms", "net", "users"};
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            for (String section : sections) {
+                expectIae(() -> SimutClient.validateUserName(section), "validateUserName(" + section + ")");
+                expectIae(() -> SimutClient.validateUserName(" " + section + " "), "validateUserName(trimmed " + section + ")");
+                expectIae(() -> SimutClient.validateSensorName(section), "validateSensorName(" + section + ")");
+                expectIae(() -> client.createUser(section, SimutPermissions.PANEL_OPERATOR, null),
+                    "createUser(" + section + ")");
+                expectIae(() -> client.updateUserPermissions(3, section, SimutPermissions.PANEL_OPERATOR, null),
+                    "updateUserPermissions(" + section + ")");
+                expectIae(() -> client.renameSensors(Map.of(0, section), false),
+                    "renameSensors(" + section + ")");
+                expectIae(() -> client.renameSensorsLive(Map.of(0, section)),
+                    "renameSensorsLive(" + section + ")");
+            }
+            assertTrue(dev.commits.get() == 0 && dev.calibs.get() == 0,
+                "section names must be refused before any request, commits=" + dev.commits.get() + ", calibs=" + dev.calibs.get());
+            for (String ok : new String[] {"Net", "SYS", "net1", "my_users"}) {
+                SimutClient.validateUserName(ok);
+                SimutClient.validateSensorName(ok);
+            }
         }
     }
 
