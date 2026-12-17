@@ -903,6 +903,12 @@ function falha(acao, err) {
     if (!/[.!?]$/.test(detalhe)) detalhe += ".";
     const campos = err && Array.isArray(err.rejected) && err.rejected.length
         ? " Campos recusados: " + err.rejected.join(", ") + "." : "";
+    if (err && err.type === "DbStateWriteFailed") {
+        return [
+            h("strong", null, "Ação aplicada no aparelho, mas o espelho local (db_state.json) falhou."),
+            " " + detalhe + campos + " Não repita a ação: corrija o arquivo/permissão e clique em Sincronizar.",
+        ];
+    }
     return [h("strong", null, "Não foi possível " + acao + "."), " " + detalhe + campos + " " + dicaPara(err && err.status, err && err.type)];
 }
 
@@ -988,12 +994,21 @@ function teclaNasAbas(ev) {
 function selectDevice(uid) {
     activeUid = uid;
     clearAlert();
+    const banner = $("oneTimePassBanner");
+    banner.hidden = true;
+    banner.replaceChildren();
     renderAll();
 }
 
 function currentDevice() {
     if (!overviewData || !overviewData.devices.length) return null;
     return overviewData.devices.find((d) => d.uid === activeUid) || overviewData.devices[0];
+}
+
+function sensorDoAparelho(uid, slot) {
+    if (!overviewData || !overviewData.devices.length) return undefined;
+    const dev = overviewData.devices.find((d) => d.uid === uid);
+    return dev ? (dev.sensors || []).find((s) => s.slot === slot) : undefined;
 }
 
 function sensorAtual(slot) {
@@ -1378,8 +1393,8 @@ async function renameSensor(slot, btn) {
             clearAlert();
             await api("POST", "/api/lab/devices/" + uid + "/sensors/" + slot + "/rename", { name });
             await refreshOverview();
-            const atual = sensorAtual(slot);
-            sincronizarCampo(campo, atual ? atual.name : name, true);
+            const atual = sensorDoAparelho(uid, slot);
+            if (activeUid === uid) sincronizarCampo(campo, atual ? atual.name : name, true);
             if (atual && atual.name !== name) {
                 showAlert("warn", "O aparelho gravou o slot " + slot + " como ", h("strong", null, atual.name), ", diferente do nome enviado.");
             } else {
@@ -1415,9 +1430,9 @@ async function saveTempLimits(slot, btn) {
             clearAlert();
             await api("POST", "/api/lab/devices/" + uid + "/sensors/" + slot + "/alarms", { tempMin, tempMax });
             await refreshOverview();
-            const atual = sensorAtual(slot);
+            const atual = sensorDoAparelho(uid, slot);
             const lim = atual && atual.limits && atual.limits.temp;
-            if (lim) {
+            if (lim && activeUid === uid) {
                 sincronizarCampo(campoMin, lim.min, true);
                 sincronizarCampo(campoMax, lim.max, true);
             }
