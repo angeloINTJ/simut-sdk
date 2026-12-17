@@ -10,9 +10,9 @@ import java.util.Map;
  * @param slot the sensor slot index
  * @param active whether the slot is active
  * @param typeCode the sensor type code, 0 when there is no sensor
- * @param typeName the sensor type name, empty when absent
+ * @param typeName the sensor type name, falling back to {@code "NONE"} (type 0) or {@code "UNKNOWN"} when absent from the type table
  * @param pins the 4 pins of the slot
- * @param rom the sensor ROM code, empty when absent
+ * @param rom the sensor ROM code: 16 hex digits on firmware ({@code "0000000000000000"} when a slot has no ROM), or empty if omitted
  * @param hwId the sensor hardware identifier, empty when absent
  * @param name the sensor name, empty when absent
  * @param alarmsActive whether the alarm of the slot is switched on, not whether a sensor is present

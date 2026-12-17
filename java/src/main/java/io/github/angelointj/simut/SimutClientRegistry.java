@@ -295,8 +295,9 @@ public final class SimutClientRegistry implements AutoCloseable {
      * @param lastKnownCfgCrc the CRC the server holds as known, compared ignoring case; {@code null} if it has none
      * @param onUpdated receives the snapshot on a thread of the executor, only for the call that starts a collection
      *     or the latest one that queues the follow-up; must not be {@code null}
-     * @return future resolving to {@code true} if synchronization ran, {@code false} if nothing was fetched;
-     *         failing with {@link SimutException} if no client is registered for {@code uid}.
+     * @return future resolving to {@code true} if synchronization ran, {@code false} if nothing was fetched
+     *         ({@code incomingCfgCrc} is {@code null}, matches {@code lastKnownCfgCrc}, or cooldown is active);
+     *         failing with {@link SimutException} when {@code incomingCfgCrc} differs and no client is registered for {@code uid}.
      */
     public CompletableFuture<Boolean> syncIfConfigChangedAsync(
         String uid,

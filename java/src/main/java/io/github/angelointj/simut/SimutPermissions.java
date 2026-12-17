@@ -40,8 +40,10 @@ public final class SimutPermissions {
     public static final int FULL_ADMIN = 0xFFFF;
 
     /**
-     * Recommended service-account mask (7433) able to manage users, panel roles, sensors, and alarms. From firmware
-     * v3.1.0-pro on, every device creates its {@code server} account with this mask.
+     * Factory service-account mask of the {@code server} account (7433, without {@link #CALIB}), able to manage
+     * users, panel roles, sensors, and alarms. From firmware v3.1.0-pro on, every device creates its {@code server}
+     * account with this mask; for live sensor renames via {@code /api/calib} (recommended by the manual), use
+     * {@link #SERVICE_ACCOUNT_WITH_CALIB}.
      */
     public static final int RECOMMENDED_SERVICE_ACCOUNT =
         DASHBOARD | SYS_CONFIG | USER_MGR | ALARM_LIMITS | ALARM_BLOCK | MAINT;

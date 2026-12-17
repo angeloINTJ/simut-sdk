@@ -1806,7 +1806,8 @@ public final class SimutClient implements AutoCloseable {
      *
      * @return the value itself, {@code null} (keeps the bound) or a non-finite value ({@link SimutJson} refuses it) unchanged,
      *         or a {@link BigDecimal} that {@link SimutJson} writes in plain notation
-     * @throws IllegalArgumentException when no 15-digit decimal holds the value: 1e15 and up, or beyond any float
+     * @throws IllegalArgumentException when no 15-digit decimal holds the float value (for example from
+     *         {@code 1.0000001e15} up — {@code 1e15} itself fits in 15 digits as {@code 999999990000000} — or beyond any float)
      */
     static Object limitOnTheWire(Double value) {
         if (value == null || !Double.isFinite(value) || isFirmwareDecimal(Double.toString(value))) {
