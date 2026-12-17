@@ -250,10 +250,16 @@ public final class DevicesApiServlet extends HttpServlet {
                 + "no primeiro envio do aparelho depois do cadastro. Aguarde esse envio e tente de novo.");
             return;
         }
-        if (sensors.stream().noneMatch(s -> s.slot() == slot && s.active())) {
+        Optional<SensorRow> target = sensors.stream().filter(s -> s.slot() == slot && s.active()).findFirst();
+        if (target.isEmpty()) {
             Http.error(resp, 404, "sensor_not_found", "O slot " + slot + " não tem sensor ativo em " + uid
                 + ". Consulte GET /api/devices/" + uid + "/sensors; se o sensor foi ligado há pouco, aguarde o "
                 + "próximo envio do aparelho.");
+            return;
+        }
+        String singleBoundProblem = validateAgainstStoredLimits(body, target.get().limitsJson());
+        if (singleBoundProblem != null) {
+            Http.error(resp, 400, "invalid_body", singleBoundProblem);
             return;
         }
 
@@ -310,7 +316,9 @@ public final class DevicesApiServlet extends HttpServlet {
      * {@code tempMin}/{@code tempMax}, {@code humMin}/..., each bound optional: the one you leave out keeps its value
      * on the device (the SDK sends it as {@code null}). Checked here because the firmware is silent about two things:
      * a minimum at or above the maximum is accepted and the maximum is rewritten to minimum + 0.1, and a value outside
-     * the channel's range is refused with a bare 400 that would reach the front as 502.
+     * the channel's range is refused with a bare 400 that would reach the front as 502. When only one bound is sent,
+     * {@link #validateAgainstStoredLimits(JsonNode, String)} checks it against the stored opposite bound once the
+     * sensor row is loaded.
      */
     private static Parsed parseAlarms(JsonNode body, int slot) {
         if (body == null || !body.isObject()) {
@@ -367,6 +375,53 @@ public final class DevicesApiServlet extends HttpServlet {
             return new Parsed(null, "Informe ao menos um limite. Exemplo: {\"tempMin\":2.5,\"tempMax\":8.0}.");
         }
         return new Parsed(update.build(), null, limitsText.toString());
+    }
+
+    /**
+     * Completes a single-sided channel update with the opposite limit stored in the database and applies the same
+     * {@code float} comparison as {@link #parseAlarms}, preventing the firmware from silently rewriting the untouched
+     * bound to {@code min + 0.1} (or {@code max - 0.1}).
+     */
+    private static String validateAgainstStoredLimits(JsonNode body, String limitsJson) {
+        if (limitsJson == null || limitsJson.isBlank()) {
+            return null;
+        }
+        JsonNode storedLimits;
+        try {
+            storedLimits = Http.MAPPER.readTree(limitsJson);
+        } catch (IOException e) {
+            return null;
+        }
+        if (storedLimits == null || !storedLimits.isObject()) {
+            return null;
+        }
+        for (Channel c : CHANNELS) {
+            JsonNode min = body.get(c.name() + "Min");
+            JsonNode max = body.get(c.name() + "Max");
+            if ((min == null) == (max == null)) {
+                continue;
+            }
+            JsonNode storedChannel = storedLimits.get(c.name());
+            if (storedChannel == null || !storedChannel.isObject()) {
+                continue;
+            }
+            if (min != null) {
+                JsonNode storedMax = storedChannel.get("max");
+                if (storedMax != null && storedMax.isNumber()
+                    && Float.compare((float) min.doubleValue(), (float) storedMax.doubleValue()) >= 0) {
+                    return c.name() + "Min precisa ser menor que o " + c.name() + "Max guardado ("
+                        + storedMax.doubleValue() + ").";
+                }
+            } else {
+                JsonNode storedMin = storedChannel.get("min");
+                if (storedMin != null && storedMin.isNumber()
+                    && Float.compare((float) storedMin.doubleValue(), (float) max.doubleValue()) >= 0) {
+                    return c.name() + "Max precisa ser maior que o " + c.name() + "Min guardado ("
+                        + storedMin.doubleValue() + ").";
+                }
+            }
+        }
+        return null;
     }
 
     private static void deviceNotFound(HttpServletResponse resp, String uid) throws IOException {

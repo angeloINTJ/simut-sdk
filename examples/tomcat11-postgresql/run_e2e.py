@@ -782,6 +782,27 @@ class Scenario:
         ok = self.equalize_until("new limits reach the database", lambda: self.limits_are(0, 2.5, 8.0))
         self.check("the new limits come back through the webhook", ok, pg.query(LIMITS, slot=0)[:160])
 
+        # Single-sided PUTs must be checked against the stored opposite bound, never letting the device rewrite it.
+        mark = tomcat.console_size()
+        cfg_before = sim.state()["cfg"]
+        status, _, body = put_alarms(tomcat, DEVICE_UID, 0, {"tempMin": 20.0})
+        self.check("single-sided PUT with min >= stored max gives 400 invalid_body and leaves device untouched",
+                   status == 400 and json_error(body) == "invalid_body"
+                   and sim.state()["cfg"] == cfg_before and not self.audits_since(mark),
+                   f"HTTP {status} {json_error(body)}")
+        status, _, body = put_alarms(tomcat, DEVICE_UID, 0, {"tempMax": 2.5})
+        self.check("single-sided PUT with max <= stored min gives 400 invalid_body and leaves device untouched",
+                   status == 400 and json_error(body) == "invalid_body"
+                   and sim.state()["cfg"] == cfg_before and not self.audits_since(mark),
+                   f"HTTP {status} {json_error(body)}")
+        status, _, _ = put_alarms(tomcat, DEVICE_UID, 0, {"tempMin": 3.5})
+        audits = self.audits_since(mark)
+        ok = self.equalize_until("single-sided valid min reaches the database", lambda: self.limits_are(0, 3.5, 8.0))
+        self.check("valid single-sided PUT updates only that bound and keeps the stored opposite bound",
+                   status == 200 and ok and len(audits) == 1
+                   and audits[0] == Audit("127.0.0.1", DEVICE_UID, 0, "tempMin=3.5", "aplicado"),
+                   f"HTTP {status}, {audits}, {pg.query(LIMITS, slot=0)[:160]}")
+
         events = sim.sim("panel_edit", {"slot": 1, "maint": 600}).get("events", [])
         count = pg.query(EVENTS, code="maint_on")
         self.check("the device's alarm line is stored", bool(events) and count == "1", f"{len(events)} event(s) posted, {count} stored")
