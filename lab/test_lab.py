@@ -750,8 +750,11 @@ class BackendTest(unittest.TestCase):
         cases = {
             "application/json": 200,
             "application/json; charset=utf-8": 200,
+            'application/json; charset="UTF-8"': 200,
             "APPLICATION/JSON": 200,
             "application/json ;charset=utf-8": 200,
+            "application/json; charset=iso-8859-1": 415,
+            "application/json; charset=x": 415,
             "application/jsonx": 415,
             "application/json-patch+json": 415,
             "application/jsonp": 415,
@@ -769,6 +772,18 @@ class BackendTest(unittest.TestCase):
                             headers={"X-Requested-With": "SimutLab", "Content-Type": "text/plain"})  # fmt: skip
         self.assertNotEqual(with_body.status, 415, with_body.text[:200])
         self.assertEqual((with_body.status, with_body.json()["type"]), (plain.status, plain.json()["type"]))
+
+        # Bytes inválidos em UTF-8 no corpo devem retornar 400 e não gravar U+FFFD no aparelho.
+        before_name = self.stack.device(UID1)["sensors"][0]["name"]
+        bad_utf8 = request(
+            self.stack.lab_port,
+            "POST",
+            f"/api/lab/devices/{UID1}/sensors/0/rename",
+            headers={"X-Requested-With": "SimutLab", "Content-Type": "application/json"},
+            body=b'{"name":"C\xe2mara"}',
+        )
+        self.assertEqual(bad_utf8.status, 400, bad_utf8.text)
+        self.assertEqual(self.stack.device(UID1)["sensors"][0]["name"], before_name)
 
     # -- item 2: JSON profundo --------------------------------------------------------------------
 
@@ -2361,7 +2376,8 @@ public final class Probe {
             require(Boolean.TRUE.equals(call("isJsonContentType", "application/json")), "application/json");
             require(Boolean.TRUE.equals(call("isJsonContentType", "application/json; charset=utf-8")), "com charset");
             require(Boolean.TRUE.equals(call("isJsonContentType", "APPLICATION/JSON")), "maiúsculas");
-            require(Boolean.TRUE.equals(call("isJsonContentType", " application/json ;charset=x")), "espaços");
+            require(Boolean.TRUE.equals(call("isJsonContentType", " application/json ;charset=utf-8")), "espaços");
+            require(Boolean.FALSE.equals(call("isJsonContentType", " application/json ;charset=x")), "charset inválido");
             for (String bad : new String[] {"application/jsonx", "application/json-patch+json", "text/plain", ""}) {
                 require(Boolean.FALSE.equals(call("isJsonContentType", bad)), "deveria recusar " + bad);
             }

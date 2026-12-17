@@ -32,6 +32,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileSystemException;
@@ -1757,7 +1761,14 @@ public final class SimutLabServer {
             if (bytes.length > MAX_REQUEST_BODY_BYTES) {
                 throw new PayloadTooLargeException("Corpo da requisição excede " + MAX_REQUEST_BODY_BYTES + " bytes");
             }
-            return new String(bytes, StandardCharsets.UTF_8);
+            CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+            try {
+                return decoder.decode(ByteBuffer.wrap(bytes)).toString();
+            } catch (CharacterCodingException e) {
+                throw new IllegalArgumentException("Corpo da requisição contém bytes inválidos em UTF-8", e);
+            }
         } catch (IOException e) {
             // O cliente caiu, ou o prazo do JDK (maxRspTime) fechou a conexão com o corpo prometido e não enviado. Nada foi gravado:
             // a leitura vem antes de qualquer efeito. O caminho sai cru (percent-encoded) e cortado, para um nome longo não encher o log.
@@ -1808,16 +1819,35 @@ public final class SimutLabServer {
     }
 
     /**
-     * Compara o tipo (antes do {@code ;}) com {@code application/json}, ignorando caixa e espaços. O
-     * {@code startsWith} anterior aceitava {@code application/jsonx} e {@code application/json-patch+json}.
+     * Compara o tipo (antes do {@code ;}) com {@code application/json}, ignorando caixa e espaços, e recusa
+     * qualquer parâmetro {@code charset} diferente de {@code utf-8}.
      */
     static boolean isJsonContentType(String contentType) {
         if (contentType == null) {
             return false;
         }
-        int semicolon = contentType.indexOf(';');
-        String type = (semicolon >= 0 ? contentType.substring(0, semicolon) : contentType).trim();
-        return "application/json".equalsIgnoreCase(type);
+        String[] parts = contentType.split(";");
+        String type = parts[0].trim();
+        if (!"application/json".equalsIgnoreCase(type)) {
+            return false;
+        }
+        for (int i = 1; i < parts.length; i++) {
+            String param = parts[i].trim();
+            if (param.isEmpty()) {
+                continue;
+            }
+            int eq = param.indexOf('=');
+            if (eq > 0 && "charset".equalsIgnoreCase(param.substring(0, eq).trim())) {
+                String value = param.substring(eq + 1).trim();
+                if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+                    value = value.substring(1, value.length() - 1).trim();
+                }
+                if (!"utf-8".equalsIgnoreCase(value)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static Map<String, Object> parseJsonObject(String raw) {
