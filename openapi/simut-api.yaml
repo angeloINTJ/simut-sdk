@@ -829,7 +829,12 @@ webhooks:
         acima de **4 s** mantém a fila para retentativa (15 s / 30 s / 60 s).
         Use o header `X-SIMUT-Cfg` para detectar mudanças feitas localmente no display
         e disparar reconciliação de configuração.
-      security: []
+        O aparelho não assina criptograficamente o corpo do POST; quando `t_key` está
+        preenchida na configuração, ele envia `Authorization: Bearer <t_key>` (ou o cabeçalho
+        customizado `Nome: valor` quando `t_key` contém `:`).
+      security:
+        - {}
+        - TelemetryKey: []
       parameters:
         - name: X-SIMUT-Uid
           in: header
@@ -876,6 +881,13 @@ components:
       in: cookie
       name: SIMUTSESS
       description: Cookie de sessão definido por `POST /api/login`.
+    TelemetryKey:
+      type: http
+      scheme: bearer
+      description: >-
+        Chave de telemetria (`t_key` em `GET /api/config`), enviada pelo aparelho nos POSTs de telemetria e da 2ª
+        linha de alarmes quando preenchida: `Authorization: Bearer <t_key>`, ou o cabeçalho `Nome: valor` quando `t_key`
+        tem dois-pontos. O corpo do POST não é assinado criptograficamente.
 
   responses:
     Unauthorized:
@@ -1508,7 +1520,9 @@ components:
           description: "0=apenas dígitos (0-9), 1=alfanumérico maiúsculo (0-9A-Z)"
         t_key:
           type: string
-          description: Mascarado com `***`
+          description: >-
+            Mascarado com `***`. Quando preenchida, o aparelho envia essa chave nos POSTs de telemetria e da 2ª linha
+            como `Authorization: Bearer <t_key>` (ou `Nome: valor` se contiver `:`).
         serial:
           type: string
         sensors:

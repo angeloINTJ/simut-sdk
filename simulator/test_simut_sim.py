@@ -512,8 +512,27 @@ class SimutSimulatorTests(unittest.TestCase):
             hdrs, events = received[0]
             self.assertEqual(hdrs.get("x-simut-uid"), self.device.uid)
             self.assertEqual(hdrs.get("x-simut-cfg"), res["cfg"])
+            self.assertEqual(hdrs.get("authorization"), "Bearer simut-secret")
             for ev in events:
                 self._validate("AlarmLineEvent", ev)
+
+            # Custom "Name: value" header form
+            self.device._cfg["t_key"] = "X-API-Key: my-webhook-token"
+            st2, _, _ = self.client.request("POST", "/_sim/panel_edit", {"Content-Type": "application/json"}, body)
+            self.assertEqual(st2, 200)
+            self.assertEqual(len(received), 2)
+            hdrs2, _ = received[1]
+            self.assertEqual(hdrs2.get("x-api-key"), "my-webhook-token")
+            self.assertIsNone(hdrs2.get("authorization"))
+
+            # Empty t_key sends no auth header
+            self.device._cfg["t_key"] = ""
+            st3, _, _ = self.client.request("POST", "/_sim/panel_edit", {"Content-Type": "application/json"}, body)
+            self.assertEqual(st3, 200)
+            self.assertEqual(len(received), 3)
+            hdrs3, _ = received[2]
+            self.assertIsNone(hdrs3.get("authorization"))
+            self.assertIsNone(hdrs3.get("x-api-key"))
         finally:
             rx_srv.shutdown()
             rx_srv.server_close()

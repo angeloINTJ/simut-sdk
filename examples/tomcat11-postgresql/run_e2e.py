@@ -497,12 +497,14 @@ def new_api_token() -> str:
     return token
 
 
-def tomcat_app_env(pg: Postgres, api_token: str | None) -> dict[str, str]:
+def tomcat_app_env(pg: Postgres, api_token: str | None, webhook_key: str | None = "simut-secret") -> dict[str, str]:
     """The variables of simut.env.example, as the EnvironmentFile= of a systemd unit would give them to Tomcat.
 
     They reach the JVM through its environment, never its command line: the check after start looks for the
     password and the API token in /proc/<pid>/cmdline. With `api_token` None, SIMUT_API_TOKEN is not set at all."""
     extra = {"SIMUT_API_TOKEN": api_token} if api_token is not None else {}
+    if webhook_key is not None:
+        extra["SIMUT_WEBHOOK_KEY"] = webhook_key
     return {
         **extra,
         "CATALINA_OPTS": "-Dorg.apache.tomcat.util.digester.PROPERTY_SOURCE=org.apache.tomcat.util.digester.EnvironmentPropertySource",
@@ -622,9 +624,14 @@ def burst(tomcat: Tomcat, uid: str, limits: dict[str, float], count: int, meanwh
 def webhook(
     tomcat: Tomcat, path: str, uid: str | None, cfg: str, body: bytes,
     content_type: str = "application/json", extra: dict[str, str] | None = None,
+    webhook_key: str | None = "simut-secret",
 ) -> tuple[int, float, bytes]:
     """POSTs as the board does: the identity in four headers, nothing of it in the body."""
-    headers = {"Content-Type": content_type, "X-SIMUT-Ver": "3.0.4-pro", "X-SIMUT-Env": "releasetwo", "X-SIMUT-Cfg": cfg, **(extra or {})}
+    headers = {"Content-Type": content_type, "X-SIMUT-Ver": "3.0.4-pro", "X-SIMUT-Env": "releasetwo", "X-SIMUT-Cfg": cfg}
+    if webhook_key is not None:
+        headers["Authorization"] = f"Bearer {webhook_key}"
+    if extra:
+        headers.update(extra)
     if uid is not None:
         headers["X-SIMUT-Uid"] = uid
     t0 = time.monotonic()
@@ -831,6 +838,8 @@ class Scenario:
             ("webhook from a browser (Origin)", 403, "forbidden_origin",
              lambda ts: self.post(hook, DEVICE_UID, cfg, readings_body(ts), extra={"Origin": "http://evil.example"})),
             ("webhook from another address than the device's", 403, "forbidden_source", lambda ts: self.post(hook, DECOY_UID, cfg, readings_body(ts))),
+            ("webhook without telemetry key", 401, "unauthorized", lambda ts: self.post(hook, DEVICE_UID, cfg, readings_body(ts), webhook_key=None)),
+            ("webhook with wrong telemetry key", 401, "unauthorized", lambda ts: self.post(hook, DEVICE_UID, cfg, readings_body(ts), webhook_key="wrong-key")),
             ("webhook over 256 KiB", 413, "payload_too_large",
              lambda ts: self.post(hook, DEVICE_UID, cfg, readings_body(ts)[:-1] + b" " * (300 * 1024) + b"]")),
             ("webhook in CSV mode", 415, "unsupported_media_type",

@@ -18,6 +18,8 @@ import java.io.IOException;
 import java.lang.System.Logger.Level;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,8 +33,10 @@ import java.util.regex.Pattern;
 
 /**
  * What the device posts: telemetry on {@code /webhook/simut} and the alarm line (the "2nd line") on
- * {@code /webhook/simut/alarm}. Both carry the device's identity in {@code X-SIMUT-*} headers, and the device signs
- * nothing: anyone who reaches this URL can forge them, so each request is checked before it is believed.
+ * {@code /webhook/simut/alarm}. Both carry the device's identity in {@code X-SIMUT-*} headers; the device does not
+ * cryptographically sign payloads, but when {@code t_key} is configured it sends {@code Authorization: Bearer <t_key>}
+ * (or a custom {@code Name: value} header if {@code t_key} contains {@code :}). When {@code SIMUT_WEBHOOK_KEY} is set,
+ * this servlet verifies it in constant time alongside origin/source checks.
  *
  * <p>The device waits 4 s for the answer and sends the batch again after that (any {@code 2xx} empties its queue,
  * any other status keeps it). So the values are written to the database before the answer, and the slow part, reading
@@ -67,6 +71,9 @@ public final class SimutWebhookServlet extends HttpServlet {
 
     private transient SimutClientRegistry registry;
     private transient DeviceRepository repository;
+    private transient String webhookHeaderName;
+    private transient byte[] webhookHeaderValue;
+    private transient boolean webhookBearer;
     private final transient RejectionLog rejections = new RejectionLog();
 
     /**
@@ -120,6 +127,19 @@ public final class SimutWebhookServlet extends HttpServlet {
         repository = (DeviceRepository) context.getAttribute(SimutBootstrap.ATTR_REPOSITORY);
         if (registry == null || repository == null) {
             throw new ServletException("SimutBootstrap não iniciou o registry; veja o log de início da aplicação.");
+        }
+        String key = SimutBootstrap.env("SIMUT_WEBHOOK_KEY");
+        if (key != null) {
+            int colon = key.indexOf(':');
+            if (colon > 0) {
+                webhookHeaderName = key.substring(0, colon).strip();
+                webhookHeaderValue = key.substring(colon + 1).strip().getBytes(StandardCharsets.UTF_8);
+                webhookBearer = false;
+            } else {
+                webhookHeaderName = "Authorization";
+                webhookHeaderValue = key.strip().getBytes(StandardCharsets.UTF_8);
+                webhookBearer = true;
+            }
         }
     }
 
@@ -197,6 +217,16 @@ public final class SimutWebhookServlet extends HttpServlet {
             }
             Http.error(resp, 403, "forbidden_source", "O endereço de origem não é o host cadastrado para este "
                 + "aparelho. Se o IP do aparelho mudou, corrija o host em simut_devices e reinicie o Tomcat.");
+            return;
+        }
+        if (webhookHeaderName != null && !webhookAuthorized(req.getHeader(webhookHeaderName))) {
+            String line = rejections.admit("chave-invalida " + req.getRemoteAddr(), "Webhook recusado: chave de "
+                + "telemetria ausente ou inválida para " + Http.safe(uid) + " vindo de " + Http.safe(req.getRemoteAddr()),
+                System.nanoTime());
+            if (line != null) {
+                LOG.log(Level.WARNING, line);
+            }
+            Http.error(resp, 401, "unauthorized", "Chave de telemetria ausente ou inválida.");
             return;
         }
 
@@ -472,6 +502,20 @@ public final class SimutWebhookServlet extends HttpServlet {
             throw new InvalidBody("O campo " + field + " do item " + index + " precisa ser um número.");
         }
         return node.doubleValue();
+    }
+
+    private boolean webhookAuthorized(String presented) {
+        if (presented == null) {
+            return false;
+        }
+        String candidate = presented;
+        if (webhookBearer) {
+            if (!presented.regionMatches(true, 0, "Bearer ", 0, "Bearer ".length())) {
+                return false;
+            }
+            candidate = presented.substring("Bearer ".length());
+        }
+        return MessageDigest.isEqual(candidate.getBytes(StandardCharsets.UTF_8), webhookHeaderValue);
     }
 
     private static String strip(String header) {

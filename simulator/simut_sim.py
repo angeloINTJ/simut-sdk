@@ -541,6 +541,7 @@ class SimutDevice:
         cors_origin: str | None = None,
         admin_pass: str = "admin1234",  # noqa: S107 - simulator test default
         service_pass: str = "servidor1234",  # noqa: S107 - simulator test default
+        t_key: str = "simut-secret",
     ) -> None:
         if ver not in FIRMWARE_VERSIONS:
             raise ValueError(f"firmware {ver!r} is not one the simulator reproduces: {', '.join(FIRMWARE_VERSIONS)}")
@@ -554,6 +555,7 @@ class SimutDevice:
         self.cors_origin = cors_origin
         self.admin_pass = admin_pass
         self.service_pass = service_pass
+        self.t_key = t_key
         self._lock = threading.Lock()
         self.reset()
 
@@ -582,7 +584,7 @@ class SimutDevice:
                 "t_transport": 0,
                 "t_sec": False,
                 "t_cert": False,
-                "t_key": "simut-secret",
+                "t_key": self.t_key,
                 "t_srv": "",
                 "t_port": 8080,
                 "t_path": "/telemetry",
@@ -1128,12 +1130,27 @@ class SimutDevice:
             self._persist_cfg()  # the panel saves what the operator edits
             cfg_crc = self._cfg_crc()  # inside the lock: a request cannot slip a change in between
             webhook_url = self.webhook_url
+            t_key = str(self._cfg.get("t_key", ""))
 
         if webhook_url and events:
-            self._post_webhook(webhook_url, cfg_crc, events)
+            self._post_webhook(webhook_url, cfg_crc, events, t_key)
         return events, cfg_crc
 
-    def _post_webhook(self, url: str, cfg_crc: str, events: list[dict[str, Any]]) -> None:
+    @staticmethod
+    def _telemetry_auth_header(t_key: str) -> tuple[str, str] | None:
+        """Match firmware addTelemetryAuthHeader (TelemetryManager.cpp): 'Name: value' or 'Authorization: Bearer <t_key>'."""
+        key = t_key.strip()
+        if not key or "\r" in key or "\n" in key:
+            return None
+        if ":" in key:
+            name, _, value = key.partition(":")
+            name = name.strip()
+            if name:
+                return (name, value.strip())
+            return None
+        return ("Authorization", f"Bearer {key}")
+
+    def _post_webhook(self, url: str, cfg_crc: str, events: list[dict[str, Any]], t_key: str = "") -> None:
         try:
             scheme = urllib.parse.urlsplit(url).scheme
         except ValueError:  # e.g. "http://[": a malformed webhook URL is a delivery failure, not a crash
@@ -1141,19 +1158,23 @@ class SimutDevice:
         if scheme not in ("http", "https"):
             print(f"[simut_sim] webhook ignored: unsupported URL scheme in {url!r}", file=sys.stderr)
             return
+        headers = {
+            "Content-Type": "application/json",
+            "X-SIMUT-Uid": self.uid,
+            "X-SIMUT-Ver": self.ver,
+            "X-SIMUT-Env": self.env,
+            "X-SIMUT-Cfg": cfg_crc,
+        }
+        auth_header = self._telemetry_auth_header(t_key)
+        if auth_header is not None:
+            headers[auth_header[0]] = auth_header[1]
         # What the board posts in JSON mode: a bare array of the lines, one object each, and the identity in the four X-SIMUT
         # headers instead of the body (buildAlarmPayload(): `s = "["` ... `s.concat(']')`, TelemetryManager.cpp;
         # addIdentityHeaders()). AlarmPayload.h documents the template of ONE line, not the framing of the batch.
         req = urllib.request.Request(  # noqa: S310 - scheme validated above
             url,
             data=json.dumps(events, ensure_ascii=False).encode("utf-8"),
-            headers={
-                "Content-Type": "application/json",
-                "X-SIMUT-Uid": self.uid,
-                "X-SIMUT-Ver": self.ver,
-                "X-SIMUT-Env": self.env,
-                "X-SIMUT-Cfg": cfg_crc,
-            },
+            headers=headers,
             method="POST",
         )
         try:

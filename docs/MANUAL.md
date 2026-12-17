@@ -439,10 +439,11 @@ registry.syncIfConfigChangedAsync(uid, incomingCfgCrc, lastKnownCfgCrc, snapshot
 });
 ```
 
-> **Segurança do endpoint de webhook/telemetria:** o SIMUT não autentica os POSTs que envia, então `X-SIMUT-Uid` e `X-SIMUT-Cfg` podem ser forjados por qualquer um que alcance o endpoint. Cada CRC diferente dispara login + 5 requisições na placa (que aceita só 3 sessões). Recomendações:
-> 1. Restrinja o endpoint por **allowlist de IP/VLAN** dos aparelhos (no firewall ou num `Filter` do Tomcat) e confira se o IP de origem bate com o cadastrado para aquele `uid`.
-> 2. Configure um intervalo mínimo por aparelho: `registry.setSyncCooldown(Duration.ofSeconds(5))` (ou o construtor `SimutClientRegistry(executor, httpClient, cooldown)`). Dentro da janela, a chamada devolve `false` sem tocar na placa. **Não grave o `incomingCfgCrc` como conhecido quando o retorno for `false`:** com o banco ainda no CRC antigo, o próximo POST após a janela dispara a equalização normalmente; gravar o CRC novo faria todo POST seguinte parecer equalizado e a alteração se perderia.
-> 3. UID desconhecido não lança exceção síncrona: o `CompletableFuture` retornado falha com `SimutException`.
+> **Segurança do endpoint de webhook/telemetria:** o SIMUT não assina criptograficamente os POSTs que envia, mas quando `t_key` está preenchida ele envia a chave em cada POST das duas linhas (`Authorization: Bearer <t_key>`, ou o cabeçalho `Nome: valor` quando `t_key` contém `:`). Sem `t_key` ou em HTTP puro, `X-SIMUT-Uid` e `X-SIMUT-Cfg` podem ser forjados por quem alcançar o endpoint, e cada CRC diferente dispara login + 5 requisições na placa (que aceita só 3 sessões). Recomendações:
+> 1. Configure `t_key` no aparelho e valide o cabeçalho no servidor em tempo constante (`MessageDigest.isEqual`) sobre HTTPS.
+> 2. Restrinja o endpoint por **allowlist de IP/VLAN** dos aparelhos (no firewall ou num `Filter` do Tomcat) e confira se o IP de origem bate com o cadastrado para aquele `uid`.
+> 3. Configure um intervalo mínimo por aparelho: `registry.setSyncCooldown(Duration.ofSeconds(5))` (ou o construtor `SimutClientRegistry(executor, httpClient, cooldown)`). Dentro da janela, a chamada devolve `false` sem tocar na placa. **Não grave o `incomingCfgCrc` como conhecido quando o retorno for `false`:** com o banco ainda no CRC antigo, o próximo POST após a janela dispara a equalização normalmente; gravar o CRC novo faria todo POST seguinte parecer equalizado e a alteração se perderia.
+> 4. UID desconhecido não lança exceção síncrona: o `CompletableFuture` retornado falha com `SimutException`.
 
 O `DeviceSnapshot` recebido no callback contém, de forma atômica e consistente:
 - `snapshot.status()` (`DeviceStatus` — inclui `cfgCrc`, `uid`, `version`, `ntpSynced`, leituras ao vivo)

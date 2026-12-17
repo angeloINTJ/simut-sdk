@@ -32,13 +32,14 @@ Onde cada rota da tabela fica no ambiente: o front chama as rotas de `/api/`, o 
 
 O caminho de cada chamada que a aplicação faz ao aparelho pelo SDK: a trava do aparelho, a sessão, o prazo e a exceção em que cada status termina. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
-As rotas `/api/*` exigem `Authorization: Bearer <SIMUT_API_TOKEN>` (veja [Acesso à API do front](#acesso-à-api-do-front)); o webhook não exige, porque o aparelho não autentica o que envia.
+As rotas `/api/*` exigem `Authorization: Bearer <SIMUT_API_TOKEN>` (veja [Acesso à API do front](#acesso-à-api-do-front)); o webhook exige a chave de telemetria (`SIMUT_WEBHOOK_KEY`, igual à `t_key` do aparelho, conferida em tempo constante) apenas quando essa variável está definida.
 
-O aparelho não assina o que envia, então o webhook confere cada pedido antes de acreditar nele. Ele recusa:
+O aparelho não assina criptograficamente o que envia, mas leva `t_key` no cabeçalho (`Authorization: Bearer <t_key>`, ou `Nome: valor` quando contém `:`) quando preenchida; além disso, o webhook confere cada pedido antes de acreditar nele. Ele recusa:
 
 - pedido com `Origin` (vem de navegador);
 - `X-SIMUT-Uid` ausente ou fora de `simut_devices`;
 - IP de origem diferente do host cadastrado para aquele uid;
+- chave de telemetria ausente ou diferente de `SIMUT_WEBHOOK_KEY` (quando configurada, comparada em tempo constante);
 - corpo acima de 256 KiB, `Content-Type` que não é JSON e JSON malformado.
 
 Dentro de um lote aceito, um registro inválido é pulado e contado em `skipped`, e o resto é gravado. Isso vale também para o registro datado mais de 5 minutos à frente do relógio do servidor: a primeira cópia de cada leitura vence, para um reenvio não entrar duas vezes, e uma leitura com data no futuro, de um aparelho com o relógio adiantado ou de um envio forjado, tomaria o lugar da verdadeira. Registros antigos entram normalmente, porque o aparelho reenvia o que guardou durante uma queda. Cada leitura guarda em `received_at` quando chegou.
@@ -69,7 +70,7 @@ O ambiente completo, para situar o que fica por sua conta: o front, o servidor d
 - **Aparelho novo sem reiniciar.** A lista vem de `simut_devices` quando a aplicação sobe. Uma linha nova só vale depois de publicar o WAR de novo (ou de reiniciar o Tomcat), a menos que você chame `registry.register(...)` num endpoint de administração seu.
 - **Retenção das leituras.** `simut_readings` cresce sem limite.
 - **HTTPS com CA própria.** Passe ao registry um `HttpClient` com o seu `SSLContext` ([MANUAL §4](../../docs/MANUAL.md#o-que-o-simutclient-e-o-simutclientregistry-fazem-internamente-por-você)) e feche-o você mesmo no undeploy.
-- **Proxy reverso.** O IP de origem é o único autenticador do webhook. Deixe os aparelhos falarem direto com o Tomcat e passe só `/simut/api/*` pelo proxy. Se o webhook também passar por ele, configure o `RemoteIpValve` confiando **só** no IP do proxy: o padrão dele confia em todas as redes privadas (10/8, 172.16/12, 192.168/16 e outras), e qualquer máquina da LAN mandaria `X-Forwarded-For: <IP do aparelho>` e gravaria leituras em nome dele (reproduzido na revisão de 2026-12-10). No `server.xml`, dentro do `<Host>`, com o IP do seu proxy:
+- **Proxy reverso e chave de telemetria.** Defina `SIMUT_WEBHOOK_KEY` (igual à `t_key` dos aparelhos) e mantenha a checagem de IP de origem. Deixe os aparelhos falarem direto com o Tomcat e passe só `/simut/api/*` pelo proxy. Se o webhook também passar por ele, configure o `RemoteIpValve` confiando **só** no IP do proxy: o padrão dele confia em todas as redes privadas (10/8, 172.16/12, 192.168/16 e outras), e qualquer máquina da LAN mandaria `X-Forwarded-For: <IP do aparelho>` e gravaria leituras em nome dele (reproduzido na revisão de 2026-12-10). No `server.xml`, dentro do `<Host>`, com o IP do seu proxy:
   ```xml
   <Valve className="org.apache.catalina.valves.RemoteIpValve" internalProxies="10\.0\.0\.5" />
   ```
