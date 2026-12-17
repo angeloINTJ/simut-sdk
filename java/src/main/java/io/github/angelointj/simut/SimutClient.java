@@ -526,7 +526,9 @@ public final class SimutClient implements AutoCloseable {
      * account holding {@link SimutPermissions#FULL_ADMIN}) or by the {@code server} account itself; anyone else gets
      * {@code users.id}. The one-time password is how a platform gets that account: it logs in with it, gets a pending
      * forced change and completes it with {@link #changeForcedPassword(String)}. An account that resets its own password
-     * loses its session at the next request, because its password changed.
+     * loses its session at the next request, because its password changed; when the reset targets this client's own
+     * account, the client adopts the returned temporary password and clears its session token so the next request logs
+     * in with it and receives {@link SimutPasswordChangeRequiredException} instead of failing with the old password.
      *
      * @param userId the id of the account, as in {@link SimutUser#id()}
      * @return the account name and its temporary password, which the device returns only once
@@ -535,11 +537,19 @@ public final class SimutClient implements AutoCloseable {
      */
     public IssuedCredential resetUserPassword(int userId) {
         Map<String, Object> action = Map.of("type", "reset", "id", userId);
-        CommitResult res = commitAll(SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action)))), false, false, false);
-        if (res.creds().isEmpty() || !res.rejected().isEmpty()) {
-            throw new SimutRejectedException("Password reset rejected: " + excerpt(String.valueOf(res.rejected())), res.rejected(), res);
+        String payload = SimutJson.stringify(Map.of("users", Map.of("actions", List.of(action))));
+        lock.lock();
+        try {
+            CommitResult res = commitAll(payload, false, false, false);
+            if (res.creds().isEmpty() || !res.rejected().isEmpty()) {
+                throw new SimutRejectedException("Password reset rejected: " + excerpt(String.valueOf(res.rejected())), res.rejected(), res);
+            }
+            IssuedCredential cred = res.creds().get(0);
+            adoptIssuedCredentialLocked(cred);
+            return cred;
+        } finally {
+            lock.unlock();
         }
-        return res.creds().get(0);
     }
 
     /**
@@ -608,7 +618,9 @@ public final class SimutClient implements AutoCloseable {
      * PIN. The new account receives a fresh temporary password.
      *
      * <p>From v3.1.0-pro on the {@code server} account cannot be deleted, so for it the dry run below is refused with
-     * {@code users.id} and the account is left as it was.
+     * {@code users.id} and the account is left as it was. When the re-created account is this client's own account, the
+     * client adopts the returned temporary password and clears its session token so the next request logs in with it and
+     * receives {@link SimutPasswordChangeRequiredException} instead of failing with the old password.
      *
      * <p>The firmware applies {@code users.actions} one by one, so a single live {@code del}+{@code add}
      * commit is NOT atomic: if {@code add} is rejected (e.g. {@code users.perms} outside the caller's mask,
@@ -659,9 +671,18 @@ public final class SimutClient implements AutoCloseable {
                 throw new SimutRejectedException("Permission update rejected: " + res.rejected(), res.rejected(), res);
             }
             IssuedCredential cred = res.creds().get(0);
+            adoptIssuedCredentialLocked(cred);
             return new CreatedUser(cred.username(), cred.password(), res.rejected().contains("users.pin"));
         } finally {
             lock.unlock();
+        }
+    }
+
+    private void adoptIssuedCredentialLocked(IssuedCredential cred) {
+        // Exact comparison on purpose, as in changePassword: the firmware finds the account with `!=` (PasswordCheck.h).
+        if (cred.username().equals(config.username())) {
+            this.currentPassword = cred.password();
+            this.token = null;
         }
     }
 

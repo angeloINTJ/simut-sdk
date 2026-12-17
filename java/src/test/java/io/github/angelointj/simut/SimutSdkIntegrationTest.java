@@ -47,6 +47,7 @@ public final class SimutSdkIntegrationTest {
         String uid = deviceSerial(baseUri);
         testJsonUtf8();
         testUsersPinAndPasswordFlows(baseUri, uid);
+        testOwnAccountResetAndRecreateAdoptsPassword(baseUri, firmware);
         testServerAccountAndPermissionChanges(baseUri, firmware);
         testSensors403AutoReloginAndUserMgrOnly(baseUri, uid);
         testSensorsAlarmsBusyRetryAndReboot(baseUri);
@@ -709,6 +710,49 @@ public final class SimutSdkIntegrationTest {
     private static void assertTrue(boolean cond, String msg) {
         if (!cond) {
             throw new AssertionError(msg);
+        }
+    }
+
+    private static void testOwnAccountResetAndRecreateAdoptsPassword(URI baseUri, String firmware) throws Exception {
+        resetSim(baseUri);
+        SimutConfig adminCfg = new SimutConfig(baseUri, "admin", "admin1234",
+            Duration.ofSeconds(5), 3, Duration.ofMillis(100), Duration.ofSeconds(5));
+        try (SimutClient admin = new SimutClient(adminCfg)) {
+            CreatedUser temp = admin.createUser("selfsvc", SimutPermissions.RECOMMENDED_SERVICE_ACCOUNT, null);
+            int selfId = idOf(admin, temp.username());
+            admin.logout();
+
+            SimutConfig selfCfg = new SimutConfig(baseUri, "selfsvc", temp.temporaryPassword(),
+                Duration.ofSeconds(5), 0, Duration.ofMillis(100), Duration.ofSeconds(5));
+            try (SimutClient self = new SimutClient(selfCfg)) {
+                assertTrue(!self.login(), "temporary password starts with forced change");
+                self.changeForcedPassword("SelfSvc2026a");
+                assertTrue(self.getStatus().version().equals(firmware), "selfsvc operates before own reset");
+
+                IssuedCredential reset = self.resetUserPassword(selfId);
+                assertTrue(reset.username().equals("selfsvc"), "reset returned own credential");
+                try {
+                    self.getStatus();
+                    throw new AssertionError("expected SimutPasswordChangeRequiredException after own reset");
+                } catch (SimutPasswordChangeRequiredException expected) {
+                    // Expected 409: client logged in with the newly issued password, not the stale one.
+                }
+                self.changeForcedPassword("SelfSvc2026b");
+                assertTrue(self.getStatus().version().equals(firmware), "selfsvc operates after own reset");
+
+                CreatedUser recreated = self.updateUserPermissions(
+                    selfId, "selfsvc", SimutPermissions.RECOMMENDED_SERVICE_ACCOUNT, null);
+                assertTrue(recreated.username().equals("selfsvc"), "updateUserPermissions returned own credential");
+                try {
+                    self.getStatus();
+                    throw new AssertionError("expected SimutPasswordChangeRequiredException after own updateUserPermissions");
+                } catch (SimutPasswordChangeRequiredException expected) {
+                    // Expected 409: client logged in with the newly issued password, not the stale one.
+                }
+                self.changeForcedPassword("SelfSvc2026c");
+                assertTrue(self.getStatus().version().equals(firmware), "selfsvc operates after own updateUserPermissions");
+            }
+            admin.deleteUser(selfId);
         }
     }
 }

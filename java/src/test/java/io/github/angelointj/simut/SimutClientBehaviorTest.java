@@ -6,6 +6,7 @@ import io.github.angelointj.simut.SimutException.SimutRejectedException;
 import io.github.angelointj.simut.model.AlarmLimitsUpdate;
 import io.github.angelointj.simut.model.ChannelLimit;
 import io.github.angelointj.simut.model.CommitResult;
+import io.github.angelointj.simut.model.CommitResult.IssuedCredential;
 import io.github.angelointj.simut.model.CreatedUser;
 import io.github.angelointj.simut.model.DeviceStatus;
 import io.github.angelointj.simut.model.ScanFoundSensor;
@@ -112,6 +113,8 @@ public final class SimutClientBehaviorTest {
         testQueuedFollowUpFailsWhenTheClientIsDropped();
         testFollowUpThatRunsIsTheCollectionInFlight();
         testRefusedTaskFailsItsFutureAndLeavesNothingInFlight();
+        testResetUserPasswordOnOwnAccountAdoptsNewPassword();
+        testUpdateUserPermissionsOnOwnAccountAdoptsNewPassword();
         System.out.println("ALL JAVA CLIENT BEHAVIOUR TESTS PASSED.");
     }
 
@@ -1896,6 +1899,56 @@ public final class SimutClientBehaviorTest {
             return;
         }
         throw new AssertionError(what + ": expected IllegalArgumentException before any request");
+    }
+
+    private static void testResetUserPasswordOnOwnAccountAdoptsNewPassword() throws Exception {
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            dev.script("/api/commit_all", 200,
+                "{\"status\":\"ok\",\"reboot\":false,\"applied\":[\"users\"],\"creds\":[{\"u\":\"server\",\"p\":\"TempPass1\"}]}",
+                null);
+            IssuedCredential cred = client.resetUserPassword(1);
+            assertTrue(cred.username().equals("server") && cred.password().equals("TempPass1"), "reset cred: " + cred);
+            int loginsBefore = dev.logins.get();
+            client.getStatus();
+            assertTrue(dev.logins.get() == loginsBefore + 1, "token must be dropped after own-account reset");
+            assertTrue(dev.lastLoginPass.equals(SimutClient.sha256Latin1Hex("TempPass1")),
+                "next login must use new temporary password, got " + dev.lastLoginPass);
+
+            // Resetting another account (including different case) keeps currentPassword and session token.
+            dev.script("/api/commit_all", 200,
+                "{\"status\":\"ok\",\"reboot\":false,\"applied\":[\"users\"],\"creds\":[{\"u\":\"SERVER\",\"p\":\"OtherPass2\"}]}",
+                null);
+            client.resetUserPassword(3);
+            int loginsAfterOther = dev.logins.get();
+            client.getStatus();
+            assertTrue(dev.logins.get() == loginsAfterOther, "resetting another account must keep the session");
+        }
+    }
+
+    private static void testUpdateUserPermissionsOnOwnAccountAdoptsNewPassword() throws Exception {
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            dev.script("/api/commit_all", 200, "{\"status\":\"dry\",\"reboot\":false,\"applied\":[\"users\"]}", null);
+            dev.script("/api/commit_all", 200,
+                "{\"status\":\"ok\",\"reboot\":false,\"applied\":[\"users\"],\"creds\":[{\"u\":\"server\",\"p\":\"TempPerm1\"}]}",
+                null);
+            CreatedUser created = client.updateUserPermissions(1, "server", SimutPermissions.RECOMMENDED_SERVICE_ACCOUNT, null);
+            assertTrue(created.temporaryPassword().equals("TempPerm1"), "updateUserPermissions cred: " + created);
+            int loginsBefore = dev.logins.get();
+            client.getStatus();
+            assertTrue(dev.logins.get() == loginsBefore + 1, "token must be dropped after own-account updateUserPermissions");
+            assertTrue(dev.lastLoginPass.equals(SimutClient.sha256Latin1Hex("TempPerm1")),
+                "next login must use new temporary password, got " + dev.lastLoginPass);
+
+            // Re-creating another account keeps currentPassword and session token.
+            dev.script("/api/commit_all", 200, "{\"status\":\"dry\",\"reboot\":false,\"applied\":[\"users\"]}", null);
+            dev.script("/api/commit_all", 200,
+                "{\"status\":\"ok\",\"reboot\":false,\"applied\":[\"users\"],\"creds\":[{\"u\":\"ana\",\"p\":\"OtherPerm2\"}]}",
+                null);
+            client.updateUserPermissions(3, "ana", SimutPermissions.PANEL_OPERATOR, null);
+            int loginsAfterOther = dev.logins.get();
+            client.getStatus();
+            assertTrue(dev.logins.get() == loginsAfterOther, "updating another account must keep the session");
+        }
     }
 
     private static void assertTrue(boolean cond, String msg) {
