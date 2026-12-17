@@ -569,6 +569,7 @@ class SimutDevice:
             self._reboot_until = 0.0
             self._touch_until = 0.0
             self._scan_until = 0.0
+            self._scan_ready = False
             self._alarm_seq = 0
             self._calib_names_by_rom: dict[str, str] = {"28FF641E8016034A": "Câmara 1"}
             self._sessions: list[SessionRecord] = []
@@ -590,7 +591,7 @@ class SimutDevice:
                 "t_cert": False,
                 "t_key": self.t_key,
                 "t_srv": "",
-                "t_port": 8080,
+                "t_port": 0 if self._since("3.1.0-pro") else 80,
                 "t_path": "/telemetry",
                 "t_int": 1,
                 "t_bat": 250,
@@ -692,7 +693,7 @@ class SimutDevice:
                     "a": False,
                     "t": 0,
                     "p": [255, 255, 255, 255],
-                    "rom": "",
+                    "rom": "0000000000000000",
                     "hwId": "",
                     "name": "",
                     "al": False,
@@ -755,6 +756,7 @@ class SimutDevice:
                 "name": u.name,
                 "perms": u.perms,
                 "pin_hash": u.pin_hash,
+                "pass_hash": u.pass_hash,
                 "mc": u.must_change_password,
             }
             for u in self._users
@@ -890,6 +892,7 @@ class SimutDevice:
         self._sessions.clear()
         self._rate_limits.clear()  # RAM only on the board too
         self._ip_states.clear()  # _loginStates[] of the WebManager object (WebManager.h): lockouts and nonces are RAM too
+        self._scan_ready = False
         # Real firmware reloads paired DS18B20 friendlyName from /calib.csv on boot
         for s in self._cfg["slots"]:
             if s["a"] and s["t"] == 1 and s["rom"] and s["rom"] in self._calib_names_by_rom:
@@ -1230,7 +1233,7 @@ class SimutDevice:
             return False, json_resp(401, {"ok": False, "err": 1}), None
         now = time.monotonic()
         if st.lockout_until > now:
-            return False, json_resp(403, {"ok": False, "err": 2, "lockSec": max(1, int(st.lockout_until - now))}), st
+            return False, json_resp(403, {"ok": False, "err": 2, "lockSec": max(0, int(st.lockout_until - now))}), st
 
         # "Expired" is judged by the STAMPS of the slot, zero meaning never issued, and the stamps outlive the strings:
         # every refusal empties nonce and prevNonce and leaves nonceCreatedAt and prevNonceCreatedAt.
@@ -1563,6 +1566,7 @@ class SimutDevice:
             "t_transport": self._cfg["t_transport"],
             "t_sec": self._cfg["t_sec"],
             "t_cert": self._cfg["t_cert"],
+            "t_port": self._cfg["t_port"],
             "ntp_enabled": self._cfg["ntp_enabled"],
             "now_epoch": self._now_epoch(),
             "pin_min": self._cfg["pin_min"],
@@ -1745,7 +1749,7 @@ class SimutDevice:
             return json_resp(200, resp)
 
         if dry:
-            resp = {"status": "dry", "reboot": must_reboot, "applied": sorted(applied)}
+            resp = {"status": "dry", "reboot": must_reboot, "applied": sorted(applied | reboot_for)}
             if reboot_for:
                 resp["reboot_for"] = sorted(reboot_for)
             if rejected:
@@ -2014,6 +2018,10 @@ class SimutDevice:
                     value = _read_pins(value)  # four pins, PIN_UNUSED for what the list does not reach
                 if value != slot[target]:
                     slot[target] = copy.deepcopy(value)
+                    if key == "t":
+                        # Firmware zeroes the slot's ROM and updates provision epoch when its sensor type changes.
+                        slot["rom"] = "0000000000000000"
+                        slot["pe"] = self._now_epoch()
                     reboot_for.add("slots")
             al = _json_flag(item["al"]) if "al" in item else None  # getBool(obj, "al"): unreadable keeps the flag
             if al is not None and al != slot["al"]:
@@ -2320,7 +2328,7 @@ class SimutDevice:
                 slot["hwId"] = new_id
             if new_name:
                 slot["name"] = new_name
-                if slot["t"] == 1 and slot["rom"]:
+                if slot["t"] == 1 and slot["rom"] and slot["rom"] != "0000000000000000":
                     self._calib_names_by_rom[slot["rom"]] = new_name
         self._persist_cfg()
         return json_resp(200, {"ok": True, "version": self._now_epoch()})
@@ -2347,11 +2355,23 @@ class SimutDevice:
             if self._scan_until > now:
                 return json_resp(200, {"busy": True})
             self._scan_until = now + 0.15
+            self._scan_ready = True
             return json_resp(202, {"started": True})
 
         if op == "scan_results":
-            if time.monotonic() < self._scan_until:
-                return json_resp(200, {"scanning": True, "step": 4, "total": 16, "pin": 3, "bus": "GPIO", "found": 1})
+            if not self._scan_ready or time.monotonic() < self._scan_until:
+                return json_resp(
+                    200,
+                    {
+                        "scanning": True,
+                        "step": 4 if self._scan_ready else 0,
+                        "total": 16,
+                        "pin": 3 if self._scan_ready else 0,
+                        "bus": "GPIO" if self._scan_ready else "",
+                        "found": 1 if self._scan_ready else 0,
+                    },
+                )
+            self._scan_ready = False
             return json_resp(
                 200,
                 {

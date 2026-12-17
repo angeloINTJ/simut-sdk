@@ -128,7 +128,7 @@ O login do `SimutClient` no aparelho: o `nonce` e o serial, o SHA-256 da senha, 
 
 ## Divergências conhecidas do firmware
 
-Desvios que o simulador ainda tem em relação à placa, conferidos em 2026-12-09 no firmware `v3.0.4-pro`. Os arquivos e as funções citados são os do simut de código aberto ([`angeloINTJ/simut`](https://github.com/angeloINTJ/simut)), onde o mesmo código existe; `Parsing.cpp` e `HTTPServer.cpp` são do WebServer do framework arduino-pico (`libraries/WebServer/src/` do pacote do PlatformIO).
+Desvios que o simulador ainda tem em relação à placa, conferidos entre 2026-12-09 e 2026-12-16 nos firmwares `v3.0.4-pro` a `v3.1.1-pro`. Os arquivos e as funções citados são os do simut de código aberto ([`angeloINTJ/simut`](https://github.com/angeloINTJ/simut)), onde o mesmo código existe; `Parsing.cpp` e `HTTPServer.cpp` são do WebServer do framework arduino-pico (`libraries/WebServer/src/` do pacote do PlatformIO).
 
 - **Campos descartados sem aviso.** Em `commit_all`, a seção `sys` só aplica `name`, `tz`, `pin_*` e, na v3.1.0-pro, `log_n`; os demais campos (`s_int`, `res`, `t_*`, `m_*`, `a_*`, `log`, `ntp_enabled`, `h_int`, `slog_*`, `cors`) são aceitos e descartados sem `rejected`. O mesmo vale para a seção `net`, para a seção `calib` e para `slots[].dec`. A placa valida e aplica cada um e lista o recusado em `rejected` (`WebManager_Commit.cpp` em diante para `sys`, para `net`, para `calib`, para `dec`).
 - **`applied` com valor igual ao atual.** A placa classifica a mudança comparando a configuração antes e depois (`classifyConfigChanges`, `WebManager_Commit.cpp`), então um valor igual ao atual não aparece em `applied`. O simulador marca `alarms` sempre que `slots[].lim` traz um canal válido.

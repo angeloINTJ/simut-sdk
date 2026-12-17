@@ -2678,6 +2678,91 @@ class SimutFirmwareVersionTests(unittest.TestCase):
             if expected == 200:
                 self._auth(client, "servidor", "NovaSenha42")
 
+    def test_issue07_firmware_parity_seven_behaviors(self) -> None:
+        device, client = self._start(self.V310)
+        auth = self._auth(client, "admin", "admin1234")
+
+        # 1. Non-ROM slots return 16 hex zeros in GET /api/sensors.
+        st, _, sensors = client.get_json("/api/sensors", auth)
+        self.assertEqual(st, 200)
+        self.assertEqual(
+            [s["rom"] for s in sensors["slots"][:4]],
+            ["28FF641E8016034A", "0000000000000000", "0000000000000000", "0000000000000000"],
+        )
+
+        # 2. _dry=1 includes rebooting classes in applied as well as reboot_for.
+        st, _, dry = client.post_form(
+            "/api/commit_all?_dry=1",
+            {"_payload": json.dumps({"sys": {"name": "NovoNome"}})},
+            auth,
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(dry["status"], "dry")
+        self.assertEqual(dry["reboot_for"], ["identity"])
+        self.assertEqual(dry["applied"], ["identity"])
+
+        # 3. scan_results returns scanning=true before any scan and delivers results only once per scan.
+        st, _, before_scan = client.post_form("/api/action?op=scan_results", {}, auth)
+        self.assertEqual((st, before_scan["scanning"]), (200, True))
+        self.assertEqual(client.post_form("/api/action?op=sensor_scan", {}, auth)[0], 202)
+        time.sleep(0.2)
+        st, _, first_read = client.post_form("/api/action?op=scan_results", {}, auth)
+        st2, _, second_read = client.post_form("/api/action?op=scan_results", {}, auth)
+        self.assertEqual((st, first_read["scanning"]), (200, False))
+        self.assertEqual((st2, second_read["scanning"]), (200, True))
+
+        # 4. GET /api/config includes t_port (0 on v3.1.0-pro+, 80 on v3.0.4-pro).
+        st, _, cfg = client.get_json("/api/config", auth)
+        self.assertEqual((st, cfg.get("t_port")), (200, 0))
+        _, client304 = self._start("3.0.4-pro")
+        auth304 = self._auth(client304, "admin", "admin1234")
+        self.assertEqual(client304.get_json("/api/config", auth304)[2].get("t_port"), 80)
+
+        # 5. Changing slots[].t zeroes rom and updates provision epoch (pe).
+        pe_before = device._cfg["slots"][0]["pe"]
+        st, _, res = client.post_form(
+            "/api/commit_all",
+            {"_payload": json.dumps({"slots": {"s": [{"i": 0, "t": 2}]}})},
+            auth,
+        )
+        self.assertEqual((st, res["reboot"], res["reboot_for"]), (200, True, ["slots"]))
+        deadline = time.monotonic() + 5.0
+        while device._is_rebooting() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        auth = self._auth(client, "admin", "admin1234")
+        slot0 = client.get_json("/api/sensors", auth)[2]["slots"][0]
+        self.assertEqual(slot0["rom"], "0000000000000000")
+        self.assertGreater(device._cfg["slots"][0]["pe"], pe_before)
+
+        # 6. 403 login during the last second of lockout reports lockSec=0 via integer division.
+        nonce = client.get_json("/api/login_init")[2]["nonce"]
+        ip_state = device._find_ip_state("127.0.0.1")
+        assert ip_state is not None
+        ip_state.lockout_until = time.monotonic() + 0.6
+        st, _, locked_resp = client.post_form(
+            "/api/login",
+            {"user": "admin", "pass": sha256_latin1("admin1234"), "nonce": nonce},
+        )
+        self.assertEqual((st, locked_resp["err"], locked_resp["lockSec"]), (403, 2, 0))
+
+        # 7. login_chpass changes sys.cfg CRC so X-SIMUT-Cfg triggers equalization.
+        cfg_before = client.get_json("/api/status", auth)[2]["sys"]["cfg"]
+        nonce = client.get_json("/api/login_init")[2]["nonce"]
+        # Clear lockout we injected above before calling login_chpass.
+        ip_state.lockout_until = 0.0
+        st, _, _ = client.post_form(
+            "/api/login_chpass",
+            {
+                "user": "servidor",
+                "oldpass": sha256_latin1("servidor1234"),
+                "newpass": sha256_latin1("NovaSenha99"),
+                "nonce": nonce,
+            },
+        )
+        self.assertEqual(st, 200)
+        cfg_after = client.get_json("/api/status", auth)[2]["sys"]["cfg"]
+        self.assertNotEqual(cfg_after, cfg_before)
+
 
 class SimutFirmwareV311Tests(SimutFirmwareVersionTests):
     """v3.1.1-pro changed no route, field or answer of the API (its web and API sources are those of v3.1.0-pro):
