@@ -32,6 +32,7 @@ ARGV=()   # preenchido por read_argv
 WHY=""    # preenchido por is_lab_process quando ele recusa o PID
 STUCK=()  # processos do laboratório que continuaram vivos depois do SIGKILL
 PORTS=()  # "nome:porta" de cada .pid válido: no fim nada pode estar escutando nelas
+FOUND_PID=0
 
 if [[ ! "${LOCK_WAIT_SEC}" =~ ^[0-9]+$ ]]; then
     echo "ERRO: LAB_LOCK_WAIT_SEC='${LOCK_WAIT_SEC}' não é um número de segundos." >&2
@@ -158,6 +159,7 @@ stop_pid_file() {
     local name="$1" role="$2"
     local pid_file="${BUILD_DIR}/${name}.pid"
     [[ -f "${pid_file}" ]] || return 0
+    FOUND_PID=1
 
     local content pid="" starttime="" port="" extra=""
     content="$(tr -d '[:space:]' 2>/dev/null <"${pid_file}" || true)"
@@ -230,6 +232,28 @@ wait_port_free() {
 stop_pid_file "server" server
 stop_pid_file "sim1" sim
 stop_pid_file "sim2" sim
+
+if (( FOUND_PID == 0 )); then
+    OPEN_PORTS=()
+    for entry in "server:${LAB_PORT:-8090}" "sim1:${SIM1_PORT:-18081}" "sim2:${SIM2_PORT:-18082}"; do
+        name="${entry%%:*}"
+        port="${entry##*:}"
+        if [[ "${port}" =~ ^[0-9]+$ ]] && (( 10#${port} >= 1 && 10#${port} <= 65535 )); then
+            if ! port_is_free "${port}"; then
+                OPEN_PORTS+=("a porta ${port} (${name}) continua em uso; veja quem é com: ss -ltnp 'sport = :${port}'")
+            fi
+        fi
+    done
+    if (( ${#OPEN_PORTS[@]} > 0 )); then
+        echo "ERRO: nenhum arquivo .pid foi encontrado em ${BUILD_DIR}, mas há porta(s) do laboratório em uso:" >&2
+        for item in "${OPEN_PORTS[@]}"; do
+            echo "  - ${item}" >&2
+        done
+        exit 1
+    fi
+    echo "Nada registrado para encerrar em ${BUILD_DIR}."
+    exit 0
+fi
 
 # "Encerrado" só vale se for verdade: um processo que sobreviveu ao SIGKILL, ou que o script recusou por não reconhecer
 # (apagando o .pid), continua escutando na porta que o start_lab.sh gravou.

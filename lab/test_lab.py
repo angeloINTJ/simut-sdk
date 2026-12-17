@@ -4140,6 +4140,114 @@ class ScriptsTest(unittest.TestCase):
         # Controle: o que a validação já recusava continua recusado (código 2), e o número que o bash enrola em 64 bits também.
         self.assertEqual(set(data["refused"].values()), {2}, data["refused"])
 
+    def test_s19_start_and_stop_lab_validate_before_stopping_and_check_missing_pids(self) -> None:
+        root = make_root("issue22")
+        custom_build = root / "custom-build"
+        lab_p, sim1_p, sim2_p = free_ports(3)
+        base_env = {
+            **os.environ,
+            "LAB_PORT": str(lab_p),
+            "SIM1_PORT": str(sim1_p),
+            "SIM2_PORT": str(sim2_p),
+            "LAB_BUILD_DIR": str(custom_build),
+        }
+        try:
+            started = subprocess.run(
+                ["bash", str(root / "lab" / "start_lab.sh")],
+                cwd=str(root),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+            self.assertIn(f"LAB_BUILD_DIR={custom_build}", started.stdout)
+
+            # 1. Invalid SIMUT_SDK_JAR fails without stopping the running lab.
+            bad_jar = subprocess.run(
+                ["bash", str(root / "lab" / "start_lab.sh")],
+                cwd=str(root),
+                env={**base_env, "SIMUT_SDK_JAR": str(root / "nonexistent.jar")},
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertNotEqual(bad_jar.returncode, 0)
+            self.assertIn("SIMUT_SDK_JAR", bad_jar.stderr)
+            self.assertEqual(request(lab_p, "GET", "/api/lab/health", timeout=2).status, 200)
+
+            # 2. Privileged port (<1024) reports permission error (not "in use") and keeps lab alive.
+            if os.geteuid() != 0:
+                priv_port = subprocess.run(
+                    ["bash", str(root / "lab" / "start_lab.sh")],
+                    cwd=str(root),
+                    env={**base_env, "LAB_PORT": "80"},
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertNotEqual(priv_port.returncode, 0)
+                self.assertIn("sem permissão", priv_port.stderr)
+                self.assertNotIn("já está em uso", priv_port.stderr)
+                self.assertEqual(request(lab_p, "GET", "/api/lab/health", timeout=2).status, 200)
+
+            # 3. Missing .pid files while ports are listening fails instead of claiming "encerrado".
+            saved_pids: dict[Path, bytes] = {}
+            for pid_file in custom_build.glob("*.pid"):
+                saved_pids[pid_file] = pid_file.read_bytes()
+                pid_file.unlink()
+            no_pid_stop = subprocess.run(
+                ["bash", str(root / "lab" / "stop_lab.sh")],
+                cwd=str(root),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(no_pid_stop.returncode, 1, no_pid_stop.stdout + no_pid_stop.stderr)
+            self.assertNotIn("Laboratório SIMUT encerrado", no_pid_stop.stdout)
+
+            # Restore .pid files and stop cleanly.
+            for pid_file, content in saved_pids.items():
+                pid_file.write_bytes(content)
+            clean_stop = subprocess.run(
+                ["bash", str(root / "lab" / "stop_lab.sh")],
+                cwd=str(root),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            self.assertEqual(clean_stop.returncode, 0, clean_stop.stdout + clean_stop.stderr)
+            self.assertIn("Laboratório SIMUT encerrado.", clean_stop.stdout)
+
+            # 4. With no .pid files and free ports, stop_lab.sh says nothing registered and exits 0.
+            idle_stop = subprocess.run(
+                ["bash", str(root / "lab" / "stop_lab.sh")],
+                cwd=str(root),
+                env=base_env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            self.assertEqual(idle_stop.returncode, 0, idle_stop.stdout + idle_stop.stderr)
+            self.assertIn("Nada registrado para encerrar", idle_stop.stdout)
+        finally:
+            subprocess.run(
+                ["bash", str(root / "lab" / "stop_lab.sh")],
+                cwd=str(root),
+                env=base_env,
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

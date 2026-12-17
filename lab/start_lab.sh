@@ -55,6 +55,49 @@ if [[ "${LAB_PORT}" == "${SIM1_PORT}" || "${LAB_PORT}" == "${SIM2_PORT}" || "${S
     exit 2
 fi
 
+if [[ "${SDK_JAR}" != "${DEFAULT_SDK_JAR}" && ! -f "${SDK_JAR}" ]]; then
+    echo "ERRO: SIMUT_SDK_JAR não existe: ${SDK_JAR}" >&2
+    exit 1
+fi
+
+# 0 = livre; 1 = EADDRINUSE; 2 = EACCES/PermissionError; 3 = outro OSError.
+# SO_REUSEADDR como nos servidores: conexões em TIME_WAIT do laboratório que acabou de parar não contam como "ocupada".
+port_bind_status() {
+    local rc=0
+    python3 - "$1" <<'PY' || rc=$?
+import errno
+import socket
+import sys
+
+with socket.socket() as sock:
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind(("127.0.0.1", int(sys.argv[1])))
+    except PermissionError:
+        sys.exit(2)
+    except OSError as exc:
+        if exc.errno == errno.EACCES:
+            sys.exit(2)
+        if exc.errno == errno.EADDRINUSE:
+            sys.exit(1)
+        sys.exit(3)
+PY
+    return "${rc}"
+}
+
+# Recusa portas sem permissão (ex.: < 1024) antes de derrubar qualquer laboratório em execução.
+for entry in "painel (LAB_PORT):${LAB_PORT}" "simulador 1 (SIM1_PORT):${SIM1_PORT}" "simulador 2 (SIM2_PORT):${SIM2_PORT}"; do
+    label="${entry%:*}"
+    port="${entry##*:}"
+    port_rc=0
+    port_bind_status "${port}" || port_rc=$?
+    if (( port_rc == 2 )); then
+        echo "ERRO: sem permissão para abrir a porta ${port} (${label})." >&2
+        echo "      Use portas >= 1024 com LAB_PORT, SIM1_PORT e SIM2_PORT." >&2
+        exit 1
+    fi
+done
+
 mkdir -p "${BUILD_DIR}"
 BUILD_DIR="$(cd "${BUILD_DIR}" && pwd)"
 CLASSES_DIR="${BUILD_DIR}/classes"
@@ -75,30 +118,23 @@ fi
 # Derruba um laboratório anterior; o stop_lab.sh só mata o que for do laboratório (avisa sobre o resto).
 bash "${LAB_DIR}/stop_lab.sh" >/dev/null || true
 
-# 0 se nada escuta na porta. SO_REUSEADDR como nos servidores: conexões em TIME_WAIT do laboratório que acabou
-# de parar não contam como "ocupada".
-port_is_free() {
-    python3 - "$1" <<'PY'
-import socket
-import sys
-
-with socket.socket() as sock:
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        sock.bind(("127.0.0.1", int(sys.argv[1])))
-    except OSError:
-        sys.exit(1)
-PY
-}
-
 # Porta ocupada: parar aqui. Se o dono respondesse 200 ao teste de saúde, um laboratório novo que morresse
 # no bind passaria por "pronto" olhando o laboratório velho.
 for entry in "painel (LAB_PORT):${LAB_PORT}" "simulador 1 (SIM1_PORT):${SIM1_PORT}" "simulador 2 (SIM2_PORT):${SIM2_PORT}"; do
     label="${entry%:*}"
     port="${entry##*:}"
-    if ! port_is_free "${port}"; then
+    port_rc=0
+    port_bind_status "${port}" || port_rc=$?
+    if (( port_rc == 1 )); then
         echo "ERRO: a porta ${port} (${label}) já está em uso por outro processo." >&2
         echo "      Encerre-o, ou escolha outra porta com LAB_PORT, SIM1_PORT e SIM2_PORT." >&2
+        exit 1
+    elif (( port_rc == 2 )); then
+        echo "ERRO: sem permissão para abrir a porta ${port} (${label})." >&2
+        echo "      Use portas >= 1024 com LAB_PORT, SIM1_PORT e SIM2_PORT." >&2
+        exit 1
+    elif (( port_rc != 0 )); then
+        echo "ERRO: não foi possível abrir a porta ${port} (${label})." >&2
         exit 1
     fi
 done
@@ -277,6 +313,13 @@ wait_ready "SimutLabServer" "${SERVER_PID}" "http://127.0.0.1:${LAB_PORT}/api/la
 
 trap - EXIT INT TERM
 
+DEFAULT_BUILD_DIR="$(cd "${LAB_DIR}" && pwd)/build"
+if [[ "${BUILD_DIR}" == "${DEFAULT_BUILD_DIR}" ]]; then
+    STOP_CMD="bash lab/stop_lab.sh"
+else
+    printf -v STOP_CMD 'LAB_BUILD_DIR=%q bash lab/stop_lab.sh' "${BUILD_DIR}"
+fi
+
 echo ""
 echo "=================================================================="
 echo " Laboratório SIMUT SDK pronto!"
@@ -286,5 +329,5 @@ echo " Simulador 1 (Câmara Fria) : http://127.0.0.1:${SIM1_PORT}"
 echo " Simulador 2 (Sala Vacinas): http://127.0.0.1:${SIM2_PORT}"
 echo " Banco local (espelho SQL) : ${BUILD_DIR}/db_state.json"
 echo " Logs                      : ${BUILD_DIR}/server.log, sim1.log, sim2.log"
-echo " Parar tudo                : bash lab/stop_lab.sh"
+echo " Parar tudo                : ${STOP_CMD}"
 echo "=================================================================="
