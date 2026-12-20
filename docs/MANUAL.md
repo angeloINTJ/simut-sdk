@@ -661,9 +661,9 @@ O `SimutClient` oferece dois métodos de renomeação, com comportamentos distin
 | Método | Endpoint usado | Reboot? | Persiste em DS18B20 pareado? | Persiste em DHT22/BME280/BMP280? | Requisitos |
 |---|---|---|---|---|---|
 | **`renameSensorsLive(...)`** *(recomendado)* | `POST /api/calib` | **Não** (ao vivo) | **Sim** (grava no `/calib.csv` preservando a curva de calibração) | **Sim** | Bit `CALIB` (`7945`), relógio válido no aparelho e intervalo mínimo de 5 s |
-| `renameSensors(..., waitForReboot)` | `POST /api/commit_all` (`slots`) | **Sim** | **Não** (no boot, o DS18B20 pareado recarrega `friendlyName` do `/calib.csv`) | **Sim** | Bit `SYS_CONFIG` |
+| `renameSensors(..., waitForReboot)` | `POST /api/commit_all` (`slots`) | **Sim** | **Não** até a `v3.1.1-pro` (no boot, o DS18B20 pareado recarrega `friendlyName` do `/calib.csv`); **Sim** a partir da `v3.2.2-pro` (ainda com reinício) | **Sim** | Bit `SYS_CONFIG` |
 
-> **Por que isso importa:** durante a verificação em hardware real (Pico 2 W com firmware `3.0.4-pro`), renomear um DS18B20 pareado apenas via `commit_all` (`slots`) mostrou o nome alterado antes do boot, mas no boot seguinte o firmware (`AppManager_Sensors.cpp`) recarregou o nome antigo do `/calib.csv`. Por isso, **use sempre `renameSensorsLive` como padrão** quando a conta tiver `CALIB` (`7945`):
+> **Por que isso importa:** durante a verificação em hardware real (Pico 2 W com firmware `3.0.4-pro`), renomear um DS18B20 pareado apenas via `commit_all` (`slots`) mostrou o nome alterado antes do boot, mas no boot seguinte o firmware (`AppManager_Sensors.cpp`) recarregou o nome antigo do `/calib.csv`. A partir da `v3.2.2-pro`, `commit_all` (`slots`) também atualiza `/calib.csv`, mas ainda reinicia o aparelho. Por isso, **use sempre `renameSensorsLive` como padrão** quando a conta tiver `CALIB` (`7945`):
 
 ```java
 // Renomeia os slots 0 e 1 ao vivo, sem reiniciar o aparelho e persistindo em /calib.csv
@@ -803,13 +803,13 @@ Onde o webhook devolve erro e onde não: as recusas com o status e o código, o 
 **Com Python 3 diretamente (porta `18081`):**
 
 ```bash
-python3 simulator/simut_sim.py --port 18081                        # firmware v3.1.1-pro
+python3 simulator/simut_sim.py --port 18081                        # firmware v3.2.2-pro
 python3 simulator/simut_sim.py --port 18082 --firmware 3.0.4-pro   # a versão anterior suportada
 ```
 
-O simulador reproduz a v3.1.1-pro por padrão, a v3.1.0-pro com `--firmware 3.1.0-pro` e a v3.0.4-pro com `--firmware 3.0.4-pro`. A v3.1.1-pro não mudou nenhuma rota, campo ou resposta da API, e o simulador a reproduz como a v3.1.0-pro. O que muda entre a v3.0.4-pro e as outras duas está no [README do simulador](../simulator/README.md#o-que-a-v310-pro-muda).
+O simulador reproduz a v3.2.2-pro por padrão, a v3.1.1-pro com `--firmware 3.1.1-pro`, a v3.1.0-pro com `--firmware 3.1.0-pro` e a v3.0.4-pro com `--firmware 3.0.4-pro`. A v3.1.1-pro não mudou nenhuma rota, campo ou resposta da API, e o simulador a reproduz como a v3.1.0-pro. O que muda entre as versões está no [README do simulador](../simulator/README.md#o-que-a-v322-pro-muda).
 
-**Ou com Docker Compose (dois aparelhos simultâneos, `:18081` na v3.1.1-pro e `:18082` na v3.0.4-pro):**
+**Ou com Docker Compose (dois aparelhos simultâneos, `:18081` na v3.2.2-pro e `:18082` na v3.0.4-pro):**
 
 ```bash
 docker compose -f simulator/docker-compose.yml up -d

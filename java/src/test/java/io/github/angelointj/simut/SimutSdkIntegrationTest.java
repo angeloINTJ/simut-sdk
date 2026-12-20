@@ -57,6 +57,7 @@ public final class SimutSdkIntegrationTest {
         testRegistryAndConfigEqualization(baseUri, uid);
         testRegistryCompletionOrderAndClientReplacement(baseUri, uid);
         testNtpNotSyncedAndDryRunSession(baseUri);
+        testV322TrialHoldAndPairedDs18b20CommitRename(baseUri, firmware);
         System.out.println("ALL JAVA SDK INTEGRATION TESTS PASSED.");
     }
 
@@ -633,6 +634,52 @@ public final class SimutSdkIntegrationTest {
             assertTrue(newSync.get(5, TimeUnit.SECONDS), "The new client's sync must run");
             release.countDown();
             oldSync.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    private static void testV322TrialHoldAndPairedDs18b20CommitRename(URI baseUri, String firmware) throws Exception {
+        resetSim(baseUri);
+        // maxBusyRetries=0 so a 503 Retry-After: 60 surfaces immediately instead of sleeping 60 s.
+        SimutConfig cfg = new SimutConfig(baseUri, "admin", "admin1234",
+            Duration.ofSeconds(5), 0, Duration.ofMillis(100), Duration.ofSeconds(5));
+        postSim(baseUri, "/_sim/trial_hold?active=1", "");
+        try (SimutClient client = new SimutClient(cfg)) {
+            client.login();
+            String payload = "{\"sys\":{\"tz\":-4}}";
+            if (atLeast(firmware, 3, 2, 2)) {
+                boolean gotBusy = false;
+                try {
+                    client.commitAll(payload, false, false, false);
+                } catch (SimutException.SimutBusyException ex) {
+                    assertTrue(ex.getRetryAfterSec() == 60, "Expected Retry-After 60, got " + ex.getRetryAfterSec());
+                    assertTrue(ex.getMessage().contains("Updating"), "Expected Updating message, got " + ex.getMessage());
+                    gotBusy = true;
+                }
+                assertTrue(gotBusy, firmware + " must throw SimutBusyException(60) during post-OTA trial hold");
+                CommitResult dry = client.commitAll(payload, true, false, false);
+                assertTrue("dry".equals(dry.status()), "Dry run must still succeed during trial hold: " + dry);
+            } else {
+                boolean got500 = false;
+                try {
+                    client.commitAll(payload, false, false, false);
+                } catch (SimutException.SimutApiException ex) {
+                    assertTrue(ex.getStatusCode() == 500, "Expected HTTP 500, got " + ex.getStatusCode());
+                    got500 = true;
+                }
+                assertTrue(got500, firmware + " must throw SimutApiException(500) during post-OTA trial hold");
+            }
+            postSim(baseUri, "/_sim/trial_hold?active=0", "");
+
+            CommitResult ren = client.renameSensors(Map.of(0, "Câmara Commit"), true);
+            assertTrue(ren.reboot(), "Renaming slot 0 via commit_all must reboot");
+            String afterName = client.listSensors().get(0).name();
+            if (atLeast(firmware, 3, 2, 2)) {
+                assertTrue("Câmara Commit".equals(afterName),
+                    firmware + " must keep paired DS18B20 name from commit_all across reboot, got " + afterName);
+            } else {
+                assertTrue("Câmara 1".equals(afterName),
+                    firmware + " must revert paired DS18B20 name to /calib.csv on reboot, got " + afterName);
+            }
         }
     }
 

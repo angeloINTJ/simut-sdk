@@ -9,10 +9,10 @@ info:
     e equalização servidor ↔ display).
 
     Descreve o firmware simut-pro **v3.0.4-pro**, a primeira versão suportada, a **v3.1.0-pro**
-    (de 2026-12-12) e a **v3.1.1-pro** (de 2026-12-13), que não mudou a API; firmware anterior
-    à v3.0.4-pro não é suportado. Onde a v3.0.4-pro e as mais novas diferem, o texto marca a
-    versão em que cada comportamento começou, e a marca vale também para as versões seguintes;
-    o que não traz marca vale em todas.
+    (de 2026-12-12), a **v3.1.1-pro** (de 2026-12-13), que não mudou a API, e a **v3.2.2-pro**
+    (de 2026-12-20); firmware anterior à v3.0.4-pro não é suportado. Onde a v3.0.4-pro e as mais
+    novas diferem, o texto marca a versão em que cada comportamento começou, e a marca vale
+    também para as versões seguintes; o que não traz marca vale em todas.
     A versão deste contrato é a do simut-sdk que o traz, e cada versão nova do firmware que o
     SDK passar a suportar atualiza o contrato junto.
 
@@ -543,6 +543,14 @@ paths:
         **`sys.t_port` e `sys.log_n` (v3.1.0-pro).** `t_port` aceita `0..65535` e `""`. `log_n` aceita
         `2..64`, e um valor dentro da faixa e diferente do guardado responde `"reboot": true` e
         `"reboot_for": ["web"]`. O que cada campo faz, e o que a v3.0.4-pro faz, está em `CommitPayload`.
+
+        **Janela de teste pós-OTA e DS18B20 pareados (v3.2.2-pro).** Durante a janela de teste pós-OTA
+        no Pico 2 W (gravação retida até a atualização ser confirmada), um commit real responde `503`
+        com `Retry-After: 60` (`{"error":"Updating — try again shortly."}`); `_dry=1` e `_nosave=1`
+        continuam permitidos. Em versões anteriores à `v3.2.2-pro`, a gravação retida respondia `500`
+        (`{"error":"save failed"}`). Também a partir da `v3.2.2-pro`, mudanças em `slots` (ou `calib`)
+        passam a sincronizar `name` e `hwId` em `/calib.csv` para sondas DS18B20 pareadas (ainda com
+        reinício quando `slots` exige).
       requestBody:
         required: true
         content:
@@ -608,12 +616,20 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: >-
-            Duas causas, que o header `Retry-After` distingue. **Com ele**, o painel físico está em uso
-            (< 5 s desde o último toque): repita depois do prazo. **Sem ele**, falta memória para a cópia
-            de ensaio de `_dry=1` ou `_nosave=1` (`no memory`): condição durável, não repita em laço.
+            Três causas, que o header `Retry-After` distingue. **Com `Retry-After` (`5`)**, o painel
+            físico está em uso (< 5 s desde o último toque, `{"error":"Display in use. Retry shortly."}`):
+            repita depois do prazo. **Com `Retry-After` (`60`), a partir da `v3.2.2-pro`**, a janela de
+            teste pós-OTA está ativa no Pico 2 W (gravação retida até a atualização ser confirmada,
+            `{"error":"Updating — try again shortly."}`; não se aplica a `_dry=1` nem `_nosave=1`; em
+            versões anteriores à `v3.2.2-pro`, a gravação retida respondia `500 {"error":"save failed"}`).
+            **Sem `Retry-After`**, falta memória para a cópia de trabalho (`no memory`): até a
+            `v3.1.1-pro` ocorria apenas em `_dry=1` ou `_nosave=1`, e a partir da `v3.2.2-pro` pode
+            ocorrer em qualquer `POST /api/commit_all`. Condição durável, não repita em laço.
           headers:
             Retry-After:
-              description: Segundos até tentar de novo; presente só com o painel em uso (`5`) e ausente em `no memory`
+              description: >-
+                Segundos até tentar de novo; presente com o painel em uso (`5`) ou durante a janela de
+                teste pós-OTA no Pico 2 W (`60`, `v3.2.2-pro`), e ausente em `no memory`
               schema:
                 type: integer
           content:
@@ -622,11 +638,15 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
               examples:
                 displayInUse:
-                  summary: Painel em uso (com `Retry-After`)
+                  summary: "Painel em uso (com `Retry-After: 5`)"
                   value:
                     error: Display in use. Retry shortly.
+                updating:
+                  summary: "Janela de teste pós-OTA no Pico 2 W (v3.2.2-pro, com `Retry-After: 60`)"
+                  value:
+                    error: Updating — try again shortly.
                 noMemory:
-                  summary: Sem memória para a cópia de ensaio (sem `Retry-After`)
+                  summary: Sem memória para a cópia de trabalho (sem `Retry-After`)
                   value:
                     error: no memory
 
@@ -756,8 +776,10 @@ paths:
       description: |
         Recebe JSON cru (`Content-Type: application/json`, até 8.192 bytes) e aplica
         **ao vivo, sem reiniciar**. Para sensores **DS18B20 pareados** (ROM não-zero),
-        esta é a única rota que persiste o novo `name` em `/calib.csv` para sobreviver
-        a reinícios.
+        até a `v3.1.1-pro` esta era a única rota que persistia o novo `name` em `/calib.csv`
+        para sobreviver a reinícios; a partir da `v3.2.2-pro`, `POST /api/commit_all` (`slots`)
+        também atualiza `/calib.csv` (com reinício), e `/api/calib` continua sendo a única rota
+        que renomeia **ao vivo, sem reiniciar**.
         Exige relógio sincronizado (`503` se NTP/manual não acertado) e possui limite
         de taxa de **5 segundos** (`429` com `Retry-After: 5`).
         Responde `403` mesmo quando chamado sem sessão.

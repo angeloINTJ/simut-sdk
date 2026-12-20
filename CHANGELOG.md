@@ -2,6 +2,19 @@
 
 Todas as mudanças relevantes deste repositório são registradas aqui. As versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/): enquanto a versão for 0.x, uma versão menor pode mudar a API, e esta página diz o que muda para quem chama o SDK.
 
+## [Não publicado]
+
+Compatibilidade com o simut-pro **v3.2.2-pro**, de 2026-12-20, além da v3.1.1-pro, da v3.1.0-pro e da v3.0.4-pro (sem mudança na API pública Java; bancada física pendente).
+
+### Contrato OpenAPI e Javadoc
+- **Janela de teste pós-OTA em `POST /api/commit_all` (`v3.2.2-pro`):** documentado o `503 {"error":"Updating — try again shortly."}` com `Retry-After: 60` enquanto a gravação está retida no Pico 2 W (antes respondia `500 {"error":"save failed"}`; `_dry=1` e `_nosave=1` seguem permitidos). Atualizados `openapi/simut-api.yaml`, `openapi/README.md`, `tools/test_openapi_prose.py` e o Javadoc de `SimutClient` (`MAX_RETRY_AFTER_SEC` e `isTransientBusy`).
+- **`503 no memory` em `POST /api/commit_all` (`v3.2.2-pro`):** documentado que a resposta sem `Retry-After` agora pode ocorrer em qualquer `POST /api/commit_all`, não apenas em `_dry=1` ou `_nosave=1`.
+- **DS18B20 pareados em `POST /api/commit_all` (`slots`):** documentado que, a partir da `v3.2.2-pro`, `slots` (e `calib`) também sincronizam `name` e `hwId` em `/calib.csv` (ainda com reinício; `POST /api/calib` segue sendo a única rota ao vivo sem reinício). Atualizados o contrato, `docs/MANUAL.md` e o Javadoc de `renameSensors`.
+
+### Simulador, exemplo e testes
+- **Simulador:** `--firmware 3.2.2-pro` passa a ser o padrão (com `3.1.1-pro`, `3.1.0-pro` e `3.0.4-pro` mantidas). Adicionada a rota `POST /_sim/trial_hold?active=0|1` e o campo `trial_hold` em `GET /_sim/state`, além da sincronização de `_calib_names_by_rom` em `commit_all` (`slots`/`calib`) na `v3.2.2-pro`. A `simut-1` do Docker Compose passou para a `v3.2.2-pro`, e `run_e2e.py` aceita `--firmware 3.2.2-pro`.
+- **Testes:** `java/build_and_test.sh` e `SimutSdkIntegrationTest` agora cobrem as quatro versões (`3.2.2-pro`, `3.1.1-pro`, `3.1.0-pro` e `3.0.4-pro`), exercitando a janela pós-OTA e a persistência de DS18B20 pareados em `commit_all`.
+
 ## [0.2.2] — 2026-12-17
 
 Versão de correção (sem quebra na API pública Java) reunindo as 33 correções da auditoria de 2026-12-16:

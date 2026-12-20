@@ -47,8 +47,10 @@ COMMIT_ENTRY_PERMS = PERM_SYS_CONFIG | PERM_NET_CONFIG | PERM_USER_MGR
 MAX_USERS = 32
 # The firmware versions the simulator reproduces, newest first; the first is the default (--firmware). v3.1.1-pro
 # changed no route, field or answer of the API (its web and API sources are those of v3.1.0-pro, compared on
-# 2026-12-13), so every _since("3.1.0-pro") behaviour holds for it as well.
-FIRMWARE_VERSIONS = ("3.1.1-pro", "3.1.0-pro", "3.0.4-pro")
+# 2026-12-13), so every _since("3.1.0-pro") behaviour holds for it as well. v3.2.2-pro (2026-12-20) adds 503 with
+# Retry-After: 60 during post-OTA trial hold on commit_all and syncs paired DS18B20 names into /calib.csv on
+# commit_all slots/calib.
+FIRMWARE_VERSIONS = ("3.2.2-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro")
 # v3.1.0-pro: every device carries an account of this name for the company's server, created with this mask (7433,
 # RECOMMENDED_SERVICE_ACCOUNT of the SDK).
 SERVER_ACCOUNT = "server"
@@ -568,6 +570,7 @@ class SimutDevice:
             self._boot_time = time.monotonic()
             self._reboot_until = 0.0
             self._touch_until = 0.0
+            self._trial_hold = False
             self._scan_until = 0.0
             self._scan_ready = False
             self._alarm_seq = 0
@@ -1029,6 +1032,14 @@ class SimutDevice:
                 self._ntp_synced = synced == "1"
             return json_resp(200, {"ok": True, "synced": synced == "1"})
 
+        if path == "/_sim/trial_hold" and method == "POST":
+            active = query.get("active", "")
+            if active not in ("0", "1"):
+                return json_resp(400, {"error": "Invalid active (expected 0 or 1)"})
+            with self._lock:
+                self._trial_hold = active == "1"
+            return json_resp(200, {"ok": True, "trialHold": active == "1"})
+
         if path == "/_sim/state" and method == "GET":
             with self._lock:
                 self._prune_sessions()
@@ -1041,6 +1052,7 @@ class SimutDevice:
                         "sessions": len(self._sessions),
                         "rebooting": self._is_rebooting(),
                         "touch_active": self._is_touch_active(),
+                        "trial_hold": self._trial_hold,
                         "logins": self._logins,
                     },
                 )
@@ -1688,6 +1700,9 @@ class SimutDevice:
         force_reboot = form.get("_reboot") == "1"
         on_copy = dry or no_save
 
+        if not on_copy and self._trial_hold and self._since("3.2.2-pro"):
+            return json_resp(503, {"error": "Updating — try again shortly."}, {"Retry-After": "60"})
+
         if on_copy and self.env == "air":
             return json_resp(400, {"error": "dry run not available on this build"})
 
@@ -1760,6 +1775,10 @@ class SimutDevice:
                 resp["rejected"] = rejected
             return json_resp(200, resp)
 
+        if self._trial_hold:
+            # Pre-v3.2.2-pro refuses the save after validation with 500 instead of 503 Retry-After: 60.
+            return json_resp(500, {"error": "save failed"})
+
         # Live commit: publish the fully validated working copies atomically. Whatever can still raise (the copy that
         # becomes the flash image) runs first; from the first assignment on there is nothing left that can fail, so a
         # 500 never leaves a half-published commit behind.
@@ -1767,6 +1786,10 @@ class SimutDevice:
         self._cfg = cfg_work
         self._users = users_work
         self._cfg_persisted = flash_image
+        if self._since("3.2.2-pro") and ("slots" in payload or "calib" in payload):
+            for s in self._cfg["slots"]:
+                if s["a"] and s["t"] == 1 and s["rom"] and s["rom"] != "0000000000000000" and s["rom"] in self._calib_names_by_rom:
+                    self._calib_names_by_rom[s["rom"]] = s["name"]
 
         # Invalidate sessions for deleted or password-reset users
         for idx in range(MAX_USERS):

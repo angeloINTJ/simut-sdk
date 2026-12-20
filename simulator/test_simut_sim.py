@@ -2434,9 +2434,9 @@ class SimutFirmwareVersionTests(unittest.TestCase):
         return self._auth(client, "server", "Plataforma2026")
 
     def test_the_firmware_is_one_of_those_reproduced_and_says_so(self) -> None:
-        self.assertEqual(simut_sim.FIRMWARE_VERSIONS, ("3.1.1-pro", "3.1.0-pro", "3.0.4-pro"))
-        self.assertEqual(SimutDevice().ver, "3.1.1-pro")
-        for ver in ("3.0.3-pro", "3.1.2-pro"):
+        self.assertEqual(simut_sim.FIRMWARE_VERSIONS, ("3.2.2-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro"))
+        self.assertEqual(SimutDevice().ver, "3.2.2-pro")
+        for ver in ("3.0.3-pro", "3.2.1-pro", "3.2.3-pro"):
             with self.assertRaises(ValueError):
                 SimutDevice(ver=ver)
         for ver in simut_sim.FIRMWARE_VERSIONS:
@@ -2824,6 +2824,94 @@ class SimutFirmwareV311Tests(SimutFirmwareVersionTests):
     every v3.1.0-pro behaviour above holds on it, run here again against a device that says it is v3.1.1-pro."""
 
     V310 = "3.1.1-pro"
+
+
+class SimutFirmwareV322Tests(SimutFirmwareVersionTests):
+    """v3.2.2-pro keeps every v3.1.0-pro behaviour and adds 503 Retry-After: 60 during post-OTA trial hold on
+    commit_all plus /calib.csv persistence for paired DS18B20 sensors on commit_all slots/calib."""
+
+    V310 = "3.2.2-pro"
+
+    def test_v322_trial_hold_returns_503_with_retry_after_60_while_dry_and_older_differ(self) -> None:
+        doc = yaml.safe_load((ROOT / "openapi" / "simut-api.yaml").read_text(encoding="utf-8"))
+        err_validator = build_validator(doc, "ErrorResponse")
+
+        # On 3.2.2-pro: trial hold refuses live commit_all with 503 + Retry-After: 60, keeps _dry/_nosave working.
+        dev, client = self._start("3.2.2-pro")
+        auth = self._auth(client, "admin", "admin1234")
+        self.assertEqual(client.get_json("/_sim/state")[2]["trial_hold"], False)
+
+        st, _, bad = client.post_form("/_sim/trial_hold?active=2", {})
+        self.assertEqual(st, 400)
+        self.assertIn("error", bad)
+
+        st, _, ok = client.post_form("/_sim/trial_hold?active=1", {})
+        self.assertEqual((st, ok), (200, {"ok": True, "trialHold": True}))
+        self.assertEqual(client.get_json("/_sim/state")[2]["trial_hold"], True)
+
+        tz_before = dev._cfg["tz"]
+        payload = json.dumps({"sys": {"tz": -4}})
+        st, hdrs, err = client.post_form("/api/commit_all", {"_payload": payload}, auth)
+        self.assertEqual((st, hdrs.get("retry-after")), (503, "60"))
+        self.assertEqual(err, {"error": "Updating — try again shortly."})
+        err_validator.validate(err)
+        self.assertEqual(dev._cfg["tz"], tz_before)
+
+        st, _, dry_res = client.post_form("/api/commit_all?_dry=1", {"_payload": payload}, auth)
+        self.assertEqual((st, dry_res["status"]), (200, "dry"))
+        live_payload = json.dumps({"alarms": {"sensors": [{"idx": 0, "active": False}]}})
+        st, _, ns_res = client.post_form("/api/commit_all?_nosave=1", {"_payload": live_payload}, auth)
+        self.assertEqual((st, ns_res["saved"]), (200, False))
+
+        st, _, off = client.post_form("/_sim/trial_hold?active=0", {})
+        self.assertEqual((st, off), (200, {"ok": True, "trialHold": False}))
+        self.assertEqual(client.get_json("/_sim/state")[2]["trial_hold"], False)
+        st, _, live_res = client.post_form("/api/commit_all", {"_payload": payload}, auth)
+        self.assertEqual((st, live_res["status"]), (200, "ok"))
+        self.assertEqual(dev._cfg["tz"], -4)
+
+        # On 3.1.1-pro: trial hold fails live commit_all with 500 save failed and leaves config unchanged.
+        old_dev, old_client = self._start("3.1.1-pro")
+        old_auth = self._auth(old_client, "admin", "admin1234")
+        old_tz = old_dev._cfg["tz"]
+        self.assertEqual(old_client.post_form("/_sim/trial_hold?active=1", {})[0], 200)
+        st, hdrs, err = old_client.post_form("/api/commit_all", {"_payload": json.dumps({"sys": {"tz": -5}})}, old_auth)
+        self.assertEqual((st, hdrs.get("retry-after"), err), (500, None, {"error": "save failed"}))
+        self.assertEqual(old_dev._cfg["tz"], old_tz)
+
+    def _wait_reboot_done(self, client: HttpHelper) -> None:
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if not client.get_json("/_sim/state")[2]["rebooting"]:
+                return
+            time.sleep(0.02)
+        self.fail("simulator stayed in reboot state")
+
+    def test_v322_commit_all_slots_persists_paired_ds18b20_name_across_reboot(self) -> None:
+        # On 3.2.2-pro: renaming paired DS18B20 slot 0 via commit_all slots updates _calib_names_by_rom and survives reboot.
+        dev, client = self._start("3.2.2-pro")
+        auth = self._auth(client, "admin", "admin1234")
+        payload = json.dumps({"slots": {"s": [{"i": 0, "name": "Câmara Commit"}]}})
+        st, _, res = client.post_form("/api/commit_all", {"_payload": payload}, auth)
+        self.assertEqual((st, res["reboot"]), (200, True))
+        self.assertEqual(dev._calib_names_by_rom["28FF641E8016034A"], "Câmara Commit")
+        self._wait_reboot_done(client)
+        auth = self._auth(client, "admin", "admin1234")
+        st, _, sensors = client.get_json("/api/sensors", auth)
+        self.assertEqual(st, 200)
+        self.assertEqual(sensors["slots"][0]["name"], "Câmara Commit")
+
+        # On 3.1.1-pro: commit_all slots does NOT update _calib_names_by_rom, so reboot restores "Câmara 1".
+        old_dev, old_client = self._start("3.1.1-pro")
+        old_auth = self._auth(old_client, "admin", "admin1234")
+        st, _, old_res = old_client.post_form("/api/commit_all", {"_payload": payload}, old_auth)
+        self.assertEqual((st, old_res["reboot"]), (200, True))
+        self.assertEqual(old_dev._calib_names_by_rom["28FF641E8016034A"], "Câmara 1")
+        self._wait_reboot_done(old_client)
+        old_auth = self._auth(old_client, "admin", "admin1234")
+        st, _, old_sensors = old_client.get_json("/api/sensors", old_auth)
+        self.assertEqual(st, 200)
+        self.assertEqual(old_sensors["slots"][0]["name"], "Câmara 1")
 
 
 if __name__ == "__main__":

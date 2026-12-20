@@ -1,17 +1,17 @@
 # Verificação (`VERIFICATION.md`)
 
-**Classificação:** Living · **Última atualização:** 2026-12-17
+**Classificação:** Living · **Última atualização:** 2026-12-20
 
 Este documento registra apenas o que foi **efetivamente executado e medido**, separando explicitamente o que rodou no **simulador local** do que rodou em **hardware físico SIMUT**.
 
 Os commits citados aqui são do histórico anterior a 2026-12-10, que citava o firmware fechado e ficou guardado pelo mantenedor, fora do repositório público. O histórico público recomeça num commit só, com os mesmos arquivos do último commit daquele histórico.
 
-## Status geral (2026-12-17)
+## Status geral (2026-12-20)
 
 | Ambiente | Estado | Observação |
 |---|---|---|
+| **Compatibilidade com a v3.2.2-pro** (local, sem bump de versão do SDK) | **APROVADO no simulador e E2E local em 2026-12-20; bancada física pendente** | Contrato, Javadoc, simulador (`3.2.2-pro` padrão), suíte Java nas quatro versões (`3.2.2-pro`, `3.1.1-pro`, `3.1.0-pro` e `3.0.4-pro`), `ci_local.py` (11/11) e `run_e2e.py` (175/175 no PostgreSQL 16.16 e 18.7) verdes ([detalhes](#compatibilidade-com-a-v322-pro-2026-12-20-host-e-simulador)) |
 | **Release 0.2.2 (preparação local)** | **APROVADO no simulador e E2E local em 2026-12-17** (tag local `v0.2.2`, sem push; bancada física pendente) | 33 issues da auditoria corrigidas; `ci_local.py` (11/11) e `run_e2e.py` (175/175 no PostgreSQL 16 e 18) verdes ([detalhes](#preparação-da-022-2026-12-17-host-e-simulador)) |
-|---|---|---|
 | **Compatibilidade com a v3.1.1-pro** (desde a 0.2.1) | **APROVADO no simulador e na Pico 2 W em 2026-12-13** | A v3.1.1-pro não muda nenhuma rota, campo ou resposta da API; o simulador a reproduz por padrão, e a suíte de integração Java passa nas três versões ([detalhes](#compatibilidade-com-a-v311-pro-2026-12-13-host-e-simulador)). Na Pico 2 W, a bancada completa passou, com o exemplo, e a carga que a reiniciava na v3.1.0-pro não a reiniciou ([bancada](#medições-na-bancada-física-2026-12-13-pico-2-w-v311-pro)) |
 | **Compatibilidade com a v3.1.0-pro** (desde a 0.2.0) | **APROVADO no simulador e na Pico W em 2026-12-12** | Contrato, simulador e SDK descrevem a v3.1.0-pro e a v3.0.4-pro, e a suíte de integração Java passa contra o simulador nas duas ([detalhes](#compatibilidade-com-a-v310-pro-2026-12-12-host-e-simulador)). Na Pico W com a v3.1.0-pro, as suítes de bancada passaram por HTTP e por HTTPS, e a flash foi restaurada byte a byte ([bancada](#medições-na-bancada-física-2026-12-12-pico-w-v310-pro)) |
 | **CI no GitHub (`ci.yml`)** | **APROVADO em 2026-12-13** | 11/11 portões no `8571f7f`, nenhum pulado: em 6 min 42 s no push do ramo e em 7 min 23 s no da `main`; a checagem `ci_local` é obrigatória na `main` ([detalhes](#publicação-da-021-2026-12-13)) |
@@ -30,6 +30,7 @@ Os commits citados aqui são do histórico anterior a 2026-12-10, que citava o f
 
 ### O que ainda não rodou
 
+- **Bancada física na `v3.2.2-pro`:** todas as validações de compatibilidade com a `v3.2.2-pro` rodaram no **simulador local** e no **E2E local**. Nenhuma placa SIMUT física com `v3.2.2-pro` foi testada ainda com o `simut-sdk` (incluindo HTTP/HTTPS, Keep-Alive, paridade OpenAPI e exemplo Tomcat contra placa física).
 - **Bancada física na 0.2.2:** todas as validações da 0.2.2 até agora rodaram no **simulador local** e no **E2E local**; nenhuma placa SIMUT física foi testada após as 33 correções da auditoria de 2026-12-16.
 
 - **A v3.1.1-pro na Pico W:** a bancada da v3.1.1-pro rodou só na Pico 2 W, que era a placa reiniciada pelo watchdog na v3.1.0-pro ([detalhes](#medições-na-bancada-física-2026-12-13-pico-2-w-v311-pro)). A Pico W segue provada na v3.1.0-pro, em 2026-12-12 ([detalhes](#medições-na-bancada-física-2026-12-12-pico-w-v310-pro)).
@@ -38,6 +39,18 @@ Os commits citados aqui são do histórico anterior a 2026-12-10, que citava o f
 - **As correções da segunda e da terceira revisão e da revisão do ramo (2026-12-09), uma a uma, na placa, fora os limites de alarme:** provadas contra o simulador, aparelhos falsos e o código-fonte do firmware ([segunda](#segunda-revisão-2026-12-09-host-e-simulador), [terceira](#terceira-revisão-2026-12-09-host-e-simulador)); na placa rodaram as suítes de bancada, por último com o código da 0.1.0 ([detalhes](#medições-na-bancada-física-2026-12-10-pico-w-candidata-010)). Os limites de alarme foram medidos na placa um a um ([detalhes](#medições-na-bancada-física-2026-12-09-pico-w-limites-de-alarme)).
 - **Queda de 30 ms com outro cliente esperando** (`REVIEW 5b`): nenhuma execução na placa reproduziu a corrida; nas três de 2026-12-10, 40 de 40 POSTs puros e 40 de 40 pelo SDK passaram, sem erro do segundo cliente. O reenvio nesse caminho segue provado só no servidor de teste; a queda por ociosidade (5 s), essa sim, foi reproduzida na placa, por HTTP e por HTTPS.
 - **O toque por HTTPS:** o `SimutBenchTouchTest` só rodou por HTTP.
+
+## Compatibilidade com a v3.2.2-pro (2026-12-20, host e simulador)
+
+O simut-pro `v3.2.2-pro` saiu em 2026-12-20 (substituindo a `v3.2.0-pro` cancelada e a `v3.2.1-pro` não publicada). Todas as validações desta seção rodaram no **simulador local** e no **E2E local**; a validação em **hardware físico** permanece pendente.
+
+- **Comparação da API:** sem mudança de rotas, schemas JSON, autenticação, conta `server`, ação `perm`, webhooks ou TLS 1.2 que exija alteração na API pública Java do SDK. Três comportamentos observáveis mudaram em relação à `v3.1.1-pro`:
+  1. durante a janela de teste pós-OTA no Pico 2 W (gravação retida até a atualização ser confirmada), `POST /api/commit_all` sem `_dry=1` nem `_nosave=1` responde `503 {"error":"Updating — try again shortly."}` com `Retry-After: 60` (antes respondia `500 {"error":"save failed"}`);
+  2. `503 {"error":"no memory"}` (sem `Retry-After`) agora pode ocorrer em qualquer `POST /api/commit_all`, não apenas em `_dry=1` ou `_nosave=1`;
+  3. alterações em `slots` (ou `calib`) em `POST /api/commit_all` passam a sincronizar `name` e `hwId` em `/calib.csv` para sondas DS18B20 pareadas (ainda com reinício; `POST /api/calib` segue sendo a única rota ao vivo sem reinício).
+- **Contrato, Javadoc e simulador:** atualizados `openapi/simut-api.yaml`, `openapi/README.md`, `tools/test_openapi_prose.py`, Javadoc de `SimutClient` (`MAX_RETRY_AFTER_SEC`, `renameSensors` e `isTransientBusy`), `CHANGELOG.md` (`[Não publicado]`) e `docs/MANUAL.md`. O simulador passa a reproduzir `3.2.2-pro` por padrão (mantendo `3.1.1-pro`, `3.1.0-pro` e `3.0.4-pro`), ganhou `POST /_sim/trial_hold?active=0|1` e `trial_hold` em `GET /_sim/state`, e passou a sincronizar `_calib_names_by_rom` em `commit_all` (`slots`/`calib`) a partir da `v3.2.2-pro`. `simut-1` no Docker Compose passou para `3.2.2-pro`, `run_e2e.py` passou a aceitar `--firmware 3.2.2-pro` e `java/build_and_test.sh` roda a suíte de integração Java nas quatro versões com UIDs distintos.
+- **Exemplo Tomcat 11 + PostgreSQL (`run_e2e.py --firmware 3.2.2-pro --postgres 16 18`):** **175/175 checagens PASS** em `2 min 38 s` (Tomcat 11.0.30, JDK 21.0.13.1, PostgreSQL 16.16 e 18.7, com 3 ciclos de undeploy/redeploy em cada).
+- **Pipeline local (`python3 tools/ci_local.py`):** **11/11 portões PASS** (tempo total `370 s`, JDK 21): `ruff 0.17.6` e `mypy 2.4.1` (31 arquivos), `scan_secrets` (111 arquivos, 0 segredos; 131/131 mutantes/controles), OpenAPI (`16 operações`, `49 schemas` + 22 inline, 64 positivos, 100 negativos, 53 regras, `373/373` mutantes, 23/23 controles), simulador (`110` testes sem warnings em `75,51 s`), suíte Java (`-Werror`) nas quatro versões (`118,24 s`), paridade SHA-256, `check_docs_index` (14 arquivos `.md`, 430 links e 127 âncoras, 0 achados; 37/37 mutantes/controles), autotestes de `tools/` (`266` testes em `52,98 s`), laboratório (`73` testes em `92,21 s`) e build Maven de release reproduzível (3 JARs idênticos byte a byte em dois builds).
 
 ## Preparação da 0.2.2 (2026-12-17, host e simulador)
 

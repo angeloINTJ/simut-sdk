@@ -211,5 +211,39 @@ class ManualContractCountsTests(unittest.TestCase):
         )
 
 
+class V322ProseTests(unittest.TestCase):
+    """Prose changes introduced by firmware v3.2.2-pro that the schema validator does not derive."""
+
+    @staticmethod
+    def commit_all_503() -> dict[str, Any]:
+        resp = load_spec()["paths"]["/api/commit_all"]["post"]["responses"]["503"]
+        assert isinstance(resp, dict)
+        return resp
+
+    def test_info_mentions_v322_pro(self) -> None:
+        self.assertIn("v3.2.2-pro", str(load_spec()["info"]["description"]))
+
+    def test_commit_all_503_documents_updating_trial_hold_and_no_memory_scope(self) -> None:
+        resp = self.commit_all_503()
+        desc = str(resp["description"])
+        for needle in ("v3.2.2-pro", "60", "Updating — try again shortly.", "no memory"):
+            self.assertIn(needle, desc)
+        examples = resp["content"]["application/json"]["examples"]
+        self.assertIn("updating", examples)
+        self.assertEqual(examples["updating"]["value"], {"error": "Updating — try again shortly."})
+        self.assertIn("60", str(resp["headers"]["Retry-After"]["description"]))
+
+    def test_calib_description_notes_v322_commit_all_calib_csv_sync(self) -> None:
+        desc = str(load_spec()["paths"]["/api/calib"]["post"]["description"])
+        self.assertIn("v3.2.2-pro", desc)
+        self.assertIn("/calib.csv", desc)
+        self.assertIn("commit_all", desc)
+
+    def test_openapi_readme_documents_v322_pro(self) -> None:
+        readme = (ROOT / "openapi" / "README.md").read_text(encoding="utf-8")
+        self.assertIn("v3.2.2-pro", readme)
+        self.assertIn("Updating — try again shortly.", readme)
+
+
 if __name__ == "__main__":
     unittest.main()

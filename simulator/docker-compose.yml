@@ -7,7 +7,7 @@ services:
       SIMUT_UID: "SIMU000000000001"
       SIMUT_NAME: "simut-camara-1"
       SIMUT_ENV: "releasetwo"
-      SIMUT_FIRMWARE: "3.1.1-pro"
+      SIMUT_FIRMWARE: "3.2.2-pro"
       SIMUT_SERVICE_PASS: "servidor1234"
       SIMUT_ADMIN_PASS: "admin1234"
 

@@ -1227,7 +1227,7 @@ def main() -> int:
     parser.add_argument("--sdk-dir", default=str(REPO / "java"), help="the SDK sources to build and install (default: this repository's java/)")
     parser.add_argument("--cycles", type=int, default=3, help="undeploy/redeploy cycles")
     parser.add_argument("--keep", action="store_true", help="keep each run's temporary directory (logs, CATALINA_BASE)")
-    parser.add_argument("--firmware", choices=["3.1.1-pro", "3.1.0-pro", "3.0.4-pro"],
+    parser.add_argument("--firmware", choices=["3.2.2-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro"],
                         help="the firmware the simulator reproduces (default: its own, the newest)")
     args = parser.parse_args()
     # SIGTERM (a closed terminal, a CI timeout) becomes SystemExit: the `finally` blocks stop what was started.

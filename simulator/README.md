@@ -1,6 +1,6 @@
 # Simulador Local do SIMUT
 
-Simulador HTTP em memória (Python 3 puro, sem dependências externas) que reproduz o comportamento do firmware simut-pro **v3.1.1-pro**, por padrão, da **v3.1.0-pro**, com `--firmware 3.1.0-pro`, ou da **v3.0.4-pro**, a primeira versão suportada, com `--firmware 3.0.4-pro`. A v3.1.1-pro não mudou nenhuma rota, campo ou resposta da API, e o simulador a reproduz como a v3.1.0-pro. Serve para desenvolvimento e testes automatizados (inclusive JUnit 5 / Tomcat 11) **sem depender de hardware na bancada**. Ele se apresenta como a versão escolhida (`sys.ver` em `/api/status`, `version` em `/api/perms` e o cabeçalho `X-SIMUT-Ver` dos webhooks). O que muda entre a v3.0.4-pro e as outras duas está em [O que a v3.1.0-pro muda](#o-que-a-v310-pro-muda), e onde ele difere da placa, em [Divergências conhecidas do firmware](#divergências-conhecidas-do-firmware).
+Simulador HTTP em memória (Python 3 puro, sem dependências externas) que reproduz o comportamento do firmware simut-pro **v3.2.2-pro**, por padrão, da **v3.1.1-pro**, com `--firmware 3.1.1-pro`, da **v3.1.0-pro**, com `--firmware 3.1.0-pro`, ou da **v3.0.4-pro**, a primeira versão suportada, com `--firmware 3.0.4-pro`. A v3.1.1-pro não mudou nenhuma rota, campo ou resposta da API, e o simulador a reproduz como a v3.1.0-pro. Serve para desenvolvimento e testes automatizados (inclusive JUnit 5 / Tomcat 11) **sem depender de hardware na bancada**. Ele se apresenta como a versão escolhida (`sys.ver` em `/api/status`, `version` em `/api/perms` e o cabeçalho `X-SIMUT-Ver` dos webhooks). O que muda entre as versões está em [O que a v3.2.2-pro muda](#o-que-a-v322-pro-muda) e [O que a v3.1.0-pro muda](#o-que-a-v310-pro-muda), e onde ele difere da placa, em [Divergências conhecidas do firmware](#divergências-conhecidas-do-firmware).
 
 ## Como rodar
 
@@ -16,7 +16,7 @@ python3 simulator/simut_sim.py --port 18080
 docker compose -f simulator/docker-compose.yml up --build
 ```
 
-Sobe `simut-1` em `http://localhost:18081` (`SIMU000000000001`, firmware v3.1.1-pro) e `simut-2` em `http://localhost:18082` (`SIMU000000000002`, firmware v3.0.4-pro), para testar o backend com as duas versões ao mesmo tempo. As portas são publicadas apenas em `127.0.0.1` e o contêiner roda como usuário sem privilégios (`simut`), pois as senhas padrão e as rotas `/_sim/*` não devem ficar expostas na LAN.
+Sobe `simut-1` em `http://localhost:18081` (`SIMU000000000001`, firmware v3.2.2-pro) e `simut-2` em `http://localhost:18082` (`SIMU000000000002`, firmware v3.0.4-pro), para testar o backend com as duas versões ao mesmo tempo. As portas são publicadas apenas em `127.0.0.1` e o contêiner roda como usuário sem privilégios (`simut`), pois as senhas padrão e as rotas `/_sim/*` não devem ficar expostas na LAN.
 
 ## Contas padrão
 
@@ -51,7 +51,7 @@ Para usar a `server`, entre como `admin` e mande `{"users":{"actions":[{"type":"
 | `--cors-origin` | `SIMUT_CORS_ORIGIN` | — | Origem CORS permitida |
 | `--admin-pass` | `SIMUT_ADMIN_PASS` | `admin1234` | Senha inicial do `admin` |
 | `--service-pass` | `SIMUT_SERVICE_PASS` | `servidor1234` | Senha inicial do `servidor` |
-| `--firmware` | `SIMUT_FIRMWARE` | `3.1.1-pro` | A versão que o simulador reproduz: `3.1.1-pro`, `3.1.0-pro` ou `3.0.4-pro` |
+| `--firmware` | `SIMUT_FIRMWARE` | `3.2.2-pro` | A versão que o simulador reproduz: `3.2.2-pro`, `3.1.1-pro`, `3.1.0-pro` ou `3.0.4-pro` |
 | `--quiet` | — | desligada | Flag booleana (sem valor): suprime o log de requisições HTTP no stderr/stdout |
 
 ## Endpoints de teste e injeção de falha (`/_sim/*`)
@@ -81,8 +81,16 @@ O que o `POST /_sim/panel_edit` leva o backend a fazer: o `X-SIMUT-Cfg` muda, o 
   {"slot": 0, "temp": [3.0, 7.0], "maint": 600, "user": "pjoao"}
   ```
   `slot` é um inteiro JSON (`true` não é o slot 1) e `active`, quando vem, um booleano JSON (`"false"` e `0` não valem); um campo inválido dá `400` e nada é editado. O webhook leva o lote como um array JSON solto de objetos, com a identidade nos cabeçalhos `X-SIMUT-*`, como a placa em modo JSON (`TelemetryManager.cpp`).
-- **`GET /_sim/state`** — Inspeciona `{uid, firmware, cfg, sessions, rebooting, touch_active, logins}`. `logins` conta os logins bem-sucedidos em `/api/login` desde o último reset (login recusado e `login_chpass` não contam), para provar quantos logins um cliente fez.
+- **`GET /_sim/state`** — Inspeciona `{uid, firmware, cfg, sessions, rebooting, touch_active, trial_hold, logins}`. `logins` conta os logins bem-sucedidos em `/api/login` desde o último reset (login recusado e `login_chpass` não contam), para provar quantos logins um cliente fez.
+- **`POST /_sim/trial_hold?active=0|1`** — Simula a janela de teste pós-OTA no Pico 2 W (gravação retida até a atualização ser confirmada). Com `1`, um `POST /api/commit_all` sem `_dry=1` nem `_nosave=1` responde `503 {"error":"Updating — try again shortly."}` com `Retry-After: 60` na `v3.2.2-pro` e `500 {"error":"save failed"}` nas versões anteriores. Qualquer outro valor responde `400`, e `POST /_sim/reset` desliga a retenção.
 - **`POST /_sim/ntp?synced=0|1`** — Liga (`1`) ou desliga (`0`) o relógio sincronizado. Com `0`, `/api/calib` responde `503 {"error":"NTP not synced"}` e o campo `ntp` de `/api/status` e de `/api/perms` vira `0`. Qualquer outro valor responde `400`, e `POST /_sim/reset` volta para sincronizado. A flag de configuração `ntp_enabled` de `/api/config` é outra coisa: o simulador só a ecoa.
+
+## O que a v3.2.2-pro muda
+
+Conferido no código-fonte do firmware em 2026-12-20. Tudo o que a seção da `v3.1.0-pro` abaixo lista continua valendo.
+
+- **Janela de teste pós-OTA em `POST /api/commit_all`.** Enquanto a gravação está retida (Pico 2 W), um commit real responde `503 {"error":"Updating — try again shortly."}` com `Retry-After: 60`; `_dry=1` e `_nosave=1` continuam aceitos. Em versões anteriores à `v3.2.2-pro`, a gravação retida respondia `500 {"error":"save failed"}`. No simulador, use `POST /_sim/trial_hold?active=1` para exercitar esse estado.
+- **DS18B20 pareados em `commit_all`.** Alterações aplicadas em `slots` (ou `calib`) passam a sincronizar `name` e `hwId` em `/calib.csv`, sobrevivendo ao reinício seguinte (ainda com reinício quando `slots` exige). Até a `v3.1.1-pro`, só `POST /api/calib` atualizava `/calib.csv`.
 
 ## O que a v3.1.0-pro muda
 
