@@ -43,7 +43,7 @@ GATES: list[tuple[str, list[str]]] = [
     ("6. SHA-256 Latin-1 parity", [PY, "tools/check_sha256_parity.py"]),
     ("7. Docs index + links + mutants", [PY, "tools/check_docs_index.py", "--selftest"]),
     ("8. Tools self-tests", [PY, "tools/run_strict_unittest.py", "tools", "test_*.py"]),
-    # Uses java/target/simut-sdk-0.2.2.jar, built by gate 5 in this same run.
+    # Uses java/target/simut-sdk-0.2.3.jar, built by gate 5 in this same run.
     ("9. Lab backend, scripts, JS and CSP", [PY, "tools/run_strict_unittest.py", "lab", "test_lab.py"]),
     # The release path (java/pom.xml, what goes to Maven Central) and the example a developer copies: no other gate builds them.
     ("10. Maven release build + example", [PY, "tools/check_maven_build.py"]),

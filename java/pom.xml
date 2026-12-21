@@ -6,7 +6,7 @@
 
     <groupId>io.github.angelointj</groupId>
     <artifactId>simut-sdk</artifactId>
-    <version>0.2.2</version>
+    <version>0.2.3</version>
     <packaging>jar</packaging>
 
     <name>SIMUT Java SDK</name>
@@ -32,7 +32,7 @@
         <connection>scm:git:https://github.com/angeloINTJ/simut-sdk.git</connection>
         <developerConnection>scm:git:ssh://git@github.com/angeloINTJ/simut-sdk.git</developerConnection>
         <url>https://github.com/angeloINTJ/simut-sdk</url>
-        <tag>v0.2.2</tag>
+        <tag>v0.2.3</tag>
     </scm>
 
     <issueManagement>
@@ -45,7 +45,7 @@
         <maven.compiler.release>17</maven.compiler.release>
         <!-- Reproducible build: every entry of every archive carries this instant instead of the build time, so the same
              commit gives the same JAR byte for byte. Move it to the release date whenever the version changes. -->
-        <project.build.outputTimestamp>2026-12-17T00:00:00Z</project.build.outputTimestamp>
+        <project.build.outputTimestamp>2026-12-20T00:00:00Z</project.build.outputTimestamp>
     </properties>
 
     <build>

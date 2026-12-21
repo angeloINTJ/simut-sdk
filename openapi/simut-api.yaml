@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SIMUT Integration API
-  version: 0.2.2
+  version: 0.2.3
   summary: Contrato OpenAPI 3.1 para integração servidor ↔ aparelho SIMUT
   description: |
     Especificação da API REST do SIMUT para integração de servidores (gestão de usuários,

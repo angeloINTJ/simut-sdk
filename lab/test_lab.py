@@ -8,13 +8,13 @@ numa cópia da árvore e derruba tudo no fim, mesmo quando um teste falha.
 
 Uso, da raiz do repositório:
 
-    bash java/build_and_test.sh              # gera java/target/simut-sdk-0.2.2.jar
+    bash java/build_and_test.sh              # gera java/target/simut-sdk-0.2.3.jar
     python3 lab/test_lab.py                  # tudo (cerca de 80 s, 67 testes, medido em 2026-12-09)
     python3 lab/test_lab.py -k webhook       # só os testes cujo nome contém "webhook"
 
 Variáveis de ambiente:
 
-    SIMUT_SDK_JAR       JAR do SDK (padrão: java/target/simut-sdk-0.2.2.jar)
+    SIMUT_SDK_JAR       JAR do SDK (padrão: java/target/simut-sdk-0.2.3.jar)
     SIMUT_LAB_DIR       pasta lab/ sob teste (padrão: a pasta deste arquivo). Serve para rodar o mesmo
                         teste contra uma cópia antiga do lab e ver cada teste falhar antes da correção.
     LAB_TEST_SIM_PORTS  "p1,p2": fixa as portas dos simuladores. Só é preciso contra um lab antigo, que
@@ -57,7 +57,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 LAB_DIR = Path(os.environ.get("SIMUT_LAB_DIR") or HERE).resolve()
 SIM_PY = ROOT / "simulator" / "simut_sim.py"
-SDK_JAR = Path(os.environ.get("SIMUT_SDK_JAR") or ROOT / "java" / "target" / "simut-sdk-0.2.2.jar").resolve()
+SDK_JAR = Path(os.environ.get("SIMUT_SDK_JAR") or ROOT / "java" / "target" / "simut-sdk-0.2.3.jar").resolve()
 
 UID1 = "SIMU000000000001"
 UID2 = "SIMU000000000002"
@@ -2945,7 +2945,7 @@ def make_root(name: str) -> Path:
     (root / "simulator").mkdir()
     shutil.copy2(SIM_PY, root / "simulator" / "simut_sim.py")
     (root / "java" / "target").mkdir(parents=True)
-    shutil.copy2(SDK_JAR, root / "java" / "target" / "simut-sdk-0.2.2.jar")
+    shutil.copy2(SDK_JAR, root / "java" / "target" / "simut-sdk-0.2.3.jar")
     return root
 
 
@@ -3342,7 +3342,7 @@ def job_stalejar() -> JobResult:
     root = make_root("stalejar")
     sources = root / "java" / "src" / "main" / "java"
     shutil.copytree(ROOT / "java" / "src" / "main" / "java", sources)  # copy2: as datas das fontes são preservadas
-    jar = root / "java" / "target" / "simut-sdk-0.2.2.jar"
+    jar = root / "java" / "target" / "simut-sdk-0.2.3.jar"
     sentinel = root / "java" / "target" / "classes" / "SENTINELA.txt"
     sentinel.parent.mkdir(parents=True)
     sentinel.write_text("saída do java/build_and_test.sh: o start_lab.sh não pode apagar", encoding="utf-8")
@@ -3572,7 +3572,7 @@ def job_buildjar() -> JobResult:
     (java / "src" / "test" / "java").mkdir(parents=True)
     target = java / "target"
     target.mkdir()
-    jar_path = target / "simut-sdk-0.2.2.jar"
+    jar_path = target / "simut-sdk-0.2.3.jar"
     old = b"JAR ANTIGO, INTEIRO\n" * 8192
 
     def build(extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:

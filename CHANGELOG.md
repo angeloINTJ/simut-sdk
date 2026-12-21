@@ -2,7 +2,7 @@
 
 Todas as mudanças relevantes deste repositório são registradas aqui. As versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/): enquanto a versão for 0.x, uma versão menor pode mudar a API, e esta página diz o que muda para quem chama o SDK.
 
-## [Não publicado]
+## [0.2.3] — 2026-12-20
 
 Compatibilidade com o simut-pro **v3.2.4-pro**, de 2026-12-20, além da v3.1.1-pro, da v3.1.0-pro e da v3.0.4-pro (sem mudança na API pública Java; validada no simulador, no E2E local e na bancada física em **Pico W** e **Pico 2 W**).
 
