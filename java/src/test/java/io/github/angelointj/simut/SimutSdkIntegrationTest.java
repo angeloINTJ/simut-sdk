@@ -57,7 +57,7 @@ public final class SimutSdkIntegrationTest {
         testRegistryAndConfigEqualization(baseUri, uid);
         testRegistryCompletionOrderAndClientReplacement(baseUri, uid);
         testNtpNotSyncedAndDryRunSession(baseUri);
-        testV322TrialHoldAndPairedDs18b20CommitRename(baseUri, firmware);
+        testV324TrialHoldAndPairedDs18b20CommitRename(baseUri, firmware);
         System.out.println("ALL JAVA SDK INTEGRATION TESTS PASSED.");
     }
 
@@ -637,7 +637,7 @@ public final class SimutSdkIntegrationTest {
         }
     }
 
-    private static void testV322TrialHoldAndPairedDs18b20CommitRename(URI baseUri, String firmware) throws Exception {
+    private static void testV324TrialHoldAndPairedDs18b20CommitRename(URI baseUri, String firmware) throws Exception {
         resetSim(baseUri);
         // maxBusyRetries=0 so a 503 Retry-After: 60 surfaces immediately instead of sleeping 60 s.
         SimutConfig cfg = new SimutConfig(baseUri, "admin", "admin1234",
@@ -646,7 +646,7 @@ public final class SimutSdkIntegrationTest {
         try (SimutClient client = new SimutClient(cfg)) {
             client.login();
             String payload = "{\"sys\":{\"tz\":-4}}";
-            if (atLeast(firmware, 3, 2, 2)) {
+            if (atLeast(firmware, 3, 2, 4)) {
                 boolean gotBusy = false;
                 try {
                     client.commitAll(payload, false, false, false);
@@ -673,7 +673,7 @@ public final class SimutSdkIntegrationTest {
             CommitResult ren = client.renameSensors(Map.of(0, "Câmara Commit"), true);
             assertTrue(ren.reboot(), "Renaming slot 0 via commit_all must reboot");
             String afterName = client.listSensors().get(0).name();
-            if (atLeast(firmware, 3, 2, 2)) {
+            if (atLeast(firmware, 3, 2, 4)) {
                 assertTrue("Câmara Commit".equals(afterName),
                     firmware + " must keep paired DS18B20 name from commit_all across reboot, got " + afterName);
             } else {

@@ -47,10 +47,10 @@ COMMIT_ENTRY_PERMS = PERM_SYS_CONFIG | PERM_NET_CONFIG | PERM_USER_MGR
 MAX_USERS = 32
 # The firmware versions the simulator reproduces, newest first; the first is the default (--firmware). v3.1.1-pro
 # changed no route, field or answer of the API (its web and API sources are those of v3.1.0-pro, compared on
-# 2026-12-13), so every _since("3.1.0-pro") behaviour holds for it as well. v3.2.2-pro (2026-12-20) adds 503 with
+# 2026-12-13), so every _since("3.1.0-pro") behaviour holds for it as well. v3.2.4-pro (2026-12-20) adds 503 with
 # Retry-After: 60 during post-OTA trial hold on commit_all and syncs paired DS18B20 names into /calib.csv on
 # commit_all slots/calib.
-FIRMWARE_VERSIONS = ("3.2.2-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro")
+FIRMWARE_VERSIONS = ("3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro")
 # v3.1.0-pro: every device carries an account of this name for the company's server, created with this mask (7433,
 # RECOMMENDED_SERVICE_ACCOUNT of the SDK).
 SERVER_ACCOUNT = "server"
@@ -1700,7 +1700,7 @@ class SimutDevice:
         force_reboot = form.get("_reboot") == "1"
         on_copy = dry or no_save
 
-        if not on_copy and self._trial_hold and self._since("3.2.2-pro"):
+        if not on_copy and self._trial_hold and self._since("3.2.4-pro"):
             return json_resp(503, {"error": "Updating — try again shortly."}, {"Retry-After": "60"})
 
         if on_copy and self.env == "air":
@@ -1776,7 +1776,7 @@ class SimutDevice:
             return json_resp(200, resp)
 
         if self._trial_hold:
-            # Pre-v3.2.2-pro refuses the save after validation with 500 instead of 503 Retry-After: 60.
+            # Pre-v3.2.4-pro refuses the save after validation with 500 instead of 503 Retry-After: 60.
             return json_resp(500, {"error": "save failed"})
 
         # Live commit: publish the fully validated working copies atomically. Whatever can still raise (the copy that
@@ -1786,7 +1786,7 @@ class SimutDevice:
         self._cfg = cfg_work
         self._users = users_work
         self._cfg_persisted = flash_image
-        if self._since("3.2.2-pro") and ("slots" in payload or "calib" in payload):
+        if self._since("3.2.4-pro") and ("slots" in payload or "calib" in payload):
             for s in self._cfg["slots"]:
                 if s["a"] and s["t"] == 1 and s["rom"] and s["rom"] != "0000000000000000" and s["rom"] in self._calib_names_by_rom:
                     self._calib_names_by_rom[s["rom"]] = s["name"]

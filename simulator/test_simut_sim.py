@@ -2434,9 +2434,9 @@ class SimutFirmwareVersionTests(unittest.TestCase):
         return self._auth(client, "server", "Plataforma2026")
 
     def test_the_firmware_is_one_of_those_reproduced_and_says_so(self) -> None:
-        self.assertEqual(simut_sim.FIRMWARE_VERSIONS, ("3.2.2-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro"))
-        self.assertEqual(SimutDevice().ver, "3.2.2-pro")
-        for ver in ("3.0.3-pro", "3.2.1-pro", "3.2.3-pro"):
+        self.assertEqual(simut_sim.FIRMWARE_VERSIONS, ("3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro"))
+        self.assertEqual(SimutDevice().ver, "3.2.4-pro")
+        for ver in ("3.0.3-pro", "3.2.3-pro", "3.2.5-pro"):
             with self.assertRaises(ValueError):
                 SimutDevice(ver=ver)
         for ver in simut_sim.FIRMWARE_VERSIONS:
@@ -2826,18 +2826,18 @@ class SimutFirmwareV311Tests(SimutFirmwareVersionTests):
     V310 = "3.1.1-pro"
 
 
-class SimutFirmwareV322Tests(SimutFirmwareVersionTests):
-    """v3.2.2-pro keeps every v3.1.0-pro behaviour and adds 503 Retry-After: 60 during post-OTA trial hold on
+class SimutFirmwareV324Tests(SimutFirmwareVersionTests):
+    """v3.2.4-pro keeps every v3.1.0-pro behaviour and adds 503 Retry-After: 60 during post-OTA trial hold on
     commit_all plus /calib.csv persistence for paired DS18B20 sensors on commit_all slots/calib."""
 
-    V310 = "3.2.2-pro"
+    V310 = "3.2.4-pro"
 
-    def test_v322_trial_hold_returns_503_with_retry_after_60_while_dry_and_older_differ(self) -> None:
+    def test_v324_trial_hold_returns_503_with_retry_after_60_while_dry_and_older_differ(self) -> None:
         doc = yaml.safe_load((ROOT / "openapi" / "simut-api.yaml").read_text(encoding="utf-8"))
         err_validator = build_validator(doc, "ErrorResponse")
 
-        # On 3.2.2-pro: trial hold refuses live commit_all with 503 + Retry-After: 60, keeps _dry/_nosave working.
-        dev, client = self._start("3.2.2-pro")
+        # On 3.2.4-pro: trial hold refuses live commit_all with 503 + Retry-After: 60, keeps _dry/_nosave working.
+        dev, client = self._start("3.2.4-pro")
         auth = self._auth(client, "admin", "admin1234")
         self.assertEqual(client.get_json("/_sim/state")[2]["trial_hold"], False)
 
@@ -2887,9 +2887,9 @@ class SimutFirmwareV322Tests(SimutFirmwareVersionTests):
             time.sleep(0.02)
         self.fail("simulator stayed in reboot state")
 
-    def test_v322_commit_all_slots_persists_paired_ds18b20_name_across_reboot(self) -> None:
-        # On 3.2.2-pro: renaming paired DS18B20 slot 0 via commit_all slots updates _calib_names_by_rom and survives reboot.
-        dev, client = self._start("3.2.2-pro")
+    def test_v324_commit_all_slots_persists_paired_ds18b20_name_across_reboot(self) -> None:
+        # On 3.2.4-pro: renaming paired DS18B20 slot 0 via commit_all slots updates _calib_names_by_rom and survives reboot.
+        dev, client = self._start("3.2.4-pro")
         auth = self._auth(client, "admin", "admin1234")
         payload = json.dumps({"slots": {"s": [{"i": 0, "name": "Câmara Commit"}]}})
         st, _, res = client.post_form("/api/commit_all", {"_payload": payload}, auth)

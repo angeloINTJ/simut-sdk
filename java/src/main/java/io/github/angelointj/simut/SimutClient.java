@@ -73,7 +73,7 @@ public final class SimutClient implements AutoCloseable {
     public static final int MAINT_MAX_SEC = 30 * 24 * 3600;
 
     /**
-     * Upper bound for a {@code Retry-After} the client sleeps on. Firmware values are 1, 3, 5 or (from v3.2.2-pro,
+     * Upper bound for a {@code Retry-After} the client sleeps on. Firmware values are 1, 3, 5 or (from v3.2.4-pro,
      * during post-OTA trial hold on Pico 2 W) 60 s; a larger one (a proxy, a hostile device) would park the calling
      * thread, with the device lock held, for as long as it says.
      */
@@ -884,7 +884,7 @@ public final class SimutClient implements AutoCloseable {
     /**
      * Renames one or more sensor slots via {@code POST /api/commit_all} ({@code slots}) without touching {@code hwId}.
      * Note: changing sensor names via {@code slots} reboots the device. On firmware v3.0.4-pro through v3.1.1-pro,
-     * paired DS18B20 sensors reload their {@code friendlyName} from {@code /calib.csv} on boot; from v3.2.2-pro on,
+     * paired DS18B20 sensors reload their {@code friendlyName} from {@code /calib.csv} on boot; from v3.2.4-pro on,
      * {@code commit_all} ({@code slots}) also updates {@code /calib.csv} (still rebooting). Use
      * {@link #renameSensorsLive(Map)} ({@code POST /api/calib}, {@code PERM_CALIB}) to rename live without rebooting
      * and persist across reboots on all supported versions.
@@ -1434,7 +1434,7 @@ public final class SimutClient implements AutoCloseable {
     }
 
     /**
-     * The firmware marks every transient 503 ("Display in use" and, from v3.2.2-pro during post-OTA trial hold on
+     * The firmware marks every transient 503 ("Display in use" and, from v3.2.4-pro during post-OTA trial hold on
      * Pico 2 W, "Updating — try again shortly." with {@code Retry-After: 60}) with {@code Retry-After}. A 503 without it
      * reports a lasting condition (for example "NTP not synced" on {@code /api/calib}): retrying it only holds the
      * device lock for {@code maxBusyRetries * 5 s} and then misreports it as busy.

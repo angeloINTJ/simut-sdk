@@ -106,7 +106,7 @@ PY_PROBE
     SIM_PID=""
 }
 
-run_integration "3.2.2-pro" "SIMU000000000001"
+run_integration "3.2.4-pro" "SIMU000000000001"
 run_integration "3.1.1-pro" "SIMU000000000004"
 run_integration "3.1.0-pro" "SIMU000000000003"
 run_integration "3.0.4-pro" "SIMU000000000002"
