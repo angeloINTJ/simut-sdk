@@ -4,7 +4,7 @@ Todas as mudanças relevantes deste repositório são registradas aqui. As vers�
 
 ## [Não publicado]
 
-Compatibilidade com o simut-pro **v3.2.4-pro**, de 2026-12-20, além da v3.1.1-pro, da v3.1.0-pro e da v3.0.4-pro (sem mudança na API pública Java; validada no simulador, no E2E local e na bancada física em **Pico W**).
+Compatibilidade com o simut-pro **v3.2.4-pro**, de 2026-12-20, além da v3.1.1-pro, da v3.1.0-pro e da v3.0.4-pro (sem mudança na API pública Java; validada no simulador, no E2E local e na bancada física em **Pico W** e **Pico 2 W**).
 
 ### Contrato OpenAPI e Javadoc
 - **Janela de teste pós-OTA em `POST /api/commit_all` (`v3.2.4-pro`):** documentado o `503 {"error":"Updating — try again shortly."}` com `Retry-After: 60` enquanto a gravação está retida no Pico 2 W (antes respondia `500 {"error":"save failed"}`; `_dry=1` e `_nosave=1` seguem permitidos). Atualizados `openapi/simut-api.yaml`, `openapi/README.md`, `tools/test_openapi_prose.py` e o Javadoc de `SimutClient` (`MAX_RETRY_AFTER_SEC` e `isTransientBusy`).
