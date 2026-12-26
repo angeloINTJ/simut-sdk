@@ -85,17 +85,17 @@ Fica com quem o adota, e o [README dele](examples/tomcat11-postgresql/README.md#
 
 ## Conferir o que você baixou
 
-Cada JAR de uma versão, no Maven Central e na [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases), vem assinado pela chave de release do projeto:
+Cada JAR de uma versão, no Maven Central e na [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases), vem assinado pela chave de release do projeto (a partir da `0.3.0`; as versões `0.1.0`–`0.2.3` foram assinadas pela chave anterior `7B15 AC1A 4822 C9CE 9370  FA39 DA33 3BAE BAC5 64BA`):
 
-- **Impressão digital:** `7B15 AC1A 4822 C9CE 9370  FA39 DA33 3BAE BAC5 64BA`
-- **Chave:** RSA de 4096 bits, só de assinatura, criada em 2026-12-10 e válida até 2028-12-09.
+- **Impressão digital:** `BC90 6851 3764 02F3 4A1A  86C6 58F2 5D08 C453 4CE3`
+- **Chave:** RSA de 4096 bits, só de assinatura, criada em 2026-12-26 e válida até 2028-12-25.
 - **Identidade:** `Ângelo Moisés Alves <117550822+angeloINTJ@users.noreply.github.com>`
 - **Servidores de chaves:** `keyserver.ubuntu.com` e `keys.openpgp.org`. O segundo guarda a chave sem nome e sem e-mail, porque só publica a identidade depois de confirmar o e-mail.
 
 Na pasta com os arquivos baixados da release:
 
 ```bash
-gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys 7B15AC1A4822C9CE9370FA39DA333BAEBAC564BA
+gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys BC906851376402F34A1A86C658F25D08C4534CE3
 gpg --verify simut-sdk-0.3.0.jar.asc simut-sdk-0.3.0.jar
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify simut-sdk-0.3.0.jar --repo angeloINTJ/simut-sdk \
@@ -104,7 +104,7 @@ gh attestation verify simut-sdk-0.3.0.jar --repo angeloINTJ/simut-sdk \
 
 - **`gpg --verify`:** tem de dizer `Good signature` e mostrar a impressão digital acima. O aviso de que a chave não está certificada por uma assinatura confiável só quer dizer que você não a assinou no seu chaveiro: quem prova a origem é a impressão digital.
 - **`sha256sum`:** tem de dizer `OK` em cada arquivo baixado.
-- **`gh attestation verify`:** tem de terminar em `Verification succeeded!`. Ele confere a atestação de procedência que o workflow de release gravou para o SHA-256 do JAR: a assinatura, o repositório e, com o `--signer-workflow`, o próprio workflow. Só com o `--repo`, a atestação de qualquer workflow deste repositório passaria. O comando existe a partir do `gh` 2.49.0.
+- **`gh attestation verify`:** tem de terminar em `Verification succeeded!` nas releases publicadas pelo workflow `release.yml`. Ele confere a atestação de procedência que o workflow de release gravou para o SHA-256 do JAR: a assinatura, o repositório e, com o `--signer-workflow`, o próprio workflow. Só com o `--repo`, a atestação de qualquer workflow deste repositório passaria. O comando existe a partir do `gh` 2.49.0. *(Releases publicadas localmente, sem rodar o GitHub Actions, trazem as assinaturas GPG e o `SHA256SUMS`, mas não a atestação SLSA do `release.yml`.)*
 
 No Maven Central, cada arquivo, o pom também, tem o seu `.asc` ao lado, conferido pela mesma chave.
 
