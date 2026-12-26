@@ -245,5 +245,41 @@ class V324ProseTests(unittest.TestCase):
         self.assertIn("Updating — try again shortly.", readme)
 
 
+class V326ProseTests(unittest.TestCase):
+    """Prose changes introduced by firmware v3.2.5-pro and v3.2.6-pro that the schema validator does not derive."""
+
+    def test_info_mentions_v325_and_v326_pro(self) -> None:
+        desc = str(load_spec()["info"]["description"])
+        self.assertIn("v3.2.5-pro", desc)
+        self.assertIn("v3.2.6-pro", desc)
+        self.assertIn("tot", desc)
+
+    def test_status_documents_sensor_query_and_mcu_temp(self) -> None:
+        spec = load_spec()
+        status_get = spec["paths"]["/api/status"]["get"]
+        self.assertIn("?sensor=", str(status_get["description"]))
+        self.assertIn("v3.2.5-pro", str(status_get["description"]))
+        self.assertIn("mcut", spec["components"]["schemas"]["StatusResponse"]["properties"]["sys"]["properties"])
+        self.assertIn("tmn", spec["components"]["schemas"]["StatusResponse"]["properties"]["metr"]["properties"])
+        self.assertIn("tmx", spec["components"]["schemas"]["StatusResponse"]["properties"]["metr"]["properties"])
+
+    def test_action_503_documents_low_rssi_without_retry_after(self) -> None:
+        resp = load_spec()["paths"]["/api/action"]["post"]["responses"]["503"]
+        desc = str(resp["description"])
+        for needle in ("v3.2.5-pro", "low_rssi", "-88 dBm"):
+            self.assertIn(needle, desc)
+        self.assertIn("lowRssi", resp["content"]["application/json"]["examples"])
+        self.assertEqual(
+            resp["content"]["application/json"]["examples"]["lowRssi"]["value"],
+            {"ok": False, "error": "low_rssi", "rssi": -92, "min": -88},
+        )
+        self.assertIn("low_rssi", str(resp["headers"]["Retry-After"]["description"]))
+
+    def test_openapi_readme_documents_v326_pro(self) -> None:
+        readme = (ROOT / "openapi" / "README.md").read_text(encoding="utf-8")
+        for needle in ("v3.2.6-pro", "v3.2.5-pro", "low_rssi", "mcut", "?sensor="):
+            self.assertIn(needle, readme)
+
+
 if __name__ == "__main__":
     unittest.main()

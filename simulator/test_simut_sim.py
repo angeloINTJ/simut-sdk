@@ -2434,9 +2434,9 @@ class SimutFirmwareVersionTests(unittest.TestCase):
         return self._auth(client, "server", "Plataforma2026")
 
     def test_the_firmware_is_one_of_those_reproduced_and_says_so(self) -> None:
-        self.assertEqual(simut_sim.FIRMWARE_VERSIONS, ("3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro"))
-        self.assertEqual(SimutDevice().ver, "3.2.4-pro")
-        for ver in ("3.0.3-pro", "3.2.3-pro", "3.2.5-pro"):
+        self.assertEqual(simut_sim.FIRMWARE_VERSIONS, ("3.2.6-pro", "3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro"))
+        self.assertEqual(SimutDevice().ver, "3.2.6-pro")
+        for ver in ("3.0.3-pro", "3.2.3-pro", "3.2.7-pro"):
             with self.assertRaises(ValueError):
                 SimutDevice(ver=ver)
         for ver in simut_sim.FIRMWARE_VERSIONS:
@@ -2912,6 +2912,100 @@ class SimutFirmwareV324Tests(SimutFirmwareVersionTests):
         st, _, old_sensors = old_client.get_json("/api/sensors", old_auth)
         self.assertEqual(st, 200)
         self.assertEqual(old_sensors["slots"][0]["name"], "Câmara 1")
+
+
+class SimutFirmwareV326Tests(SimutFirmwareV324Tests):
+    """v3.2.6-pro keeps every v3.2.4-pro behaviour and adds GET /api/status?sensor=<slot> (tot fixed for all
+    sensor families), sys.mcut / metr.tmn / metr.tmx, and POST /api/action?op=tel_sync 503 low_rssi below -88 dBm."""
+
+    V310 = "3.2.6-pro"
+
+    def test_v326_status_mcu_temp_and_sensor_detail_match_openapi(self) -> None:
+        doc = yaml.safe_load((ROOT / "openapi" / "simut-api.yaml").read_text(encoding="utf-8"))
+        status_v = build_validator(doc, "StatusResponse")
+        detail_v = build_validator(doc, "SensorDetailResponse")
+        union_v = build_validator(doc, "StatusOrSensorDetailResponse")
+
+        _, client = self._start("3.2.6-pro")
+        auth = self._auth(client, "admin", "admin1234")
+        st, _, status = client.get_json("/api/status", auth)
+        self.assertEqual(st, 200)
+        status_v.validate(status)
+        union_v.validate(status)
+        self.assertIn("mcut", status["sys"])
+        self.assertIn("tmn", status["metr"])
+        self.assertIn("tmx", status["metr"])
+
+        # Both DS18B20 (slot 0) and non-DS18B20 DHT22 (slot 1) report tot > 0 on v3.2.6-pro.
+        for slot, expected_type in ((0, "DS18B20"), (1, "DHT22")):
+            st, _, detail = client.get_json(f"/api/status?sensor={slot}", auth)
+            self.assertEqual(st, 200)
+            detail_v.validate(detail)
+            union_v.validate(detail)
+            self.assertEqual(detail["slot"], slot)
+            self.assertEqual(detail["type"], expected_type)
+            self.assertGreater(detail["tot"], 0)
+
+        # Inactive slot -> 404; invalid slot forms -> 400.
+        st, _, err = client.get_json("/api/status?sensor=15", auth)
+        self.assertEqual((st, err), (404, {"error": "Sensor not active"}))
+        for bad in ("", "-1", "16", "1_0", "abc"):
+            st, _, err = client.get_json(f"/api/status?sensor={bad}", auth)
+            self.assertEqual((st, err), (400, {"error": "Invalid sensor slot"}), f"sensor={bad!r}")
+
+        # Forced password change barrier returns 409 before sensor detail handling.
+        st, _, created = client.post_form(
+            "/api/commit_all",
+            {"_payload": json.dumps({"users": {"actions": [{"type": "add", "name": "tmpdash", "perms": 1}]}})},
+            auth,
+        )
+        self.assertEqual(st, 200)
+        tmp_auth = self._auth(client, "tmpdash", created["creds"][0]["p"])
+        st, _, barrier = client.get_json("/api/status?sensor=0", tmp_auth)
+        self.assertEqual((st, barrier), (409, {"error": "Password change required", "next": "/api/force_chpass"}))
+
+        # On 3.2.4-pro: mcut/tmn/tmx are absent and ?sensor= is ignored.
+        _, old_client = self._start("3.2.4-pro")
+        old_auth = self._auth(old_client, "admin", "admin1234")
+        st, _, old_status = old_client.get_json("/api/status?sensor=0", old_auth)
+        self.assertEqual(st, 200)
+        status_v.validate(old_status)
+        self.assertNotIn("mcut", old_status["sys"])
+        self.assertNotIn("tmn", old_status["metr"])
+        self.assertNotIn("tmx", old_status["metr"])
+
+    def test_v326_tel_sync_low_rssi_returns_503_without_retry_after(self) -> None:
+        doc = yaml.safe_load((ROOT / "openapi" / "simut-api.yaml").read_text(encoding="utf-8"))
+        unavail_v = build_validator(doc, "ActionUnavailableError")
+
+        _, client = self._start("3.2.6-pro")
+        auth = self._auth(client, "admin", "admin1234")
+        self.assertEqual(client.get_json("/_sim/state")[2]["rssi"], -55)
+        self.assertEqual(client.post_form("/_sim/rssi?dbm=1", {})[0], 400)
+        self.assertEqual(client.post_form("/_sim/rssi?dbm=-128", {})[0], 400)
+        self.assertEqual(client.post_form("/_sim/rssi?dbm=bad", {})[0], 400)
+
+        # Boundary -88 dBm is still healthy.
+        self.assertEqual(client.post_form("/_sim/rssi?dbm=-88", {})[0], 200)
+        self.assertEqual(client.get_json("/api/status", auth)[2]["sys"]["rssi"], -88)
+        self.assertEqual(client.post_form("/api/action?op=tel_sync", {}, auth)[0], 200)
+
+        # Below -88 dBm -> 503 low_rssi without Retry-After.
+        self.assertEqual(client.post_form("/_sim/rssi?dbm=-89", {})[0], 200)
+        st, hdrs, err = client.post_form("/api/action?op=tel_sync", {}, auth)
+        self.assertEqual((st, hdrs.get("retry-after")), (503, None))
+        self.assertEqual(err, {"ok": False, "error": "low_rssi", "rssi": -89, "min": -88})
+        unavail_v.validate(err)
+
+        # Reset restores default RSSI (-55).
+        self.assertEqual(client.post_form("/_sim/reset", {})[0], 200)
+        self.assertEqual(client.get_json("/_sim/state")[2]["rssi"], -55)
+
+        # On 3.2.4-pro: tel_sync ignores -89 dBm and answers 200.
+        _, old_client = self._start("3.2.4-pro")
+        old_auth = self._auth(old_client, "admin", "admin1234")
+        self.assertEqual(old_client.post_form("/_sim/rssi?dbm=-89", {})[0], 200)
+        self.assertEqual(old_client.post_form("/api/action?op=tel_sync", {}, old_auth)[0], 200)
 
 
 if __name__ == "__main__":

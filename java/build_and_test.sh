@@ -6,7 +6,7 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 TARGET_DIR="${SCRIPT_DIR}/target"
 CLASSES_DIR="${TARGET_DIR}/classes"
 TEST_CLASSES_DIR="${TARGET_DIR}/test-classes"
-JAR_PATH="${TARGET_DIR}/simut-sdk-0.2.3.jar"
+JAR_PATH="${TARGET_DIR}/simut-sdk-0.3.0.jar"
 
 JAVAC_BIN="${JAVAC_BIN:-$(command -v javac)}"
 JAR_BIN="${JAR_BIN:-$(command -v jar)}"
@@ -106,7 +106,8 @@ PY_PROBE
     SIM_PID=""
 }
 
-run_integration "3.2.4-pro" "SIMU000000000001"
+run_integration "3.2.6-pro" "SIMU000000000001"
+run_integration "3.2.4-pro" "SIMU000000000005"
 run_integration "3.1.1-pro" "SIMU000000000004"
 run_integration "3.1.0-pro" "SIMU000000000003"
 run_integration "3.0.4-pro" "SIMU000000000002"

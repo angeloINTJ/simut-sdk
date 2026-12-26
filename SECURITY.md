@@ -96,9 +96,9 @@ Na pasta com os arquivos baixados da release:
 
 ```bash
 gpg --keyserver hkps://keyserver.ubuntu.com --recv-keys 7B15AC1A4822C9CE9370FA39DA333BAEBAC564BA
-gpg --verify simut-sdk-0.2.3.jar.asc simut-sdk-0.2.3.jar
+gpg --verify simut-sdk-0.3.0.jar.asc simut-sdk-0.3.0.jar
 sha256sum --check --ignore-missing SHA256SUMS
-gh attestation verify simut-sdk-0.2.3.jar --repo angeloINTJ/simut-sdk \
+gh attestation verify simut-sdk-0.3.0.jar --repo angeloINTJ/simut-sdk \
   --signer-workflow angeloINTJ/simut-sdk/.github/workflows/release.yml
 ```
 

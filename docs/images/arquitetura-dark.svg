@@ -34,7 +34,7 @@
 <text class="dg-n dg-c2" x="364" y="320"><tspan class="dg-m">/simut/api/devices/*</tspan></text>
 <polyline class="dg-fio" points="320,324 352,324" marker-end="url(#arquitetura-ponta)"/>
 <rect class="dg-caixa" x="32.5" y="388.5" width="479" height="143" rx="6"/>
-<text class="dg-t dg-b" x="44" y="408">simut-sdk 0.2.3</text>
+<text class="dg-t dg-b" x="44" y="408">simut-sdk 0.3.0</text>
 <rect class="dg-caixa-2" x="48.5" y="420.5" width="447" height="95" rx="6"/>
 <text class="dg-t dg-b" x="60" y="440"><tspan class="dg-m">SimutClientRegistry</tspan></text>
 <text class="dg-n dg-c2" x="60" y="456">um <tspan class="dg-m">SimutClient</tspan> por aparelho, criado pelo <tspan class="dg-m">SimutBootstrap</tspan></text>

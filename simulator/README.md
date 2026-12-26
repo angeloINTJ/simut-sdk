@@ -1,6 +1,6 @@
 # Simulador Local do SIMUT
 
-Simulador HTTP em memória (Python 3 puro, sem dependências externas) que reproduz o comportamento do firmware simut-pro **v3.2.4-pro**, por padrão, da **v3.1.1-pro**, com `--firmware 3.1.1-pro`, da **v3.1.0-pro**, com `--firmware 3.1.0-pro`, ou da **v3.0.4-pro**, a primeira versão suportada, com `--firmware 3.0.4-pro`. A v3.1.1-pro não mudou nenhuma rota, campo ou resposta da API, e o simulador a reproduz como a v3.1.0-pro. Serve para desenvolvimento e testes automatizados (inclusive JUnit 5 / Tomcat 11) **sem depender de hardware na bancada**. Ele se apresenta como a versão escolhida (`sys.ver` em `/api/status`, `version` em `/api/perms` e o cabeçalho `X-SIMUT-Ver` dos webhooks). O que muda entre as versões está em [O que a v3.2.4-pro muda](#o-que-a-v324-pro-muda) e [O que a v3.1.0-pro muda](#o-que-a-v310-pro-muda), e onde ele difere da placa, em [Divergências conhecidas do firmware](#divergências-conhecidas-do-firmware).
+Simulador HTTP em memória (Python 3 puro, sem dependências externas) que reproduz o comportamento do firmware simut-pro **v3.2.6-pro**, por padrão, da **v3.2.4-pro**, com `--firmware 3.2.4-pro`, da **v3.1.1-pro**, com `--firmware 3.1.1-pro`, da **v3.1.0-pro**, com `--firmware 3.1.0-pro`, ou da **v3.0.4-pro**, a primeira versão suportada, com `--firmware 3.0.4-pro`. A v3.1.1-pro não mudou nenhuma rota, campo ou resposta da API, e o simulador a reproduz como a v3.1.0-pro. Serve para desenvolvimento e testes automatizados (inclusive JUnit 5 / Tomcat 11) **sem depender de hardware na bancada**. Ele se apresenta como a versão escolhida (`sys.ver` em `/api/status`, `version` em `/api/perms` e o cabeçalho `X-SIMUT-Ver` dos webhooks). O que muda entre as versões está em [O que a v3.2.6-pro muda](#o-que-a-v326-pro-muda), [O que a v3.2.4-pro muda](#o-que-a-v324-pro-muda) e [O que a v3.1.0-pro muda](#o-que-a-v310-pro-muda), e onde ele difere da placa, em [Divergências conhecidas do firmware](#divergências-conhecidas-do-firmware).
 
 ## Como rodar
 
@@ -16,7 +16,7 @@ python3 simulator/simut_sim.py --port 18080
 docker compose -f simulator/docker-compose.yml up --build
 ```
 
-Sobe `simut-1` em `http://localhost:18081` (`SIMU000000000001`, firmware v3.2.4-pro) e `simut-2` em `http://localhost:18082` (`SIMU000000000002`, firmware v3.0.4-pro), para testar o backend com as duas versões ao mesmo tempo. As portas são publicadas apenas em `127.0.0.1` e o contêiner roda como usuário sem privilégios (`simut`), pois as senhas padrão e as rotas `/_sim/*` não devem ficar expostas na LAN.
+Sobe `simut-1` em `http://localhost:18081` (`SIMU000000000001`, firmware v3.2.6-pro) e `simut-2` em `http://localhost:18082` (`SIMU000000000002`, firmware v3.0.4-pro), para testar o backend com as duas versões ao mesmo tempo. As portas são publicadas apenas em `127.0.0.1` e o contêiner roda como usuário sem privilégios (`simut`), pois as senhas padrão e as rotas `/_sim/*` não devem ficar expostas na LAN.
 
 ## Contas padrão
 
@@ -51,7 +51,7 @@ Para usar a `server`, entre como `admin` e mande `{"users":{"actions":[{"type":"
 | `--cors-origin` | `SIMUT_CORS_ORIGIN` | — | Origem CORS permitida |
 | `--admin-pass` | `SIMUT_ADMIN_PASS` | `admin1234` | Senha inicial do `admin` |
 | `--service-pass` | `SIMUT_SERVICE_PASS` | `servidor1234` | Senha inicial do `servidor` |
-| `--firmware` | `SIMUT_FIRMWARE` | `3.2.4-pro` | A versão que o simulador reproduz: `3.2.4-pro`, `3.1.1-pro`, `3.1.0-pro` ou `3.0.4-pro` |
+| `--firmware` | `SIMUT_FIRMWARE` | `3.2.6-pro` | A versão que o simulador reproduz: `3.2.6-pro`, `3.2.4-pro`, `3.1.1-pro`, `3.1.0-pro` ou `3.0.4-pro` |
 | `--quiet` | — | desligada | Flag booleana (sem valor): suprime o log de requisições HTTP no stderr/stdout |
 
 ## Endpoints de teste e injeção de falha (`/_sim/*`)
@@ -81,9 +81,18 @@ O que o `POST /_sim/panel_edit` leva o backend a fazer: o `X-SIMUT-Cfg` muda, o 
   {"slot": 0, "temp": [3.0, 7.0], "maint": 600, "user": "pjoao"}
   ```
   `slot` é um inteiro JSON (`true` não é o slot 1) e `active`, quando vem, um booleano JSON (`"false"` e `0` não valem); um campo inválido dá `400` e nada é editado. O webhook leva o lote como um array JSON solto de objetos, com a identidade nos cabeçalhos `X-SIMUT-*`, como a placa em modo JSON (`TelemetryManager.cpp`).
-- **`GET /_sim/state`** — Inspeciona `{uid, firmware, cfg, sessions, rebooting, touch_active, trial_hold, logins}`. `logins` conta os logins bem-sucedidos em `/api/login` desde o último reset (login recusado e `login_chpass` não contam), para provar quantos logins um cliente fez.
+- **`GET /_sim/state`** — Inspeciona `{uid, firmware, cfg, sessions, rebooting, touch_active, trial_hold, rssi, logins}`. `logins` conta os logins bem-sucedidos em `/api/login` desde o último reset (login recusado e `login_chpass` não contam), para provar quantos logins um cliente fez.
 - **`POST /_sim/trial_hold?active=0|1`** — Simula a janela de teste pós-OTA no Pico 2 W (gravação retida até a atualização ser confirmada). Com `1`, um `POST /api/commit_all` sem `_dry=1` nem `_nosave=1` responde `503 {"error":"Updating — try again shortly."}` com `Retry-After: 60` na `v3.2.4-pro` e `500 {"error":"save failed"}` nas versões anteriores. Qualquer outro valor responde `400`, e `POST /_sim/reset` desliga a retenção.
+- **`POST /_sim/rssi?dbm=<int>`** — Define o RSSI simulado (`-127..0`, padrão `-55`; restaurado em `POST /_sim/reset`). Na `v3.2.6-pro`, valores abaixo de `-88` fazem `POST /api/action?op=tel_sync` responder `503 {"ok":false,"error":"low_rssi","rssi":<int>,"min":-88}` sem `Retry-After`. Qualquer valor inválido responde `400`.
 - **`POST /_sim/ntp?synced=0|1`** — Liga (`1`) ou desliga (`0`) o relógio sincronizado. Com `0`, `/api/calib` responde `503 {"error":"NTP not synced"}` e o campo `ntp` de `/api/status` e de `/api/perms` vira `0`. Qualquer outro valor responde `400`, e `POST /_sim/reset` volta para sincronizado. A flag de configuração `ntp_enabled` de `/api/config` é outra coisa: o simulador só a ecoa.
+
+## O que a v3.2.6-pro muda
+
+Inclui tudo o que entrou na `v3.2.5-pro` e corrige a contagem de `tot` para todas as famílias de sensores. Tudo o que as seções `v3.2.4-pro` e `v3.1.0-pro` abaixo listam continua valendo.
+
+- **`GET /api/status?sensor=<slot>`:** novo parâmetro de query (`0..15`, inteiro estrito ASCII) que devolve os detalhes do sensor (`SensorDetailResponse`), `400 {"error":"Invalid sensor slot"}` ou `404 {"error":"Sensor not active"}`, com `tot` contabilizado em todas as famílias (`DS18B20`, `DHT22`, `BME280` e `BMP280`). Nas versões anteriores à `v3.2.5-pro`, `?sensor=` é ignorado.
+- **Temperatura interna da MCU em `GET /api/status`:** novos campos `sys.mcut`, `metr.tmn` e `metr.tmx` (em °C). Ausentes nas versões anteriores.
+- **`POST /api/action?op=tel_sync` com RSSI baixo:** abaixo de `-88 dBm`, responde `503 {"ok":false,"error":"low_rssi","rssi":<int>,"min":-88}` sem `Retry-After`. Use `POST /_sim/rssi?dbm=-89` para exercitar esse estado.
 
 ## O que a v3.2.4-pro muda
 

@@ -15,6 +15,10 @@ import io.github.angelointj.simut.model.DeviceStatus;
 import io.github.angelointj.simut.model.DeviceStatus.LiveReading;
 import io.github.angelointj.simut.model.PinPolicy;
 import io.github.angelointj.simut.model.ScanFoundSensor;
+import io.github.angelointj.simut.model.SensorDetail;
+import io.github.angelointj.simut.model.SensorDetail.CalibrationPoint;
+import io.github.angelointj.simut.model.SensorDetail.ChannelDetail;
+import io.github.angelointj.simut.model.SensorDetail.PinAssignment;
 import io.github.angelointj.simut.model.SimutConfig;
 import io.github.angelointj.simut.model.SimutSensor;
 import io.github.angelointj.simut.model.SimutUser;
@@ -726,8 +730,111 @@ public final class SimutClient implements AutoCloseable {
             asLong(sys.get("uptime")),
             asInt(sys.get("pending")),
             asInt(sys.get("ntp")) == 1,
-            Collections.unmodifiableList(readings)
+            Collections.unmodifiableList(readings),
+            sys.containsKey("mcut") && sys.get("mcut") != null ? asDouble(sys.get("mcut")) : null
         );
+    }
+
+    /**
+     * Reads detailed identity, pinout, diagnostic, calibration, and channel data for a single active sensor slot
+     * via {@code GET /api/status?sensor=<slot>} (firmware {@code v3.2.5-pro} and newer; {@link SensorDetail#totalReadings()}
+     * counts successful readings for every sensor family starting in {@code v3.2.6-pro}).
+     *
+     * <p>Firmware older than {@code v3.2.5-pro} ignores the {@code sensor} query parameter and returns the normal
+     * device status snapshot; in that case this method throws {@link SimutException} with a clear message.
+     *
+     * @param slot the sensor slot index ({@code 0..15})
+     * @return the detailed sensor status
+     * @throws IllegalArgumentException if {@code slot} is outside {@code 0..15}; nothing is sent
+     * @throws SimutApiException with status 400 or 404 when the device rejects the slot or it is inactive
+     * @throws SimutException if the device firmware is older than {@code v3.2.5-pro}, the answer is malformed,
+     *     the request fails, or the client is closed
+     */
+    public SensorDetail getSensorDetail(int slot) {
+        requireSlot(slot);
+        HttpResponse<String> resp = executeAuthenticated("GET", "/api/status?sensor=" + slot, null, false);
+        if (resp.statusCode() != 200) {
+            throw toApiException(resp);
+        }
+        Map<String, Object> root = SimutJson.parseObject(resp.body());
+        if (!root.containsKey("ch") && root.containsKey("sys") && root.containsKey("sensors")) {
+            throw new SimutException("GET /api/status?sensor=" + slot
+                + " is not supported by this device firmware (requires simut-pro v3.2.5-pro or newer)");
+        }
+        List<PinAssignment> pins = new ArrayList<>();
+        for (Object pObj : requireArray(root, "pins")) {
+            Map<String, Object> pm = asMap(pObj);
+            pins.add(new PinAssignment(asStr(pm.get("l")), requireInt(pm, "g")));
+        }
+        List<ChannelDetail> channels = new ArrayList<>();
+        for (Object cObj : requireArray(root, "ch")) {
+            Map<String, Object> cm = asMap(cObj);
+            List<CalibrationPoint> points = new ArrayList<>();
+            for (Object ptObj : asList(cm.get("pts"))) {
+                List<Object> pair = asList(ptObj);
+                if (pair.size() != 2) {
+                    throw new SimutException("Malformed SIMUT response: expected [raw, ref] calibration point of length 2, got " + pair.size());
+                }
+                points.add(new CalibrationPoint(asDouble(pair.get(0)), asDouble(pair.get(1))));
+            }
+            Object rawVal = cm.get("val");
+            Object rawUnk = cm.get("raw");
+            channels.add(new ChannelDetail(
+                asStr(cm.get("k")),
+                asStr(cm.get("i18n")),
+                asStr(cm.get("u")),
+                asInt(cm.get("dec")),
+                rawVal == null ? null : asDouble(rawVal),
+                rawUnk == null ? null : asDouble(rawUnk),
+                asDouble(cm.get("min")),
+                asDouble(cm.get("max")),
+                asDouble(cm.get("off")),
+                asStr(cm.get("cm")),
+                points
+            ));
+        }
+        return new SensorDetail(
+            requireInt(root, "slot"),
+            asStr(root.get("name")),
+            asStr(root.get("id")),
+            asStr(root.get("type")),
+            asStr(root.get("rom")),
+            asLong(root.get("pe")),
+            asInt(root.get("ds_res")),
+            asStr(root.get("i2c")),
+            pins,
+            asInt(root.get("err")) == 1,
+            asInt(root.get("mis")) == 1,
+            asLong(root.get("tot")),
+            asInt(root.get("cerr")),
+            asInt(root.get("cok")),
+            asInt(root.get("buf")),
+            asInt(root.get("win")),
+            asLong(root.get("int_ms")),
+            asLong(root.get("samp_ms")),
+            asInt(root.get("hist_min")),
+            asLong(root.get("age_ms")),
+            asInt(root.get("al")) == 1,
+            channels
+        );
+    }
+
+    /**
+     * Triggers an immediate telemetry upload via {@code POST /api/action?op=tel_sync}.
+     *
+     * <p>Starting in firmware {@code v3.2.5-pro}, when Wi-Fi is connected below the {@code -88 dBm} RSSI floor the
+     * device answers {@code 503} without {@code Retry-After}
+     * ({@code {"ok":false,"error":"low_rssi","rssi":...,"min":-88}}). Because there is no {@code Retry-After} header,
+     * this method fails immediately with {@link SimutApiException} (status {@code 503}) instead of retrying.
+     *
+     * @throws SimutApiException when the device rejects the request (for example 503 {@code low_rssi} or {@code unavailable})
+     * @throws SimutException if the request fails, the device answers with another error, or the client is closed
+     */
+    public void triggerTelemetrySync() {
+        HttpResponse<String> resp = executeAuthenticated("POST", "/api/action?op=tel_sync", Collections.emptyMap(), false);
+        if (resp.statusCode() != 200) {
+            throw toApiException(resp);
+        }
     }
 
     /**
@@ -1436,8 +1543,9 @@ public final class SimutClient implements AutoCloseable {
     /**
      * The firmware marks every transient 503 ("Display in use" and, from v3.2.4-pro during post-OTA trial hold on
      * Pico 2 W, "Updating — try again shortly." with {@code Retry-After: 60}) with {@code Retry-After}. A 503 without it
-     * reports a lasting condition (for example "NTP not synced" on {@code /api/calib}): retrying it only holds the
-     * device lock for {@code maxBusyRetries * 5 s} and then misreports it as busy.
+     * reports a lasting condition (for example "NTP not synced" on {@code /api/calib}, "no memory" on
+     * {@code /api/commit_all}, or, from v3.2.5-pro, "low_rssi" below {@code -88 dBm} on {@code /api/action?op=tel_sync}):
+     * retrying it only holds the device lock for {@code maxBusyRetries * 5 s} and then misreports it as busy.
      */
     private static boolean isTransientBusy(HttpResponse<String> resp) {
         return resp.headers().firstValue("Retry-After").isPresent();

@@ -12,7 +12,7 @@ Do Maven Central, no `pom.xml` do seu backend:
 <dependency>
     <groupId>io.github.angelointj</groupId>
     <artifactId>simut-sdk</artifactId>
-    <version>0.2.3</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 
@@ -62,7 +62,7 @@ O Maven precisa de um JDK completo, com `javac`: o do ambiente suportado é o 21
 ```bash
 bash java/build_and_test.sh
 ```
-Gera `java/target/simut-sdk-0.2.3.jar`, sobe o [`simulator/simut_sim.py`](../simulator/simut_sim.py) e executa a suíte de integração completa.
+Gera `java/target/simut-sdk-0.3.0.jar`, sobe o [`simulator/simut_sim.py`](../simulator/simut_sim.py) e executa a suíte de integração completa.
 
 ---
 
@@ -130,6 +130,12 @@ simut.setUserPermissions(3, SimutPermissions.PANEL_OPERATOR_LIMITS);
 
 // 2. Listar sensores (slots + limites + manutenção restante)
 List<SimutSensor> sensores = simut.listSensors();
+
+// 2b. Ler detalhes de um slot ativo, temperatura interna da MCU e disparar envio imediato de telemetria
+//     (detalhes por sensor e sys.mcut a partir da v3.2.5-pro; tot em todas as famílias na v3.2.6-pro)
+SensorDetail detalhe = simut.getSensorDetail(0);
+Double mcuTempC = simut.getStatus().mcuTempC(); // null antes da v3.2.5-pro
+simut.triggerTelemetrySync(); // 503 low_rssi sem Retry-After abaixo de -88 dBm (v3.2.5-pro+)
 
 // 3. Alterar limites de alarme e manutenção ao vivo (sem reboot)
 simut.updateAlarms(List.of(

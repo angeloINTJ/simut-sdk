@@ -168,7 +168,7 @@ def make_java_sides(classpath: str) -> tuple[Callable[[str], str], Callable[[str
 
 
 def main() -> int:
-    jar_path = ROOT / "java" / "target" / "simut-sdk-0.2.3.jar"
+    jar_path = ROOT / "java" / "target" / "simut-sdk-0.3.0.jar"
     if not jar_path.is_file():
         print(f"FAIL: JAR not found at {jar_path}. Run java/build_and_test.sh first.", file=sys.stderr)
         return 2

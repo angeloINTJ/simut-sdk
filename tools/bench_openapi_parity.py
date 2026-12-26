@@ -133,8 +133,9 @@ def documented_headers(doc: dict[str, Any], response: Any) -> dict[str, tuple[st
 def check(doc: dict[str, Any], method: str, path: str, ans: Answer) -> list[str]:
     """Findings of one real answer against what the contract documents for it."""
     where = f"{method} {path} -> HTTP {ans.status}"
+    route_path = path.split("?", 1)[0]
     try:
-        responses = doc["paths"][path][method.lower()]["responses"]
+        responses = doc["paths"][route_path][method.lower()]["responses"]
     except (KeyError, TypeError):
         return [f"{where}: o contrato não tem a operação"]
     entry = vo.resolve_local(doc, responses.get(str(ans.status)))
@@ -183,6 +184,15 @@ def check(doc: dict[str, Any], method: str, path: str, ans: Answer) -> list[str]
     if len(errors) > 5:
         found.append(f"{where}: mais {len(errors) - 5} erro(s) de schema")
     return found
+
+
+def _version_at_least(ver: str, minimum: tuple[int, int, int]) -> bool:
+    parts = ver.split("-", 1)[0].split(".")
+    try:
+        parsed = tuple(int(parts[i]) if i < len(parts) else 0 for i in range(3))
+    except ValueError:
+        return False
+    return parsed >= minimum
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -251,6 +261,20 @@ def main(argv: list[str] | None = None) -> int:
             ans = expect("GET", path, call(opener, base, "GET", path, token=token))
             if path == "/api/status" and ans.status == 200:
                 status = json.loads(ans.body)
+        sys_info = status.get("sys") or {}
+        if _version_at_least(str(sys_info.get("ver", "")), (3, 2, 5)):
+            active_slots = [
+                int(s["slot"]) for s in (status.get("sensors") or []) if isinstance(s, dict) and 0 <= int(s.get("slot", -1)) <= 15
+            ]
+            if active_slots:
+                slot = active_slots[0]
+                expect(
+                    "GET",
+                    f"/api/status?sensor={slot}",
+                    call(opener, base, "GET", f"/api/status?sensor={slot}", token=token),
+                )
+            else:
+                print("SKIP GET /api/status?sensor=<slot>: nenhum sensor ativo em 0..15")
         payload = json.dumps({"alarms": {"sensors": []}})
         expect("POST", "/api/commit_all", call(opener, base, "POST", "/api/commit_all", token=token, form={"_dry": "1", "_payload": payload}))
         if (status.get("sys") or {}).get("ntp") == 0:

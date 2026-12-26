@@ -10,6 +10,7 @@ import io.github.angelointj.simut.model.DeviceSnapshot;
 import io.github.angelointj.simut.model.DeviceStatus;
 import io.github.angelointj.simut.model.PinPolicy;
 import io.github.angelointj.simut.model.ScanFoundSensor;
+import io.github.angelointj.simut.model.SensorDetail;
 import io.github.angelointj.simut.model.SimutConfig;
 import io.github.angelointj.simut.model.SimutSensor;
 import io.github.angelointj.simut.model.SimutUser;
@@ -160,6 +161,16 @@ public final class SimutBenchVerificationTest {
             // 5. Live alarm limits & maintenance window
             SimutSensor firstActive = sensorsAfterEvict.stream().filter(SimutSensor::active).findFirst().orElseThrow();
             int slot = firstActive.slot();
+            if (atLeast(st.version(), 3, 2, 5)) {
+                assertTrue(st.mcuTempC() != null, "Expected sys.mcut on firmware " + st.version());
+                SensorDetail detail = srv.getSensorDetail(slot);
+                assertTrue(detail.slot() == slot, "getSensorDetail slot mismatch: " + detail.slot());
+                if (atLeast(st.version(), 3, 2, 6) && !detail.errorState() && detail.bufferCount() > 0) {
+                    assertTrue(detail.totalReadings() > 0, "Expected tot > 0 on healthy sensor in " + st.version() + ": " + detail);
+                }
+                System.out.println("BENCH STEP 3b OK: getSensorDetail(" + slot + ") tot=" + detail.totalReadings()
+                    + " mcuTempC=" + st.mcuTempC());
+            }
             ChannelLimit origTemp = firstActive.limits().get("temp");
             boolean origAlarmsActive = firstActive.alarmsActive();
             String origName = firstActive.name();

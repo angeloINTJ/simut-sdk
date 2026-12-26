@@ -1,6 +1,6 @@
 # Manual de Uso e Integração do `simut-sdk`
 
-**Classificação:** Living · **Versão:** 0.2.3
+**Classificação:** Living · **Versão:** 0.3.0
 
 Este manual orienta desenvolvedores e integradores a conectar um servidor backend (**Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL**) e um painel web (**React / TypeScript**) aos aparelhos **SIMUT** usando o **`simut-sdk`**. Ele vale para aparelhos com o firmware **simut-pro v3.0.4-pro ou mais novo** e para esse ambiente, o único suportado por enquanto ([escopo de suporte](../README.md#escopo-de-suporte)).
 
@@ -66,9 +66,9 @@ Depois do login e das chamadas, a equalização: o aparelho envia o `POST` com o
 
 ### O que o `simut-sdk` entrega
 
-- **Contrato OpenAPI 3.1** ([`../openapi/simut-api.yaml`](../openapi/simut-api.yaml)): 16 operações (15 rotas em `paths` e o webhook `alarmLineEvent`) e 49 schemas, validados contra JSON Schema 2020-12.
+- **Contrato OpenAPI 3.1** ([`../openapi/simut-api.yaml`](../openapi/simut-api.yaml)): 16 operações (15 rotas em `paths` e o webhook `alarmLineEvent`) e 56 schemas, validados contra JSON Schema 2020-12.
 - **Simulador local** ([`../simulator/README.md`](../simulator/README.md)): servidor em Python 3 stdlib (zero dependências externas) + Docker Compose com dois aparelhos virtuais e rotas `/_sim/*` para injeção de falhas e simulação do display.
-- **SDK Java sem dependências** ([`../java/README.md`](../java/README.md)): `simut-sdk-0.2.3.jar` (59.091 B quando o `build_and_test.sh` o monta com o `javac` 21.0.13.1, e 69.395 B o do build de release do Maven, que vai ao Maven Central e leva as informações de depuração completas e o pom; medidos em 2026-12-20), compilado com `--release 17` (as três suítes de `build_and_test.sh`, compiladas pelo `javac` 21, passaram nos runtimes 21.0.13, o do ambiente suportado, 17.0.21 e 25.0.5 em 2026-12-09), usando apenas `java.net.http.HttpClient` e parser/escritor JSON RFC 8259 próprios.
+- **SDK Java sem dependências** ([`../java/README.md`](../java/README.md)): `simut-sdk-0.3.0.jar` (65.859 B quando o `build_and_test.sh` o monta com o `javac` 21.0.13.1, e 76.793 B o do build de release do Maven, que vai ao Maven Central e leva as informações de depuração completas e o pom; medidos em 2026-12-26), compilado com `--release 17` (as três suítes de `build_and_test.sh`, compiladas pelo `javac` 21, passaram nos runtimes 21.0.13, o do ambiente suportado, 17.0.21 e 25.0.5 em 2026-12-09), usando apenas `java.net.http.HttpClient` e parser/escritor JSON RFC 8259 próprios.
 
 ---
 
@@ -160,7 +160,7 @@ No `pom.xml` do seu backend (WAR para Tomcat 11):
 <dependency>
     <groupId>io.github.angelointj</groupId>
     <artifactId>simut-sdk</artifactId>
-    <version>0.2.3</version>
+    <version>0.3.0</version>
 </dependency>
 ```
 
@@ -184,9 +184,9 @@ O Maven precisa de um JDK completo, com `javac`: o do ambiente suportado é o 21
 bash java/build_and_test.sh
 ```
 
-O script compila os fontes com `javac --release 17 -Xlint:all -Werror`, empacota `java/target/simut-sdk-0.2.3.jar` (59.091 B com o `javac` 21.0.13.1 em 2026-12-20, e o tamanho muda com a versão do `javac`; zero dependências externas) e executa os testes unitários/fuzz e de integração contra o simulador local.
+O script compila os fontes com `javac --release 17 -Xlint:all -Werror`, empacota `java/target/simut-sdk-0.3.0.jar` (65.859 B com o `javac` 21.0.13.1 em 2026-12-26, e o tamanho muda com a versão do `javac`; zero dependências externas) e executa os testes unitários/fuzz e de integração contra o simulador local.
 
-Para deploy manual sem Maven, copie `java/target/simut-sdk-0.2.3.jar` diretamente para `WEB-INF/lib/` do seu aplicativo no Tomcat 11.
+Para deploy manual sem Maven, copie `java/target/simut-sdk-0.3.0.jar` diretamente para `WEB-INF/lib/` do seu aplicativo no Tomcat 11.
 
 ---
 
@@ -803,13 +803,13 @@ Onde o webhook devolve erro e onde não: as recusas com o status e o código, o 
 **Com Python 3 diretamente (porta `18081`):**
 
 ```bash
-python3 simulator/simut_sim.py --port 18081                        # firmware v3.2.4-pro
+python3 simulator/simut_sim.py --port 18081                        # firmware v3.2.6-pro
 python3 simulator/simut_sim.py --port 18082 --firmware 3.0.4-pro   # a versão anterior suportada
 ```
 
-O simulador reproduz a v3.2.4-pro por padrão, a v3.1.1-pro com `--firmware 3.1.1-pro`, a v3.1.0-pro com `--firmware 3.1.0-pro` e a v3.0.4-pro com `--firmware 3.0.4-pro`. A v3.1.1-pro não mudou nenhuma rota, campo ou resposta da API, e o simulador a reproduz como a v3.1.0-pro. O que muda entre as versões está no [README do simulador](../simulator/README.md#o-que-a-v324-pro-muda).
+O simulador reproduz a v3.2.6-pro por padrão, a v3.2.4-pro com `--firmware 3.2.4-pro`, a v3.1.1-pro com `--firmware 3.1.1-pro`, a v3.1.0-pro com `--firmware 3.1.0-pro` e a v3.0.4-pro com `--firmware 3.0.4-pro`. A v3.1.1-pro não mudou nenhuma rota, campo ou resposta da API, e o simulador a reproduz como a v3.1.0-pro. O que muda entre as versões está no [README do simulador](../simulator/README.md#o-que-a-v326-pro-muda).
 
-**Ou com Docker Compose (dois aparelhos simultâneos, `:18081` na v3.2.4-pro e `:18082` na v3.0.4-pro):**
+**Ou com Docker Compose (dois aparelhos simultâneos, `:18081` na v3.2.6-pro e `:18082` na v3.0.4-pro):**
 
 ```bash
 docker compose -f simulator/docker-compose.yml up -d

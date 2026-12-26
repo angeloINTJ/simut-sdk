@@ -11,6 +11,7 @@ import io.github.angelointj.simut.model.DeviceSnapshot;
 import io.github.angelointj.simut.model.DeviceStatus;
 import io.github.angelointj.simut.model.PinPolicy;
 import io.github.angelointj.simut.model.ScanFoundSensor;
+import io.github.angelointj.simut.model.SensorDetail;
 import io.github.angelointj.simut.model.SimutConfig;
 import io.github.angelointj.simut.model.SimutSensor;
 import io.github.angelointj.simut.model.SimutUser;
@@ -58,6 +59,7 @@ public final class SimutSdkIntegrationTest {
         testRegistryCompletionOrderAndClientReplacement(baseUri, uid);
         testNtpNotSyncedAndDryRunSession(baseUri);
         testV324TrialHoldAndPairedDs18b20CommitRename(baseUri, firmware);
+        testV326SensorDetailMcuTempAndLowRssi(baseUri, firmware);
         System.out.println("ALL JAVA SDK INTEGRATION TESTS PASSED.");
     }
 
@@ -679,6 +681,65 @@ public final class SimutSdkIntegrationTest {
             } else {
                 assertTrue("Câmara 1".equals(afterName),
                     firmware + " must revert paired DS18B20 name to /calib.csv on reboot, got " + afterName);
+            }
+        }
+    }
+
+    private static void testV326SensorDetailMcuTempAndLowRssi(URI baseUri, String firmware) throws Exception {
+        resetSim(baseUri);
+        SimutConfig cfg = new SimutConfig(baseUri, "admin", "admin1234",
+            Duration.ofSeconds(5), 3, Duration.ofMillis(100), Duration.ofSeconds(5));
+        try (SimutClient client = new SimutClient(cfg)) {
+            DeviceStatus st = client.getStatus();
+            if (atLeast(firmware, 3, 2, 5)) {
+                assertTrue(st.mcuTempC() != null, firmware + " must expose sys.mcut in DeviceStatus");
+
+                SensorDetail ds18 = client.getSensorDetail(0);
+                assertTrue(ds18.slot() == 0 && "DS18B20".equals(ds18.type()) && ds18.totalReadings() > 0,
+                    "Expected DS18B20 detail with tot > 0, got " + ds18);
+                assertTrue(!ds18.pins().isEmpty() && !ds18.channels().isEmpty(), "Expected pins and channels: " + ds18);
+
+                // Non-DS18B20 healthy sensor must also report totalReadings > 0 from v3.2.6-pro on.
+                SensorDetail dht = client.getSensorDetail(1);
+                assertTrue(dht.slot() == 1 && "DHT22".equals(dht.type()) && dht.channels().size() == 2,
+                    "Expected DHT22 detail on slot 1, got " + dht);
+                if (atLeast(firmware, 3, 2, 6)) {
+                    assertTrue(dht.totalReadings() > 0, "v3.2.6-pro must count totalReadings for DHT22, got " + dht.totalReadings());
+                }
+
+                boolean got404 = false;
+                try {
+                    client.getSensorDetail(15);
+                } catch (SimutException.SimutApiException ex) {
+                    got404 = ex.getStatusCode() == 404;
+                }
+                assertTrue(got404, "Inactive slot 15 must throw SimutApiException(404)");
+
+                client.triggerTelemetrySync();
+                postSim(baseUri, "/_sim/rssi?dbm=-89", "");
+                long t0 = System.nanoTime();
+                boolean gotLowRssi = false;
+                try {
+                    client.triggerTelemetrySync();
+                } catch (SimutException.SimutApiException ex) {
+                    gotLowRssi = ex.getStatusCode() == 503 && ex.getResponseBody().contains("low_rssi");
+                }
+                long ms = (System.nanoTime() - t0) / 1_000_000;
+                assertTrue(gotLowRssi, firmware + " must throw SimutApiException(503 low_rssi) below -88 dBm");
+                assertTrue(ms < 3000, "503 low_rssi without Retry-After must fail fast, took " + ms + " ms");
+                postSim(baseUri, "/_sim/rssi?dbm=-55", "");
+            } else {
+                assertTrue(st.mcuTempC() == null, firmware + " must keep mcuTempC null");
+                boolean unsupported = false;
+                try {
+                    client.getSensorDetail(0);
+                } catch (SimutException ex) {
+                    unsupported = ex.getMessage().contains("v3.2.5-pro");
+                }
+                assertTrue(unsupported, firmware + " must fail getSensorDetail clearly when ?sensor= is ignored");
+                postSim(baseUri, "/_sim/rssi?dbm=-89", "");
+                client.triggerTelemetrySync();
+                postSim(baseUri, "/_sim/rssi?dbm=-55", "");
             }
         }
     }

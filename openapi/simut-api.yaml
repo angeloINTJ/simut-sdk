@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SIMUT Integration API
-  version: 0.2.3
+  version: 0.3.0
   summary: Contrato OpenAPI 3.1 para integração servidor ↔ aparelho SIMUT
   description: |
     Especificação da API REST do SIMUT para integração de servidores (gestão de usuários,
@@ -9,10 +9,12 @@ info:
     e equalização servidor ↔ display).
 
     Descreve o firmware simut-pro **v3.0.4-pro**, a primeira versão suportada, a **v3.1.0-pro**
-    (de 2026-12-12), a **v3.1.1-pro** (de 2026-12-13), que não mudou a API, e a **v3.2.4-pro**
-    (de 2026-12-20); firmware anterior à v3.0.4-pro não é suportado. Onde a v3.0.4-pro e as mais
-    novas diferem, o texto marca a versão em que cada comportamento começou, e a marca vale
-    também para as versões seguintes; o que não traz marca vale em todas.
+    (de 2026-12-12), a **v3.1.1-pro** (de 2026-12-13), que não mudou a API, a **v3.2.4-pro**
+    (de 2026-12-20), a **v3.2.5-pro** (de 2026-12-25) e a **v3.2.6-pro** (de 2026-12-26), que
+    mantém a API da v3.2.5-pro e corrige a contagem de `tot` em `GET /api/status?sensor=` para
+    todas as famílias de sensores; firmware anterior à v3.0.4-pro não é suportado. Onde a
+    v3.0.4-pro e as mais novas diferem, o texto marca a versão em que cada comportamento começou,
+    e a marca vale também para as versões seguintes; o que não traz marca vale em todas.
     A versão deste contrato é a do simut-sdk que o traz, e cada versão nova do firmware que o
     SDK passar a suportar atualiza o contrato junto.
 
@@ -416,6 +418,11 @@ paths:
       operationId: getStatus
       tags: [Status]
       summary: Identidade do aparelho, saúde, métricas e leituras atuais (`PERM_DASHBOARD`)
+      description: |
+        Sem `sensor`, devolve `StatusResponse` (`{sys, metr, sensors}`).
+        A partir da **v3.2.5-pro**, aceita `?sensor=<slot>` (`0..15`, inteiro estrito ASCII) para
+        devolver os detalhes de um único sensor ativo (`SensorDetailResponse`), ou `400`/`404`.
+        Firmwares anteriores à v3.2.5-pro ignoram `sensor` e devolvem `StatusResponse`.
       parameters:
         - name: quiet
           in: query
@@ -424,17 +431,42 @@ paths:
           schema:
             type: string
             enum: ["0", "1"]
+        - name: sensor
+          in: query
+          required: false
+          description: >-
+            **v3.2.5-pro.** Índice do slot (`0..15`, inteiro estrito ASCII). Quando presente, a rota
+            responde `SensorDetailResponse` em vez de `StatusResponse`, `400` se inválido ou `404` se
+            o slot não estiver ativo. Firmwares anteriores ignoram este parâmetro.
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 15
       responses:
         "200":
-          description: Snapshot de estado do aparelho e sensores ativos
+          description: >-
+            Snapshot de estado do aparelho e sensores ativos (`StatusResponse`) ou, com `?sensor=<slot>`
+            a partir da v3.2.5-pro, detalhes do sensor informado (`SensorDetailResponse`).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/StatusResponse"
+                $ref: "#/components/schemas/StatusOrSensorDetailResponse"
+        "400":
+          description: "Parâmetro `sensor` vazio ou fora de `0..15` (`Invalid sensor slot`, v3.2.5-pro)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "Slot de sensor inativo ou sem runtime ativo (`Sensor not active`, v3.2.5-pro)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "409":
           $ref: "#/components/responses/PasswordChangeRequired"
 
@@ -658,7 +690,7 @@ paths:
       description: |
         Executa uma operação identificada pelo parâmetro de query `op`:
         - `reboot`: reinicia o aparelho (responde `200` antes de armar o reset)
-        - `tel_sync`: dispara envio imediato da telemetria
+        - `tel_sync`: dispara envio imediato da telemetria (a partir da v3.2.5-pro, responde `503 low_rssi` sem `Retry-After` quando o Wi-Fi está conectado abaixo de `-88 dBm`)
         - `tel_reset`: rearma o cursor da telemetria
         - `sensor_scan`: inicia varredura física nos GPIOs (`202` ou `200 {"busy":true}`)
         - `scan_results`: consulta progresso ou resultado da varredura
@@ -744,20 +776,22 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "503":
           description: >-
-            Duas causas, que o header `Retry-After` distingue. **Com ele** (`op=reboot`), o painel físico
-            está em uso (< 5 s desde o último toque): repita depois do prazo. **Sem ele**, o módulo não
-            existe nesta imagem (`unavailable`, em `tel_sync`, `sensor_scan` e `scan_results`): condição
-            durável, não repita em laço. (Quando `op=reboot` responde `200`, o aparelho fecha a conexão
-            e fica inacessível sem resposta HTTP durante o reinício.)
+            Três causas, que o header `Retry-After` e o corpo distinguem. **Com `Retry-After`**
+            (`op=reboot`), o painel físico está em uso (< 5 s desde o último toque): repita depois do
+            prazo. **Sem `Retry-After`**, o módulo não existe nesta imagem (`unavailable`, em
+            `tel_sync`, `sensor_scan` e `scan_results`) ou, a partir da **v3.2.5-pro** em `tel_sync`,
+            o Wi-Fi está conectado com RSSI abaixo de `-88 dBm` (`{"ok":false,"error":"low_rssi","rssi":-92,"min":-88}`):
+            condições duráveis, não repita em laço. (Quando `op=reboot` responde `200`, o aparelho
+            fecha a conexão e fica inacessível sem resposta HTTP durante o reinício.)
           headers:
             Retry-After:
-              description: Segundos até tentar de novo; presente só com o painel em uso (`5`) e ausente em `unavailable`
+              description: Segundos até tentar de novo; presente só com o painel em uso (`5`) e ausente em `unavailable` e `low_rssi`
               schema:
                 type: integer
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ErrorResponse"
+                $ref: "#/components/schemas/ActionUnavailableError"
               examples:
                 displayInUse:
                   summary: Painel em uso (com `Retry-After`)
@@ -767,6 +801,13 @@ paths:
                   summary: Módulo ausente (sem `Retry-After`)
                   value:
                     error: unavailable
+                lowRssi:
+                  summary: "RSSI abaixo de -88 dBm em `tel_sync` (v3.2.5-pro, sem `Retry-After`)"
+                  value:
+                    ok: false
+                    error: low_rssi
+                    rssi: -92
+                    min: -88
 
   /api/calib:
     post:
@@ -1477,14 +1518,208 @@ components:
               enum: [0, 1]
             reverted:
               type: string
+            mcut:
+              type: number
+              description: >-
+                **v3.2.5-pro.** Temperatura interna atual da MCU em °C (1 casa decimal; `0.0` antes da
+                primeira amostra válida). Ausente em firmwares anteriores à v3.2.5-pro.
           additionalProperties: true
         metr:
           type: object
+          properties:
+            tmn:
+              type: number
+              description: "**v3.2.5-pro.** Menor temperatura interna da MCU observada (°C)."
+            tmx:
+              type: number
+              description: "**v3.2.5-pro.** Maior temperatura interna da MCU observada (°C)."
           additionalProperties: true
         sensors:
           type: array
           items:
             $ref: "#/components/schemas/StatusSensor"
+
+    SensorDetailPin:
+      type: object
+      required: [l, g]
+      additionalProperties: false
+      properties:
+        l:
+          type: string
+          description: Rótulo do pino (ex. `1-Wire`, `Data`, `SDA`, `SCL`).
+        g:
+          type: integer
+          minimum: -1
+          maximum: 255
+          description: GPIO atribuído, ou `-1` quando não utilizado.
+
+    SensorDetailChannel:
+      type: object
+      required: [k, i18n, u, dec, val, raw, min, max, "off", cm, pts]
+      properties:
+        k:
+          type: string
+          description: Chave do canal (ex. `temp`, `hum`, `press`, `lux`).
+        i18n:
+          type: string
+          description: Chave de tradução do canal (ex. `ch_temp`, `ch_hum`, `ch_press`, `ch_lux`).
+        u:
+          type: string
+          description: Unidade de exibição (ex. `°C`, `%`, `hPa`, `lx`).
+        dec:
+          type: integer
+          minimum: 0
+        val:
+          type: ["number", "null"]
+          description: Leitura média calibrada, ou `null` quando indisponível/em erro.
+        raw:
+          type: ["number", "null"]
+          description: Leitura bruta antes da calibração, ou `null` quando indisponível.
+        min:
+          type: number
+        max:
+          type: number
+        "off":
+          type: number
+          description: Offset de calibração aplicado no ponto atual.
+        cm:
+          type: string
+          enum: [none, "off", lin, cub]
+          description: Modo da curva de calibração.
+        pts:
+          type: array
+          description: Pares `[raw, ref]` da curva (vazio em `none`/`off`).
+          items:
+            type: array
+            minItems: 2
+            maxItems: 2
+            items:
+              type: number
+
+    SensorDetailResponse:
+      type: object
+      description: >-
+        **v3.2.5-pro.** Resposta de `GET /api/status?sensor=<slot>` com identidade, pinagem,
+        diagnóstico, leituras, calibração e limites do sensor ativo. Na **v3.2.6-pro**, `tot`
+        passa a contabilizar leituras bem-sucedidas para todas as famílias de sensores
+        (`DS18B20`, `DHT22`, `BME280` e `BMP280`); na v3.2.5-pro ficava em `0` fora de DS18B20.
+      required: [slot, name, id, type, rom, pe, ds_res, i2c, pins, err, mis, tot, cerr, cok, buf, win, int_ms, samp_ms, hist_min, age_ms, al, ch]
+      additionalProperties: true
+      properties:
+        slot:
+          type: integer
+          minimum: 0
+          maximum: 15
+        name:
+          type: string
+        id:
+          type: string
+          description: "`hwId` do sensor."
+        type:
+          type: string
+        rom:
+          type: string
+          description: ROM hex de 16 dígitos maiúsculos para DS18B20 pareado, ou `""`.
+        pe:
+          type: integer
+          minimum: 0
+        ds_res:
+          type: integer
+          minimum: 0
+          maximum: 12
+          description: Resolução em bits para DS18B20, ou `0` nos demais tipos.
+        i2c:
+          type: string
+          description: Endereço I2C (`"0x76"`/`"0x77"`), ou `""`.
+        pins:
+          type: array
+          items:
+            $ref: "#/components/schemas/SensorDetailPin"
+        err:
+          type: integer
+          enum: [0, 1]
+        mis:
+          type: integer
+          enum: [0, 1]
+        tot:
+          type: integer
+          minimum: 0
+          description: Total de leituras bem-sucedidas (todas as famílias a partir da v3.2.6-pro).
+        cerr:
+          type: integer
+          minimum: 0
+        cok:
+          type: integer
+          minimum: 0
+        buf:
+          type: integer
+          minimum: 0
+        win:
+          type: integer
+          minimum: 0
+        int_ms:
+          type: integer
+          minimum: 0
+        samp_ms:
+          type: integer
+          minimum: 0
+        hist_min:
+          type: integer
+          minimum: 0
+        age_ms:
+          type: integer
+          minimum: -1
+          description: Idade da última leitura em ms, ou `-1` se nunca lido.
+        al:
+          type: integer
+          enum: [0, 1]
+        ch:
+          type: array
+          items:
+            $ref: "#/components/schemas/SensorDetailChannel"
+
+    StatusOrSensorDetailResponse:
+      description: >-
+        Corpo do `200` de `GET /api/status`: `StatusResponse` (sem `?sensor=` ou em firmwares
+        anteriores à v3.2.5-pro) ou `SensorDetailResponse` (com `?sensor=<slot>` na v3.2.5-pro+).
+      oneOf:
+        - $ref: "#/components/schemas/StatusResponse"
+        - $ref: "#/components/schemas/SensorDetailResponse"
+
+    PlainErrorResponse:
+      type: object
+      required: [error]
+      additionalProperties: false
+      properties:
+        error:
+          type: string
+
+    LowRssiError:
+      type: object
+      description: >-
+        **v3.2.5-pro.** Resposta `503` sem `Retry-After` de `POST /api/action?op=tel_sync`
+        quando o Wi-Fi está conectado com RSSI abaixo do piso de `-88 dBm`.
+      required: [ok, error, rssi, min]
+      additionalProperties: false
+      properties:
+        ok:
+          type: boolean
+          const: false
+        error:
+          type: string
+          const: low_rssi
+        rssi:
+          type: integer
+        min:
+          type: integer
+
+    ActionUnavailableError:
+      description: >-
+        Corpo do `503` de `POST /api/action`: erro simples (`{"error": "..."}` para painel em uso
+        ou módulo ausente) ou `LowRssiError` (v3.2.5-pro, `tel_sync` abaixo de `-88 dBm`).
+      oneOf:
+        - $ref: "#/components/schemas/PlainErrorResponse"
+        - $ref: "#/components/schemas/LowRssiError"
 
     ConfigResponse:
       type: object

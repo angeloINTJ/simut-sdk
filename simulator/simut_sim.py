@@ -49,8 +49,10 @@ MAX_USERS = 32
 # changed no route, field or answer of the API (its web and API sources are those of v3.1.0-pro, compared on
 # 2026-12-13), so every _since("3.1.0-pro") behaviour holds for it as well. v3.2.4-pro (2026-12-20) adds 503 with
 # Retry-After: 60 during post-OTA trial hold on commit_all and syncs paired DS18B20 names into /calib.csv on
-# commit_all slots/calib.
-FIRMWARE_VERSIONS = ("3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro")
+# commit_all slots/calib. v3.2.6-pro (2026-12-26) includes v3.2.5-pro's GET /api/status?sensor=<slot>, sys.mcut /
+# metr.tmn / metr.tmx and POST /api/action?op=tel_sync 503 low_rssi below -88 dBm (without Retry-After), and fixes
+# tot counting for every sensor family.
+FIRMWARE_VERSIONS = ("3.2.6-pro", "3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro")
 # v3.1.0-pro: every device carries an account of this name for the company's server, created with this mask (7433,
 # RECOMMENDED_SERVICE_ACCOUNT of the SDK).
 SERVER_ACCOUNT = "server"
@@ -580,6 +582,8 @@ class SimutDevice:
             # Runtime clock state, not the ntp_enabled config flag: POST /_sim/ntp flips it and it drives
             # the "ntp" field of /api/status and /api/perms and the 503 of /api/calib.
             self._ntp_synced = True
+            self._rssi = -55
+            self._mcu_temp = 34.5
             self._rate_limits: dict[str, float] = {}  # client IP -> monotonic time of its last /api/calib request
             self._logins = 0  # successful /api/login since the last reset, for GET /_sim/state
 
@@ -975,7 +979,7 @@ class SimutDevice:
                 ("POST", "/api/login_chpass"): lambda: self._handle_login_chpass(client_ip, args),
                 ("GET", "/api/sec_status"): lambda: self._handle_sec_status(headers),
                 ("GET", "/api/users"): lambda: self._handle_users(headers),
-                ("GET", "/api/status"): lambda: self._handle_status(headers),
+                ("GET", "/api/status"): lambda: self._handle_status(headers, args),
                 ("GET", "/api/config"): lambda: self._handle_config(headers),
                 ("GET", "/api/sensors"): lambda: self._handle_sensors(headers),
                 ("GET", "/api/alarms"): lambda: self._handle_alarms(headers),
@@ -1040,6 +1044,14 @@ class SimutDevice:
                 self._trial_hold = active == "1"
             return json_resp(200, {"ok": True, "trialHold": active == "1"})
 
+        if path == "/_sim/rssi" and method == "POST":
+            dbm = parse_int_strict(query.get("dbm", ""))
+            if dbm is None or not (-127 <= dbm <= 0):
+                return json_resp(400, {"error": "Invalid dbm (expected integer -127..0)"})
+            with self._lock:
+                self._rssi = dbm
+            return json_resp(200, {"ok": True, "rssi": dbm})
+
         if path == "/_sim/state" and method == "GET":
             with self._lock:
                 self._prune_sessions()
@@ -1053,6 +1065,7 @@ class SimutDevice:
                         "rebooting": self._is_rebooting(),
                         "touch_active": self._is_touch_active(),
                         "trial_hold": self._trial_hold,
+                        "rssi": self._rssi,
                         "logins": self._logins,
                     },
                 )
@@ -1489,10 +1502,73 @@ class SimutDevice:
             out.append(row)
         return json_resp(200, out)
 
-    def _handle_status(self, headers: dict[str, str]) -> HttpResponse:
+    def _handle_status(self, headers: dict[str, str], args: list[tuple[str, str]] | None = None) -> HttpResponse:
         _, err = self._require_perm(headers, PERM_DASHBOARD)
         if err:
             return err
+        form = _first_wins(args or [])
+        if self._since("3.2.5-pro") and "sensor" in form:
+            slot_idx = parse_int_strict(form["sensor"])
+            if slot_idx is None or not (0 <= slot_idx < MAX_SENSORS):
+                return json_resp(400, {"error": "Invalid sensor slot"})
+            s = self._cfg["slots"][slot_idx]
+            if not s["a"]:
+                return json_resp(404, {"error": "Sensor not active"})
+            t = s["t"]
+            meta = SENSOR_TYPES[t]
+            rom = "" if (not s["rom"] or s["rom"] == "0000000000000000") else s["rom"]
+            pins = [
+                {"l": label, "g": -1 if s["p"][idx] == PIN_UNUSED else s["p"][idx]}
+                for idx, label in enumerate(meta["pins"])
+            ]
+            units = {"temp": "°C", "hum": "%", "press": "hPa", "lux": "lx"}
+            ch_list = []
+            for ch_key in meta["channels"]:
+                dec = int(s["dec"].get(ch_key, 0))
+                val = float(s["readings"].get(ch_key, 0.0))
+                lim = s["lim"].get(ch_key, [0.0, 0.0])
+                ch_list.append(
+                    {
+                        "k": ch_key,
+                        "i18n": f"ch_{ch_key}",
+                        "u": units[ch_key],
+                        "dec": dec,
+                        "val": round(val, dec),
+                        "raw": round(val, 2),
+                        "min": round(float(lim[0]), 2),
+                        "max": round(float(lim[1]), 2),
+                        "off": 0.0,
+                        "cm": "none",
+                        "pts": [],
+                    }
+                )
+            return json_resp(
+                200,
+                {
+                    "slot": s["i"],
+                    "name": s["name"],
+                    "id": s["hwId"],
+                    "type": meta["n"],
+                    "rom": rom,
+                    "pe": s["pe"],
+                    "ds_res": int(self._cfg["res"]) if t == 1 else 0,
+                    "i2c": "0x76" if t in (3, 5) else "",
+                    "pins": pins,
+                    "err": 0,
+                    "mis": 0,
+                    "tot": 42,
+                    "cerr": 0,
+                    "cok": 42,
+                    "buf": 10,
+                    "win": 10,
+                    "int_ms": int(self._cfg["s_int"]),
+                    "samp_ms": int(self._cfg["s_int"]),
+                    "hist_min": 1,
+                    "age_ms": 250,
+                    "al": 1 if s["al"] else 0,
+                    "ch": ch_list,
+                },
+            )
         now_epoch = self._now_epoch()
         uptime_ms = int((time.monotonic() - self._boot_time) * 1000)
         sensors = []
@@ -1529,7 +1605,7 @@ class SimutDevice:
             "mac": "28:CD:C1:0A:1B:2C",
             "cfg": self._cfg_crc(),
             "uptime": uptime_ms,
-            "rssi": -55,
+            "rssi": self._rssi,
             "ip": "127.0.0.1",
             "theme": 0,
             "heap_f": 64000,
@@ -1546,10 +1622,16 @@ class SimutDevice:
             "feat": 262026,
             "lic": 1,
         }
+        if self._since("3.2.5-pro"):
+            sys_block["mcut"] = self._mcu_temp
         if self.env == "releasetwo":
             sys_block.update({"slot": "A", "trial": 0, "reverted": ""})
 
-        return json_resp(200, {"sys": sys_block, "metr": {"so": 42, "se": 0}, "sensors": sensors})
+        metr: dict[str, Any] = {"so": 42, "se": 0}
+        if self._since("3.2.5-pro"):
+            metr["tmn"] = 33.8
+            metr["tmx"] = 35.2
+        return json_resp(200, {"sys": sys_block, "metr": metr, "sensors": sensors})
 
     def _handle_config(self, headers: dict[str, str]) -> HttpResponse:
         _, err = self._require_perm(headers, PERM_SYS_CONFIG)
@@ -2368,7 +2450,12 @@ class SimutDevice:
         form = _first_wins(args)
         op = form.get("op", "")
 
-        if op in ("tel_sync", "tel_reset"):
+        if op == "tel_sync":
+            if self._since("3.2.5-pro") and self._rssi < -88:
+                return json_resp(503, {"ok": False, "error": "low_rssi", "rssi": self._rssi, "min": -88})
+            return json_resp(200, {"ok": True})
+
+        if op == "tel_reset":
             return json_resp(200, {"ok": True})
 
         if op == "reboot":

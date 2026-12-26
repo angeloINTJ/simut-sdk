@@ -2,7 +2,7 @@
 """Print the release notes of one version: its CHANGELOG.md section, without the development history before it.
 
 Used by .github/workflows/release.yml for the body of the GitHub release:
-    python3 tools/release_notes.py 0.2.3 > notes.md
+    python3 tools/release_notes.py 0.3.0 > notes.md
 Exit codes: 0 notes printed; 1 CHANGELOG.md has no section for that version.
 """
 

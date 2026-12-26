@@ -6,7 +6,7 @@
 
     <groupId>com.example.simut</groupId>
     <artifactId>simut-backend-example</artifactId>
-    <version>0.2.3</version>
+    <version>0.3.0</version>
     <packaging>war</packaging>
 
     <name>SIMUT backend example (Tomcat 11 + PostgreSQL)</name>
@@ -22,7 +22,7 @@
         <dependency>
             <groupId>io.github.angelointj</groupId>
             <artifactId>simut-sdk</artifactId>
-            <version>0.2.3</version>
+            <version>0.3.0</version>
         </dependency>
         <dependency>
             <groupId>jakarta.servlet</groupId>

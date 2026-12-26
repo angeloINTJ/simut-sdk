@@ -2,7 +2,9 @@ package io.github.angelointj.simut;
 
 import io.github.angelointj.simut.model.CommitResult;
 import io.github.angelointj.simut.model.CreatedUser;
+import io.github.angelointj.simut.model.DeviceStatus;
 import io.github.angelointj.simut.model.PinPolicy;
+import io.github.angelointj.simut.model.SensorDetail;
 import io.github.angelointj.simut.model.SimutConfig;
 
 import java.io.ByteArrayInputStream;
@@ -49,6 +51,7 @@ public final class SimutUnitAndFuzzTest {
         testClosedRegistryRefusesRegister();
         testRejectedExceptionSurvivesJavaSerialization();
         testRegistryUnknownUidAndCooldownValidation();
+        testSensorDetailAndDeviceStatusCompat();
         System.out.println("ALL JAVA UNIT & FUZZ TESTS PASSED.");
     }
 
@@ -581,6 +584,37 @@ public final class SimutUnitAndFuzzTest {
                 negThrew = true;
             }
             assertTrue(negThrew, "Negative syncCooldown must throw IllegalArgumentException");
+        }
+    }
+
+    private static void testSensorDetailAndDeviceStatusCompat() {
+        DeviceStatus legacy = new DeviceStatus("UID1", "n", "3.2.4-pro", "release", "0A1B2C3D", "127.0.0.1", 10L, 0, true, List.of());
+        assertTrue(legacy.mcuTempC() == null, "10-arg DeviceStatus constructor must default mcuTempC to null");
+        DeviceStatus current = new DeviceStatus("UID1", "n", "3.2.6-pro", "release", "0A1B2C3D", "127.0.0.1", 10L, 0, true, List.of(), 34.5);
+        assertTrue(Double.valueOf(34.5).equals(current.mcuTempC()), "11-arg DeviceStatus must preserve mcuTempC");
+
+        List<SensorDetail.PinAssignment> pins = new java.util.ArrayList<>(List.of(new SensorDetail.PinAssignment("1-Wire", 0)));
+        List<SensorDetail.CalibrationPoint> pts = new java.util.ArrayList<>(List.of(new SensorDetail.CalibrationPoint(20.0, 20.5)));
+        List<SensorDetail.ChannelDetail> channels = new java.util.ArrayList<>(List.of(
+            new SensorDetail.ChannelDetail("temp", "ch_temp", "°C", 2, 4.25, 4.25, 2.0, 8.0, 0.0, "lin", pts)));
+        SensorDetail detail = new SensorDetail(0, "Câmara 1", "STM0001", "DS18B20", "", 0L, 12, "", pins,
+            false, false, 10L, 0, 10, 10, 10, 2000L, 2000L, 1, 100L, true, channels);
+        pins.clear();
+        pts.clear();
+        channels.clear();
+        assertTrue(detail.pins().size() == 1 && detail.channels().size() == 1 && detail.channels().get(0).points().size() == 1,
+            "SensorDetail must defensively copy lists");
+
+        try (SimutClient client = new SimutClient(SimutConfig.http("127.0.0.1", 1, "u", "p"))) {
+            for (int bad : new int[] {-1, 16}) {
+                boolean threw = false;
+                try {
+                    client.getSensorDetail(bad);
+                } catch (IllegalArgumentException ex) {
+                    threw = true;
+                }
+                assertTrue(threw, "getSensorDetail(" + bad + ") must throw IllegalArgumentException before any HTTP call");
+            }
         }
     }
 

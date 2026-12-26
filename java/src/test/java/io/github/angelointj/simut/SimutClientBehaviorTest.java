@@ -11,6 +11,7 @@ import io.github.angelointj.simut.model.CommitResult.IssuedCredential;
 import io.github.angelointj.simut.model.CreatedUser;
 import io.github.angelointj.simut.model.DeviceStatus;
 import io.github.angelointj.simut.model.ScanFoundSensor;
+import io.github.angelointj.simut.model.SensorDetail;
 import io.github.angelointj.simut.model.SimutConfig;
 import io.github.angelointj.simut.model.SimutUser;
 
@@ -124,6 +125,7 @@ public final class SimutClientBehaviorTest {
         testClearUserPinAndUpdateAlarmsThrowOnRejected();
         testLoginRejectsMissingCookieAndLockedLoginInit();
         testBusyRetriesRespectExactMaxBusyRetries();
+        testSensorDetailMcuTempAndTelSyncLowRssi();
         System.out.println("ALL JAVA CLIENT BEHAVIOUR TESTS PASSED.");
     }
 
@@ -139,6 +141,7 @@ public final class SimutClientBehaviorTest {
         final AtomicInteger commits = new AtomicInteger();
         final AtomicInteger calibs = new AtomicInteger();
         final AtomicInteger loginInits = new AtomicInteger();
+        final AtomicInteger telSyncCalls = new AtomicInteger();
         final AtomicInteger scanStarts = new AtomicInteger();
         final AtomicInteger scanBusyAnswers = new AtomicInteger();
         final AtomicInteger scanResultReads = new AtomicInteger();
@@ -242,7 +245,13 @@ public final class SimutClientBehaviorTest {
             });
             server.createContext("/api/action", ex -> {
                 String query = ex.getRequestURI().getQuery();
-                if ("op=sensor_scan".equals(query)) {
+                if ("op=tel_sync".equals(query)) {
+                    telSyncCalls.incrementAndGet();
+                    if (answeredByScript(ex, "")) {
+                        return;
+                    }
+                    send(ex, 200, "{\"ok\":true}", null);
+                } else if ("op=sensor_scan".equals(query)) {
                     scanStart(ex);
                 } else if ("op=scan_results".equals(query)) {
                     send(ex, 200, scanResults(), null);
@@ -2113,6 +2122,64 @@ public final class SimutClientBehaviorTest {
             assertTrue(err instanceof SimutBusyException, "expected SimutBusyException, got " + err);
             assertTrue(dev.commits.get() == 2,
                 "maxBusyRetries=1 must make 1 initial + 1 retry = 2 attempts, got " + dev.commits.get());
+        }
+    }
+
+    private static void testSensorDetailMcuTempAndTelSyncLowRssi() throws Exception {
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(3))) {
+            // getStatus parses sys.mcut when present and leaves it null when absent.
+            dev.statusBody = "{\"sys\":{\"uid\":\"SIMU1\",\"cfg\":\"0A1B2C3D\",\"ntp\":1,\"mcut\":36.4},\"sensors\":[]}";
+            assertTrue(Double.valueOf(36.4).equals(client.getStatus().mcuTempC()), "sys.mcut must be parsed");
+            dev.statusBody = "{\"sys\":{\"uid\":\"SIMU1\",\"cfg\":\"0A1B2C3D\",\"ntp\":1},\"sensors\":[]}";
+            assertTrue(client.getStatus().mcuTempC() == null, "absent sys.mcut must yield null");
+
+            // Full SensorDetail with calibration points and null val/raw channel.
+            String detailJson = "{\"slot\":0,\"name\":\"Câmara 1\",\"id\":\"STM0009\",\"type\":\"DS18B20\","
+                + "\"rom\":\"28FF641E8016034A\",\"pe\":1790164800,\"ds_res\":12,\"i2c\":\"\","
+                + "\"pins\":[{\"l\":\"1-Wire\",\"g\":0}],\"err\":0,\"mis\":0,\"tot\":42,\"cerr\":0,\"cok\":42,"
+                + "\"buf\":10,\"win\":10,\"int_ms\":2000,\"samp_ms\":2000,\"hist_min\":1,\"age_ms\":250,\"al\":1,"
+                + "\"ch\":[{\"k\":\"temp\",\"i18n\":\"ch_temp\",\"u\":\"°C\",\"dec\":2,\"val\":4.25,\"raw\":4.25,"
+                + "\"min\":2.0,\"max\":8.0,\"off\":0.5,\"cm\":\"lin\",\"pts\":[[20.0,20.5]]},"
+                + "{\"k\":\"hum\",\"i18n\":\"ch_hum\",\"u\":\"%\",\"dec\":1,\"val\":null,\"raw\":null,"
+                + "\"min\":20.0,\"max\":80.0,\"off\":0.0,\"cm\":\"none\",\"pts\":[]}]}";
+            dev.script("/api/status", 200, detailJson, null);
+            SensorDetail detail = client.getSensorDetail(0);
+            assertTrue(detail.slot() == 0 && detail.totalReadings() == 42L && detail.alarmsActive()
+                && detail.pins().size() == 1 && detail.channels().size() == 2
+                && Double.valueOf(4.25).equals(detail.channels().get(0).value())
+                && detail.channels().get(0).points().get(0).reference() == 20.5
+                && detail.channels().get(1).value() == null && detail.channels().get(1).rawValue() == null,
+                "SensorDetail parsing mismatch: " + detail);
+
+            // 404 inactive slot surfaces as SimutApiException(404).
+            dev.script("/api/status", 404, "{\"error\":\"Sensor not active\"}", null);
+            Throwable notFound = capture(() -> client.getSensorDetail(15));
+            assertTrue(notFound instanceof SimutApiException api && api.getStatusCode() == 404,
+                "expected 404 SimutApiException, got " + notFound);
+
+            // Legacy firmware that ignores ?sensor= and sends StatusResponse fails clearly.
+            dev.statusBody = "{\"sys\":{\"uid\":\"SIMU1\",\"cfg\":\"0A1B2C3D\",\"ntp\":1},\"sensors\":[]}";
+            Throwable legacy = capture(() -> client.getSensorDetail(0));
+            assertTrue(legacy instanceof SimutException && legacy.getMessage().contains("v3.2.5-pro"),
+                "expected clear firmware-version SimutException, got " + legacy);
+
+            // Malformed pts entry fails instead of silently skipping.
+            dev.script("/api/status", 200, detailJson.replace("[[20.0,20.5]]", "[[20.0]]"), null);
+            expectMalformed(() -> client.getSensorDetail(0), "calibration point with length 1");
+
+            // triggerTelemetrySync: 200 succeeds, 503 low_rssi without Retry-After fails immediately (1 attempt, no retry).
+            client.triggerTelemetrySync();
+            assertTrue(dev.telSyncCalls.get() == 1, "expected 1 tel_sync call");
+            dev.script("/api/action", 503, "{\"ok\":false,\"error\":\"low_rssi\",\"rssi\":-92,\"min\":-88}", null);
+            Throwable lowRssi = capture(() -> {
+                client.triggerTelemetrySync();
+                return null;
+            });
+            assertTrue(lowRssi instanceof SimutApiException api && api.getStatusCode() == 503
+                && api.getResponseBody().contains("low_rssi"),
+                "expected SimutApiException(503 low_rssi), got " + lowRssi);
+            assertTrue(dev.telSyncCalls.get() == 2,
+                "503 low_rssi without Retry-After must not be retried, calls=" + dev.telSyncCalls.get());
         }
     }
 

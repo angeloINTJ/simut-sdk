@@ -19,6 +19,8 @@ import java.util.List;
  *     has no telemetry manager
  * @param ntpSynced {@code true} when NTP or a manual setting made the clock trustworthy
  * @param sensors the {@link LiveReading} of each active sensor slot
+ * @param mcuTempC internal MCU die temperature in °C ({@code sys.mcut}, firmware {@code v3.2.5-pro} and newer),
+ *     or {@code null} when absent on older firmware
  */
 public record DeviceStatus(
     String uid,
@@ -30,8 +32,38 @@ public record DeviceStatus(
     long uptimeMs,
     int pendingTelemetry,
     boolean ntpSynced,
-    List<LiveReading> sensors
+    List<LiveReading> sensors,
+    Double mcuTempC
 ) {
+    /**
+     * Compatibility constructor for callers built before {@code mcuTempC} was added in {@code 0.3.0}.
+     *
+     * @param uid the device serial
+     * @param name the device name
+     * @param version the firmware version
+     * @param env the firmware build environment
+     * @param cfgCrc the CRC-32 of the device configuration
+     * @param ip the device IP address
+     * @param uptimeMs the device uptime in milliseconds
+     * @param pendingTelemetry the estimated number of telemetry records waiting to be sent
+     * @param ntpSynced {@code true} when the clock is synced
+     * @param sensors the active sensor live readings
+     */
+    public DeviceStatus(
+        String uid,
+        String name,
+        String version,
+        String env,
+        String cfgCrc,
+        String ip,
+        long uptimeMs,
+        int pendingTelemetry,
+        boolean ntpSynced,
+        List<LiveReading> sensors
+    ) {
+        this(uid, name, version, env, cfgCrc, ip, uptimeMs, pendingTelemetry, ntpSynced, sensors, null);
+    }
+
     /**
      * Live reading for an active sensor slot. {@code tempVal} is a {@link Number} or String ("Error"/"--").
      *

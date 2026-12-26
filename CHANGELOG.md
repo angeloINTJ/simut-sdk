@@ -2,6 +2,25 @@
 
 Todas as mudanças relevantes deste repositório são registradas aqui. As versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/): enquanto a versão for 0.x, uma versão menor pode mudar a API, e esta página diz o que muda para quem chama o SDK.
 
+## [0.3.0] — 2026-12-26
+
+Compatibilidade completa com o simut-pro **v3.2.6-pro** (2026-12-26, incluindo tudo o que entrou na **v3.2.5-pro**, de 2026-12-25), além da v3.2.4-pro, da v3.1.1-pro, da v3.1.0-pro e da v3.0.4-pro. Validada no **simulador local** (`ci_local.py`) e no E2E local quando disponível; a bancada física em placa real (Pico W e Pico 2 W) fica pendente antes da publicação.
+
+### Para quem chama o SDK (Java API)
+- **Novo: `SimutClient.getSensorDetail(int slot)` e `SensorDetail`** (`PinAssignment`, `ChannelDetail`, `CalibrationPoint`): lê `GET /api/status?sensor=<slot>` (`v3.2.5-pro+`; `tot` contabilizado em todas as famílias de sensores a partir da `v3.2.6-pro`). Valida `slot` em `0..15` antes de enviar, repassa `400`/`404` como `SimutApiException` e falha com `SimutException` clara se o firmware for anterior à `v3.2.5-pro` (que ignora `?sensor=` e devolve `StatusResponse`).
+- **Novo componente: `DeviceStatus.mcuTempC()`** (`Double`, `sys.mcut`, `null` em firmwares anteriores à `v3.2.5-pro`). Mantido construtor de compatibilidade de 10 argumentos delegando `mcuTempC = null`.
+- **Novo: `SimutClient.triggerTelemetrySync()`:** executa `POST /api/action?op=tel_sync`. A partir da `v3.2.5-pro`, Wi-Fi conectado abaixo de `-88 dBm` responde `503 {"ok":false,"error":"low_rssi","rssi":...,"min":-88}` sem `Retry-After`, lançando `SimutApiException(503)` imediatamente sem retry.
+
+### Contrato OpenAPI, validador e ferramentas
+- **`openapi/simut-api.yaml` (`0.3.0`):** `info.description` atualizado com `v3.2.5-pro` e `v3.2.6-pro`; `GET /api/status` ganhou `?sensor=<slot>`, `400`, `404`, `StatusOrSensorDetailResponse` (`StatusResponse | SensorDetailResponse`), `sys.mcut`, `metr.tmn` e `metr.tmx`; `POST /api/action` `503` passou a modelar `ActionUnavailableError` (`PlainErrorResponse | LowRssiError`) com exemplo `lowRssi` sem `Retry-After`.
+- **Validador e mutantes:** `openapi/validate_openapi.py` e `tools/check_openapi_mutants.py` ampliados para `56` schemas (`+23` inline), `74` amostras positivas, `114` negativas e `393/393` mutantes (`53/53` regras, `23/23` controles).
+- **Prosa e paridade de bancada:** `tools/test_openapi_prose.py` ganhou `V326ProseTests`; `tools/bench_openapi_parity.py` agora remove query string ao resolver rotas no contrato e valida `GET /api/status?sensor=<slot>` automaticamente em placas `>= 3.2.5-pro`.
+
+### Simulador, testes, exemplo, laboratório e documentação
+- **Simulador:** `--firmware 3.2.6-pro` é o novo padrão (`FIRMWARE_VERSIONS` com cinco versões: `3.2.6-pro`, `3.2.4-pro`, `3.1.1-pro`, `3.1.0-pro`, `3.0.4-pro`). Implementados `sys.mcut`/`metr.tmn`/`metr.tmx`, `GET /api/status?sensor=<slot>` (com `tot > 0` em todas as famílias saudáveis), `POST /_sim/rssi?dbm=<int>`, campo `rssi` em `GET /_sim/state` e `503 low_rssi` sem `Retry-After` abaixo de `-88 dBm` em `tel_sync`. `simut-1` do Docker Compose passou para `3.2.6-pro`.
+- **Testes:** `java/build_and_test.sh` roda a suíte de integração nas cinco versões com UIDs distintos; adicionados testes unitários, comportamentais, de integração e checagem condicional de bancada para `SensorDetail`, `mcuTempC` e `triggerTelemetrySync` (`low_rssi`).
+- **Exemplo, lab, diagramas e docs:** `run_e2e.py` aceita `--firmware 3.2.6-pro`; versão atualizada para `0.3.0` no exemplo, laboratório, `tools/`, `README.md`, `SECURITY.md`, `java/README.md`, `openapi/README.md`, `docs/MANUAL.md` e SVGs regenerados por `tools/diagramas.py`.
+
 ## [0.2.3] — 2026-12-20
 
 Compatibilidade com o simut-pro **v3.2.4-pro**, de 2026-12-20, além da v3.1.1-pro, da v3.1.0-pro e da v3.0.4-pro (sem mudança na API pública Java; validada no simulador, no E2E local e na bancada física em **Pico W** e **Pico 2 W**).

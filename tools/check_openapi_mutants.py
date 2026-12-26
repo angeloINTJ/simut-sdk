@@ -1039,6 +1039,35 @@ def relaxed_action_slot_param_range(doc: dict[str, Any]) -> None:
     slot_param["schema"]["maximum"] = 99
 
 
+@mutant("negative_slot_range")
+def relaxed_status_sensor_param_max(doc: dict[str, Any]) -> None:
+    params = doc["paths"]["/api/status"]["get"]["parameters"]
+    sensor_param = next(p for p in params if p.get("name") == "sensor")
+    sensor_param["schema"]["maximum"] = 16
+
+
+@mutant("negative_slot_range")
+def relaxed_status_sensor_param_min(doc: dict[str, Any]) -> None:
+    params = doc["paths"]["/api/status"]["get"]["parameters"]
+    sensor_param = next(p for p in params if p.get("name") == "sensor")
+    sensor_param["schema"]["minimum"] = -1
+
+
+@mutant("negative_slot_range")
+def relaxed_sensor_detail_slot_range(doc: dict[str, Any]) -> None:
+    _schema(doc, "SensorDetailResponse")["properties"]["slot"]["maximum"] = 16
+
+
+@mutant("negative_enum_values")
+def sensor_detail_cm_enum_removed(doc: dict[str, Any]) -> None:
+    del _schema(doc, "SensorDetailChannel")["properties"]["cm"]["enum"]
+
+
+@mutant("negative_enum_values")
+def sensor_detail_err_enum_removed(doc: dict[str, Any]) -> None:
+    del _schema(doc, "SensorDetailResponse")["properties"]["err"]["enum"]
+
+
 @mutant("negative_hwid_charset")
 def relaxed_hwid_charset(doc: dict[str, Any]) -> None:
     del doc["components"]["schemas"]["SlotEditItem"]["properties"]["hwId"]["pattern"]
@@ -1163,10 +1192,18 @@ POSITIVE_GUARDS: tuple[tuple[str, str], ...] = (
     ("AuthError", "err"),
     ("LoginSlotsFullError", "retryAfter"),
     ("SectionForbiddenError", "section"),
+    ("SensorDetailResponse", "slot"),
+    ("LowRssiError", "rssi"),
 )
 
 # Schemas that are a oneOf and have a sample for each alternative: dropping any alternative must refuse its sample.
-ONE_OF_SAMPLED: tuple[str, ...] = ("ActionResponse", "ForbiddenError", "CommitForbiddenError")
+ONE_OF_SAMPLED: tuple[str, ...] = (
+    "ActionResponse",
+    "ForbiddenError",
+    "CommitForbiddenError",
+    "StatusOrSensorDetailResponse",
+    "ActionUnavailableError",
+)
 
 
 def _drop_alternative(schema: str, index: int, doc: dict[str, Any]) -> None:
@@ -1403,6 +1440,7 @@ ANSWER_SHAPES: dict[str, AnswerShape] = {
     ),
     "ScanResultsResponse": AnswerShape(("scanning", "found"), {"scanning": _CONST_RULE}),
     "SensorAcceptResponse": AnswerShape(("ok", "epoch_moved"), {"ok": _CONST_RULE}),
+    "LowRssiError": AnswerShape(("ok", "error", "rssi", "min"), {"ok": _CONST_RULE, "error": _CONST_RULE}),
 }
 
 # Rules that fire besides the one of the kind, for the mutants that are one defect seen by two samples. Each is a real

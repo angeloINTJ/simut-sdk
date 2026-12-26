@@ -175,6 +175,82 @@ class StatusAndBodyTests(unittest.TestCase):
         self.assertEqual(len(found), 1, found)
         self.assertIn("não documenta corpo", found[0])
 
+    def test_status_sensor_query_and_v325_fields_match_contract(self) -> None:
+        detail = {
+            "slot": 0,
+            "name": "Câmara 1",
+            "id": "STM0009",
+            "type": "DS18B20",
+            "rom": "28FF641E8016034A",
+            "pe": 1790164800,
+            "ds_res": 12,
+            "i2c": "",
+            "pins": [{"l": "1-Wire", "g": 0}],
+            "err": 0,
+            "mis": 0,
+            "tot": 42,
+            "cerr": 0,
+            "cok": 42,
+            "buf": 10,
+            "win": 10,
+            "int_ms": 2000,
+            "samp_ms": 2000,
+            "hist_min": 1,
+            "age_ms": 250,
+            "al": 1,
+            "ch": [
+                {
+                    "k": "temp",
+                    "i18n": "ch_temp",
+                    "u": "°C",
+                    "dec": 2,
+                    "val": 4.25,
+                    "raw": 4.25,
+                    "min": 2.0,
+                    "max": 8.0,
+                    "off": 0.0,
+                    "cm": "none",
+                    "pts": [],
+                }
+            ],
+        }
+        status = {
+            "sys": {
+                "name": "simut",
+                "ver": "3.2.6-pro",
+                "env": "releasetwo",
+                "uid": "6A73539D612923CA",
+                "mac": "28:cd:c1:0a:1b:2c",
+                "cfg": "3F2A91C4",
+                "uptime": 120000,
+                "rssi": -55,
+                "ip": "192.168.3.33",
+                "theme": 0,
+                "heap_f": 60000,
+                "heap_t": 230400,
+                "heap_lb": 40960,
+                "fs_u": 100000,
+                "fs_t": 1048576,
+                "time": 1790164800,
+                "ntp": 1,
+                "pending": 0,
+                "tel": 1,
+                "hi": 1,
+                "cap": 1,
+                "feat": 262026,
+                "lic": 1,
+                "mcut": 34.5,
+            },
+            "metr": {"so": 10, "se": 0, "tmn": 33.8, "tmx": 35.2},
+            "sensors": [],
+        }
+        self.assertEqual(check("GET", "/api/status", answer(200, body=status)), [])
+        self.assertEqual(check("GET", "/api/status?sensor=0", answer(200, body=detail)), [])
+        self.assertEqual(check("GET", "/api/status?sensor=99", answer(400, body={"error": "Invalid sensor slot"})), [])
+        self.assertEqual(check("GET", "/api/status?sensor=5", answer(404, body={"error": "Sensor not active"})), [])
+        low_rssi = {"ok": False, "error": "low_rssi", "rssi": -92, "min": -88}
+        self.assertEqual(check("POST", "/api/action?op=tel_sync", answer(503, body=low_rssi)), [])
+
 
 if __name__ == "__main__":
     unittest.main()
