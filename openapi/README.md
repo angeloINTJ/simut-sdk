@@ -42,7 +42,7 @@ Cada regra tem mutantes em [`tools/check_openapi_mutants.py`](../tools/check_ope
 | `GET /api/users` | `PERM_USER_MGR` | Lista contas ativas (`id`, `name`, `perms`, `pin`); na v3.1.0-pro, sempre com a conta `server` |
 | `GET /api/status` | `PERM_DASHBOARD` | Identidade (`uid`, `ver`, `cfg`), métricas, `sys.mcut`/`metr.tmn`/`metr.tmx` (v3.2.5-pro+) e leituras; `?sensor=<slot>` devolve detalhes do slot (v3.2.5-pro+, `tot` corrigido na v3.2.6-pro) |
 | `GET /api/config` | `PERM_SYS_CONFIG` | Inclui política de PIN (`pin_min`, `pin_max`, `pin_kb`, `pin_alpha`), `t_port` guardada (na v3.1.0-pro, `0` = porta do transporte) e, na v3.1.0-pro, `log_n` |
-| `GET /api/sensors` | `PERM_SYS_CONFIG` | Catálogo de tipos e 16 slots (`403` também sem sessão) |
+| `GET /api/sensors` | `PERM_SYS_CONFIG` | Catálogo de tipos e slots (11 ou 16) (`403` também sem sessão) |
 | `GET /api/alarms` | `PERM_SYS_CONFIG` | Limites, alarme ativo (`active`) e `maint` restante |
 | `POST /api/commit_all` | `SYS_CONFIG` / `NET_CONFIG` / `USER_MGR` | `_payload` form-urlencoded (<= 6144 B); sempre ler `rejected`; `users.actions` até 16 (a 17ª some sem recusa); ação `perm` na v3.1.0-pro |
 | `POST /api/calib` | `PERM_CALIB` | JSON cru (`application/json`); renomeia DS18B20 pareados ao vivo (sem reboot) e persiste em `/calib.csv` |

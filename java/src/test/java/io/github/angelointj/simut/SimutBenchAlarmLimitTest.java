@@ -67,8 +67,12 @@ public final class SimutBenchAlarmLimitTest {
         SimutConfig cfg = new SimutConfig(base, "admin", adminPass, REQ, 4, Duration.ofSeconds(2), Duration.ofSeconds(60));
         HttpClient http = HttpClient.newBuilder().connectTimeout(REQ).build();
         try (SimutClient adm = new SimutClient(cfg)) {
-            SimutSensor orig = adm.listSensors().stream().filter(SimutSensor::active).findFirst()
-                .orElseThrow(() -> new IllegalStateException("No active sensor slot on the board"));
+            List<SimutSensor> sensors = adm.listSensors();
+            SimutSensor orig = sensors.stream()
+                .filter(s -> s.active() && !"UNKNOWN".equals(s.typeName()))
+                .findFirst()
+                .orElseGet(() -> sensors.stream().filter(SimutSensor::active).findFirst()
+                    .orElseThrow(() -> new IllegalStateException("No active sensor slot on the board")));
             int slot = orig.slot();
             System.out.println("ALARM LIMITS: slot " + slot + " (" + orig.typeName() + "), alarms "
                 + (orig.alarmsActive() ? "on" : "off") + ", maintenance " + orig.maintRemainingSec() + " s, limits "

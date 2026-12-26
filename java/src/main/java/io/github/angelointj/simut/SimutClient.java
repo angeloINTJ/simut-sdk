@@ -743,10 +743,12 @@ public final class SimutClient implements AutoCloseable {
      * <p>Firmware older than {@code v3.2.5-pro} ignores the {@code sensor} query parameter and returns the normal
      * device status snapshot; in that case this method throws {@link SimutException} with a clear message.
      *
-     * @param slot the sensor slot index ({@code 0..15})
+     * @param slot the sensor slot index ({@code 0..15} on 16-slot Wi-Fi builds, {@code 0..10} on 11-slot wired
+     *     ENC28J60 builds; the device answers 400 for indices {@code >= nslot})
      * @return the detailed sensor status
      * @throws IllegalArgumentException if {@code slot} is outside {@code 0..15}; nothing is sent
-     * @throws SimutApiException with status 400 or 404 when the device rejects the slot or it is inactive
+     * @throws SimutApiException with status 400 or 404 when the device rejects the slot (including {@code >= nslot}
+     *     on 11-slot wired builds) or it is inactive
      * @throws SimutException if the device firmware is older than {@code v3.2.5-pro}, the answer is malformed,
      *     the request fails, or the client is closed
      */
@@ -838,7 +840,8 @@ public final class SimutClient implements AutoCloseable {
     }
 
     /**
-     * Returns all 16 sensor slots merged with live alarm/maintenance state from {@code /api/alarms}.
+     * Returns all sensor slots (16 on Wi-Fi builds, 11 on wired ENC28J60 builds) merged with live alarm/maintenance
+     * state from {@code /api/alarms}.
      * Holds the device lock across both calls so concurrent threads cannot interleave requests.
      *
      * @return the sensor slots, as an unmodifiable list

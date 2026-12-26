@@ -420,7 +420,8 @@ paths:
       summary: Identidade do aparelho, saúde, métricas e leituras atuais (`PERM_DASHBOARD`)
       description: |
         Sem `sensor`, devolve `StatusResponse` (`{sys, metr, sensors}`).
-        A partir da **v3.2.5-pro**, aceita `?sensor=<slot>` (`0..15`, inteiro estrito ASCII) para
+        A partir da **v3.2.5-pro**, aceita `?sensor=<slot>` (`0..nslot-1`, inteiro estrito ASCII: `0..15`
+        em builds Wi-Fi de 16 slots, `0..10` em builds Ethernet ENC28J60 de 11 slots) para
         devolver os detalhes de um único sensor ativo (`SensorDetailResponse`), ou `400`/`404`.
         Firmwares anteriores à v3.2.5-pro ignoram `sensor` e devolvem `StatusResponse`.
       parameters:
@@ -435,8 +436,10 @@ paths:
           in: query
           required: false
           description: >-
-            **v3.2.5-pro.** Índice do slot (`0..15`, inteiro estrito ASCII). Quando presente, a rota
-            responde `SensorDetailResponse` em vez de `StatusResponse`, `400` se inválido ou `404` se
+            **v3.2.5-pro.** Índice do slot (`0..nslot-1`, inteiro estrito ASCII: `0..15` em builds
+            Wi-Fi de 16 slots; `0..10` em builds Ethernet ENC28J60 de 11 slots; índices `>= nslot`
+            também respondem `400 Invalid sensor slot`). Quando presente, a rota responde
+            `SensorDetailResponse` em vez de `StatusResponse`, `400` se inválido ou `404` se
             o slot não estiver ativo. Firmwares anteriores ignoram este parâmetro.
           schema:
             type: integer
@@ -452,7 +455,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/StatusOrSensorDetailResponse"
         "400":
-          description: "Parâmetro `sensor` vazio ou fora de `0..15` (`Invalid sensor slot`, v3.2.5-pro)"
+          description: "Parâmetro `sensor` vazio ou fora de `0..nslot-1` (`0..15` em builds Wi-Fi; `0..10` em builds Ethernet ENC28J60) — `Invalid sensor slot`, v3.2.5-pro"
           content:
             application/json:
               schema:
@@ -500,14 +503,14 @@ paths:
     get:
       operationId: getSensors
       tags: [Sensors]
-      summary: Catálogo de tipos e mapa completo dos 16 slots (`PERM_SYS_CONFIG`)
+      summary: Catálogo de tipos e mapa completo dos slots (11 ou 16) (`PERM_SYS_CONFIG`)
       description: |
         **Atenção:** esta rota responde `403 Forbidden` tanto para sessão sem `PERM_SYS_CONFIG`
         quanto para requisição sem sessão (não retorna `401`). Consulte `GET /api/perms` ao
         receber `403` para distinguir sessão expirada de falta de permissão.
       responses:
         "200":
-          description: Catálogo de drivers compilados e os 16 slots (`0..15`)
+          description: Catálogo de drivers compilados e os slots (`0..15` nos builds Wi-Fi de 16 slots; `0..10` nos builds Ethernet ENC28J60 de 11 slots)
           content:
             application/json:
               schema:
@@ -1339,20 +1342,22 @@ components:
       properties:
         nslot:
           type: integer
-          const: 16
+          enum: [11, 16]
+          description: "`16` nos builds Wi-Fi; `11` nos builds Ethernet ENC28J60"
         npin:
           type: integer
           const: 4
         gmax:
           type: integer
-          const: 15
+          enum: [10, 15]
+          description: "`nslot - 1`: `15` nos builds Wi-Fi; `10` nos builds Ethernet ENC28J60"
         types:
           type: array
           items:
             $ref: "#/components/schemas/SensorTypeDescriptor"
         slots:
           type: array
-          minItems: 16
+          minItems: 11
           maxItems: 16
           items:
             $ref: "#/components/schemas/SensorSlotConfig"

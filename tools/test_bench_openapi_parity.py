@@ -251,6 +251,106 @@ class StatusAndBodyTests(unittest.TestCase):
         low_rssi = {"ok": False, "error": "low_rssi", "rssi": -92, "min": -88}
         self.assertEqual(check("POST", "/api/action?op=tel_sync", answer(503, body=low_rssi)), [])
 
+    def test_wired_11_slot_sensors_and_status_match_contract(self) -> None:
+        sensors_11 = {
+            "nslot": 11,
+            "npin": 4,
+            "gmax": 10,
+            "types": [
+                {"t": 2, "n": "DHT22", "nv": 2, "ch": 3, "sn": False, "pins": ["Data"]},
+                {"t": 5, "n": "BMP280", "nv": 2, "ch": 5, "sn": False, "pins": ["SDA", "SCL"]},
+            ],
+            "slots": [
+                {
+                    "i": i,
+                    "a": i == 1,
+                    "t": 2 if i == 1 else 0,
+                    "p": [3, 255, 255, 255] if i == 1 else [255, 255, 255, 255],
+                    "rom": "0000000000000000" if i == 1 else "",
+                    "hwId": "STH0005" if i == 1 else "",
+                    "name": "DHT22" if i == 1 else "",
+                    "al": False,
+                    "lim": {"temp": [0.0, 10.0], "hum": [20.0, 80.0]},
+                    "dec": {"temp": 1, "hum": 0, "press": 0},
+                }
+                for i in range(11)
+            ],
+        }
+        wired_status = {
+            "sys": {
+                "name": "SIM0025",
+                "ver": "3.2.6-pro",
+                "env": "wiretft",
+                "uid": "E6642815E34C1824",
+                "mac": "2A:15:E3:4E:18:24",
+                "cfg": "39E79D98",
+                "uptime": 60000,
+                "link": 1,
+                "ip": "192.168.3.40",
+                "theme": 0,
+                "heap_f": 60000,
+                "heap_t": 230400,
+                "heap_lb": 40960,
+                "fs_u": 100000,
+                "fs_t": 1048576,
+                "time": 1790164800,
+                "ntp": 1,
+                "pending": 0,
+                "tel": 1,
+                "hi": 1,
+                "cap": 1,
+                "feat": 262026,
+                "lic": 1,
+                "mcut": 33.7,
+            },
+            "metr": {"tmn": 33.2, "tmx": 37.4},
+            "sensors": [],
+        }
+        detail_1 = {
+            "slot": 1,
+            "name": "DHT22",
+            "id": "STH0005",
+            "type": "DHT22",
+            "rom": "",
+            "pe": 1790164800,
+            "ds_res": 0,
+            "i2c": "",
+            "pins": [{"l": "Data", "g": 3}],
+            "err": 0,
+            "mis": 0,
+            "tot": 37,
+            "cerr": 0,
+            "cok": 37,
+            "buf": 10,
+            "win": 10,
+            "int_ms": 2000,
+            "samp_ms": 2000,
+            "hist_min": 1,
+            "age_ms": 14,
+            "al": 0,
+            "ch": [
+                {
+                    "k": "temp",
+                    "i18n": "ch_temp",
+                    "u": "°C",
+                    "dec": 1,
+                    "val": 24.5,
+                    "raw": 24.5,
+                    "min": 0.0,
+                    "max": 10.0,
+                    "off": 0.0,
+                    "cm": "none",
+                    "pts": [],
+                }
+            ],
+        }
+        self.assertEqual(check("GET", "/api/sensors", answer(200, body=sensors_11)), [])
+        self.assertEqual(check("GET", "/api/status", answer(200, body=wired_status)), [])
+        self.assertEqual(check("GET", "/api/status?sensor=1", answer(200, body=detail_1)), [])
+        self.assertEqual(check("GET", "/api/status?sensor=11", answer(400, body={"error": "Invalid sensor slot"})), [])
+        bad = check("GET", "/api/sensors", answer(200, body={**sensors_11, "nslot": 12}))
+        self.assertEqual(len(bad), 1, bad)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@ Todas as mudanças relevantes deste repositório são registradas aqui. As vers�
 
 ## [0.3.0] — 2026-12-26
 
-Compatibilidade completa com o simut-pro **v3.2.6-pro** (2026-12-26, incluindo tudo o que entrou na **v3.2.5-pro**, de 2026-12-25), além da v3.2.4-pro, da v3.1.1-pro, da v3.1.0-pro e da v3.0.4-pro. Validada no **simulador local** (`ci_local.py`) e no E2E local quando disponível; a bancada física em placa real (Pico W e Pico 2 W) fica pendente antes da publicação.
+Compatibilidade completa com o simut-pro **v3.2.6-pro** (2026-12-26, incluindo tudo o que entrou na **v3.2.5-pro**, de 2026-12-25), além da v3.2.4-pro, da v3.1.1-pro, da v3.1.0-pro e da v3.0.4-pro. Validada no **simulador local**, no **E2E local** e em **bancada física** no **Pico W** (Wi-Fi e Ethernet ENC28J60) e no **Pico 2 W** ([`docs/VERIFICATION.md`](docs/VERIFICATION.md)).
 
 ### Para quem chama o SDK (Java API)
 - **Novo: `SimutClient.getSensorDetail(int slot)` e `SensorDetail`** (`PinAssignment`, `ChannelDetail`, `CalibrationPoint`): lê `GET /api/status?sensor=<slot>` (`v3.2.5-pro+`; `tot` contabilizado em todas as famílias de sensores a partir da `v3.2.6-pro`). Valida `slot` em `0..15` antes de enviar, repassa `400`/`404` como `SimutApiException` e falha com `SimutException` clara se o firmware for anterior à `v3.2.5-pro` (que ignora `?sensor=` e devolve `StatusResponse`).
@@ -13,8 +13,9 @@ Compatibilidade completa com o simut-pro **v3.2.6-pro** (2026-12-26, incluindo t
 
 ### Contrato OpenAPI, validador e ferramentas
 - **`openapi/simut-api.yaml` (`0.3.0`):** `info.description` atualizado com `v3.2.5-pro` e `v3.2.6-pro`; `GET /api/status` ganhou `?sensor=<slot>`, `400`, `404`, `StatusOrSensorDetailResponse` (`StatusResponse | SensorDetailResponse`), `sys.mcut`, `metr.tmn` e `metr.tmx`; `POST /api/action` `503` passou a modelar `ActionUnavailableError` (`PlainErrorResponse | LowRssiError`) com exemplo `lowRssi` sem `Retry-After`.
-- **Validador e mutantes:** `openapi/validate_openapi.py` e `tools/check_openapi_mutants.py` ampliados para `56` schemas (`+23` inline), `74` amostras positivas, `114` negativas e `393/393` mutantes (`53/53` regras, `23/23` controles).
+- **Validador e mutantes:** `openapi/validate_openapi.py` e `tools/check_openapi_mutants.py` ampliados para `56` schemas (`+23` inline), `75` amostras positivas, `118` negativas e `393/393` mutantes (`53/53` regras, `23/23` controles).
 - **Prosa e paridade de bancada:** `tools/test_openapi_prose.py` ganhou `V326ProseTests`; `tools/bench_openapi_parity.py` agora remove query string ao resolver rotas no contrato e valida `GET /api/status?sensor=<slot>` automaticamente em placas `>= 3.2.5-pro`.
+- **Builds cabeados ENC28J60 de 11 slots:** `SensorsResponse` (e as suítes `SimutBenchVerificationTest` e `SimutBenchAlarmLimitTest`) passaram a aceitar builds Ethernet ENC28J60 de 11 slots além dos builds Wi-Fi de 16 slots (`nslot` em `{11, 16}`, `gmax` em `{10, 15}`, `slots` com `11..16` itens; preferência por driver compilado ao selecionar slot ativo na bancada).
 
 ### Simulador, testes, exemplo, laboratório e documentação
 - **Simulador:** `--firmware 3.2.6-pro` é o novo padrão (`FIRMWARE_VERSIONS` com cinco versões: `3.2.6-pro`, `3.2.4-pro`, `3.1.1-pro`, `3.1.0-pro`, `3.0.4-pro`). Implementados `sys.mcut`/`metr.tmn`/`metr.tmx`, `GET /api/status?sensor=<slot>` (com `tot > 0` em todas as famílias saudáveis), `POST /_sim/rssi?dbm=<int>`, campo `rssi` em `GET /_sim/state` e `503 low_rssi` sem `Retry-After` abaixo de `-88 dBm` em `tel_sync`. `simut-1` do Docker Compose passou para `3.2.6-pro`.

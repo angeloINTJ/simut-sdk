@@ -155,11 +155,15 @@ public final class SimutBenchVerificationTest {
                 evictor.login();
             }
             List<SimutSensor> sensorsAfterEvict = srv.listSensors();
-            assertTrue(sensorsAfterEvict.size() == 16, "Expected 16 slots after auto-relogin");
-            System.out.println("BENCH STEP 3 OK: /api/sensors 403 auto-relogin verified");
+            int slotCount = sensorsAfterEvict.size();
+            assertTrue(slotCount == 11 || slotCount == 16, "Expected 11 or 16 slots after auto-relogin, got " + slotCount);
+            System.out.println("BENCH STEP 3 OK: /api/sensors 403 auto-relogin verified (" + slotCount + " slots)");
 
             // 5. Live alarm limits & maintenance window
-            SimutSensor firstActive = sensorsAfterEvict.stream().filter(SimutSensor::active).findFirst().orElseThrow();
+            SimutSensor firstActive = sensorsAfterEvict.stream()
+                .filter(s -> s.active() && !"UNKNOWN".equals(s.typeName()))
+                .findFirst()
+                .orElseGet(() -> sensorsAfterEvict.stream().filter(SimutSensor::active).findFirst().orElseThrow());
             int slot = firstActive.slot();
             if (atLeast(st.version(), 3, 2, 5)) {
                 assertTrue(st.mcuTempC() != null, "Expected sys.mcut on firmware " + st.version());

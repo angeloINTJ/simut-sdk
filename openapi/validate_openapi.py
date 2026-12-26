@@ -365,6 +365,54 @@ def _commit_payload_of_bytes(size: int) -> str:
     return text + " " * (size - len(text.encode("utf-8")))
 
 
+SENSORS_16_BODY: dict[str, Any] = {
+    "nslot": 16,
+    "npin": 4,
+    "gmax": 15,
+    "types": [{"t": 1, "n": "DS18B20", "nv": 1, "ch": 1, "sn": True, "pins": ["1-Wire"]}],
+    "slots": [
+        {
+            "i": i,
+            "a": i == 0,
+            "t": 1 if i == 0 else 0,
+            "p": [0, 255, 255, 255] if i == 0 else [255, 255, 255, 255],
+            "rom": "28FF641E8016034A" if i == 0 else "",
+            "hwId": "STM0009" if i == 0 else "",
+            "name": "Câmara 1" if i == 0 else "",
+            "al": i == 0,
+            "lim": {"temp": [2.0, 8.0]},
+            "dec": {"temp": 2, "hum": 1, "press": 1},
+        }
+        for i in range(16)
+    ],
+}
+
+SENSORS_11_BODY: dict[str, Any] = {
+    "nslot": 11,
+    "npin": 4,
+    "gmax": 10,
+    "types": [
+        {"t": 2, "n": "DHT22", "nv": 2, "ch": 3, "sn": False, "pins": ["Data"]},
+        {"t": 5, "n": "BMP280", "nv": 2, "ch": 5, "sn": False, "pins": ["SDA", "SCL"]},
+    ],
+    "slots": [
+        {
+            "i": i,
+            "a": i == 1,
+            "t": 2 if i == 1 else 0,
+            "p": [3, 255, 255, 255] if i == 1 else [255, 255, 255, 255],
+            "rom": "0000000000000000" if i == 1 else "",
+            "hwId": "STH0005" if i == 1 else "",
+            "name": "Sala" if i == 1 else "",
+            "al": i == 1,
+            "lim": {"temp": [0.0, 10.0], "hum": [20.0, 80.0]},
+            "dec": {"temp": 1, "hum": 0, "press": 0},
+        }
+        for i in range(11)
+    ],
+}
+
+
 # (target, sample): the sample is valid for the firmware and the target must accept it.
 POSITIVE_CASES: list[tuple[SampleTarget, Any]] = [
     (
@@ -373,30 +421,8 @@ POSITIVE_CASES: list[tuple[SampleTarget, Any]] = [
     ),
     ("LoginSuccessResponse", {"ok": True, "redirect": "/force_chpass"}),
     ("UserAccount", {"id": 3, "name": "joao", "perms": 6144, "pin": True}),
-    (
-        "SensorsResponse",
-        {
-            "nslot": 16,
-            "npin": 4,
-            "gmax": 15,
-            "types": [{"t": 1, "n": "DS18B20", "nv": 1, "ch": 1, "sn": True, "pins": ["1-Wire"]}],
-            "slots": [
-                {
-                    "i": i,
-                    "a": i == 0,
-                    "t": 1 if i == 0 else 0,
-                    "p": [0, 255, 255, 255] if i == 0 else [255, 255, 255, 255],
-                    "rom": "28FF641E8016034A" if i == 0 else "",
-                    "hwId": "STM0009" if i == 0 else "",
-                    "name": "Câmara 1" if i == 0 else "",
-                    "al": i == 0,
-                    "lim": {"temp": [2.0, 8.0]},
-                    "dec": {"temp": 2, "hum": 1, "press": 1},
-                }
-                for i in range(16)
-            ],
-        },
-    ),
+    ("SensorsResponse", SENSORS_16_BODY),
+    ("SensorsResponse", SENSORS_11_BODY),
     (
         "AlarmsResponse",
         {
@@ -822,6 +848,10 @@ NEGATIVE_CASES: list[tuple[str, SampleTarget, Any, str]] = [
     ("t_port", "ConfigResponse", {**CONFIG_V310_BODY, "t_port": -1}, "t_port abaixo de 0 em GET /api/config"),
     ("t_port", "ConfigResponse", {**CONFIG_V310_BODY, "t_port": 65536}, "t_port acima de 65535 em GET /api/config"),
     ("t_port", "ConfigResponse", {**CONFIG_V310_BODY, "t_port": ""}, 't_port "" em GET /api/config (o aparelho devolve o inteiro guardado)'),
+    ("enum_values", "SensorsResponse", {**SENSORS_11_BODY, "nslot": 12}, "nslot fora de {11, 16}"),
+    ("enum_values", "SensorsResponse", {**SENSORS_11_BODY, "gmax": 11}, "gmax fora de {10, 15}"),
+    ("max_items", "SensorsResponse", {**SENSORS_11_BODY, "slots": SENSORS_11_BODY["slots"][:10]}, "slots com 10 itens (abaixo de minItems 11)"),
+    ("max_items", "SensorsResponse", {**SENSORS_16_BODY, "slots": [*SENSORS_16_BODY["slots"], SENSORS_16_BODY["slots"][-1]]}, "slots com 17 itens (acima de maxItems 16)"),
     # The closed answers: an extra property, each field missing, each constant with another value (CLOSED_ANSWERS).
     *_closed_answer_negatives(),
 ]
