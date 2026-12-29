@@ -2434,8 +2434,8 @@ class SimutFirmwareVersionTests(unittest.TestCase):
         return self._auth(client, "server", "Plataforma2026")
 
     def test_the_firmware_is_one_of_those_reproduced_and_says_so(self) -> None:
-        self.assertEqual(simut_sim.FIRMWARE_VERSIONS, ("3.2.6-pro", "3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro"))
-        self.assertEqual(SimutDevice().ver, "3.2.6-pro")
+        self.assertEqual(simut_sim.FIRMWARE_VERSIONS, ("3.3.1-pro", "3.3.0-pro", "3.2.6-pro", "3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro"))
+        self.assertEqual(SimutDevice().ver, "3.3.1-pro")
         for ver in ("3.0.3-pro", "3.2.3-pro", "3.2.7-pro"):
             with self.assertRaises(ValueError):
                 SimutDevice(ver=ver)
@@ -2558,8 +2558,8 @@ class SimutFirmwareVersionTests(unittest.TestCase):
         self.assertEqual(rejected(mgr, {"type": "perm", "id": mgr_slot, "perms": 1}), ["users.id"])
         self.assertEqual(rejected(mgr, {"type": "perm", "id": op, "perms": 6144 | 0x20}), ["users.perms"])
         self.assertIsNone(rejected(mgr, {"type": "perm", "id": op, "perms": 2048}))
-        # The bits must be there and fit the 13 the web knows; the account must exist
-        for bad in ({"type": "perm", "id": op}, {"type": "perm", "id": op, "perms": 8192},
+        # The bits must be there and fit the mask for this version; the account must exist
+        for bad in ({"type": "perm", "id": op}, {"type": "perm", "id": op, "perms": 32768 if device._since("3.3.0-pro") else 8192},
                     {"type": "perm", "id": op, "perms": -1}, {"type": "perm", "id": op, "perms": True},
                     {"type": "perm", "id": op, "perms": None}, {"type": "perm", "id": op, "perms": "abc"}):
             self.assertEqual(rejected(admin, bad), ["users.perms"], bad)
@@ -2573,7 +2573,7 @@ class SimutFirmwareVersionTests(unittest.TestCase):
         self.assertEqual(rejected(server, {"type": "perm", "id": fr, "perms": 0x11}), ["users.perms"])
         for target in (0, 9, 2):
             self.assertEqual(rejected(server, {"type": "perm", "id": target, "perms": 1}), ["users.id"], target)
-        # An admin: any account but slot 0 and its own, any of the 13 bits, the server's included
+        # An admin: any account but slot 0 and its own, any assignable bit, the server's included
         self.assertIsNone(rejected(admin, {"type": "perm", "id": 2, "perms": 7945}))
         self.assertEqual(self._users(client, admin)["server"]["perms"], 7945)
         # The admin by its bits outside slot 0 too: the server's bits and its password, but neither slot 0 nor itself. The board
@@ -2926,7 +2926,7 @@ class SimutFirmwareV326Tests(SimutFirmwareV324Tests):
         detail_v = build_validator(doc, "SensorDetailResponse")
         union_v = build_validator(doc, "StatusOrSensorDetailResponse")
 
-        _, client = self._start("3.2.6-pro")
+        _, client = self._start(self.V310)
         auth = self._auth(client, "admin", "admin1234")
         st, _, status = client.get_json("/api/status", auth)
         self.assertEqual(st, 200)
@@ -2978,7 +2978,7 @@ class SimutFirmwareV326Tests(SimutFirmwareV324Tests):
         doc = yaml.safe_load((ROOT / "openapi" / "simut-api.yaml").read_text(encoding="utf-8"))
         unavail_v = build_validator(doc, "ActionUnavailableError")
 
-        _, client = self._start("3.2.6-pro")
+        _, client = self._start(self.V310)
         auth = self._auth(client, "admin", "admin1234")
         self.assertEqual(client.get_json("/_sim/state")[2]["rssi"], -55)
         self.assertEqual(client.post_form("/_sim/rssi?dbm=1", {})[0], 400)
@@ -3006,6 +3006,141 @@ class SimutFirmwareV326Tests(SimutFirmwareV324Tests):
         old_auth = self._auth(old_client, "admin", "admin1234")
         self.assertEqual(old_client.post_form("/_sim/rssi?dbm=-89", {})[0], 200)
         self.assertEqual(old_client.post_form("/api/action?op=tel_sync", {}, old_auth)[0], 200)
+
+
+class SimutFirmwareV330Tests(SimutFirmwareV326Tests):
+    V310 = "3.3.0-pro"
+
+    def test_v330_layout_is_per_account_and_rate_limit_precedes_touch(self) -> None:
+        device, client = self._start("3.3.0-pro")
+        admin = self._auth(client, "admin", "admin1234")
+        service = self._auth(client, "servidor", "servidor1234")
+        route = "/api/dash_layout"
+        self.assertEqual(client.get_json(route)[0], 401)
+        layout = {"layout": "info,metr/sens;40,60;metr;sens:300"}
+        with mock.patch("simut_sim.time.monotonic", return_value=time.monotonic()):
+            self.assertEqual(client.post_form(route, layout, service)[2], layout)
+            self.assertEqual(client.post_form(route, layout, admin)[0], 429)
+        self.assertEqual(client.get_json(route, admin)[2], {"layout": ""})
+        self.assertEqual(client.get_json(route, service)[2], layout)
+        device._rate_limits.clear()
+        device._touch_until = time.monotonic() + 5
+        st, hdrs, _ = client.post_form(route, layout, admin)
+        self.assertEqual((st, hdrs["retry-after"]), (503, "5"))
+        device._touch_until = 0
+        for bad in ("info/info", "info;;tel", "info;4", "info/sens;5", "sens;;;sens:119", "info////", "a" * 193):
+            device._rate_limits.clear()
+            self.assertEqual(client.post_form(route, {"layout": bad}, service)[0], 400, bad)
+        self.assertEqual(client.get_json(route, service)[2], layout)
+        self._act(client, admin, {"type": "del", "id": 1}, {"type": "add", "name": "servidor", "perms": 1})
+        replacement = device._users[1]
+        assert replacement
+        self.assertEqual(replacement.dashboard_layout, "")
+
+    def test_v330_live_streams_permissions_filters_cursors_and_lifetime(self) -> None:
+        device, client = self._start("3.3.0-pro")
+        admin = self._auth(client, "admin", "admin1234")
+        service = self._auth(client, "servidor", "servidor1234")
+        route = "/api/term"
+        tel = route + "?ch=tel"
+        log = route + "?ch=syslog"
+        self.assertEqual(client.get_json(tel)[0], 401)
+        self.assertEqual(client.get_json(tel, service)[0], 403)
+        self.assertEqual(client.get_json(route, admin)[0], 400)
+        self.assertFalse(client.get_json(log, admin)[2]["active"])
+        for bad in ({"ch": "tel", "op": "level", "lvl": "1"}, {"ch": "syslog", "op": "level"},
+                    {"ch": "syslog", "op": "start", "lvl": "5"}):
+            self.assertEqual(client.post_form(route, bad, admin)[0], 400)
+        spec = yaml.safe_load((ROOT / "openapi" / "simut-api.yaml").read_text())
+        for ch in ("tel", "syslog"):
+            st, _, response = client.post_form(route, {"op": "start", "ch": ch, "lvl": "WARN"}, admin)
+            self.assertEqual(st, 200)
+            build_validator(spec, "TerminalControl").validate(response)
+        for _ in range(5):
+            self.assertEqual(client.post_form("/api/action", {"op": "tel_sync"}, admin)[0], 200)
+        self.assertEqual(client.get_json(log, admin)[2]["items"], [])
+        _, _, poll = client.get_json(tel + "&since=2", admin)
+        build_validator(spec, "TerminalPoll").validate(poll)
+        self.assertEqual([item["seq"] for item in poll["items"]], [3, 4, 5])
+        self.assertEqual((poll["next"], poll["dropped"]), (6, 1))
+        self.assertEqual(client.get_json(tel + "&since=4294967295", admin)[2]["items"], [])
+        device._terminals["tel"].last_poll -= 61
+        self.assertFalse(client.get_json(tel, admin)[2]["active"])
+        self.assertTrue(client.get_json(log, admin)[2]["active"])
+        client.request("GET", "/logout", admin)
+        self.assertFalse(device._terminals["syslog"].active)
+
+    def test_v330_grants_are_versioned_and_never_include_full_admin(self) -> None:
+        for ver, ceiling in (("3.2.6-pro", 8191), ("3.3.0-pro", 32767)):
+            _, client = self._start(ver)
+            admin = self._auth(client, "admin", "admin1234")
+            for bits in (8191, 8192, 16384, 32767, 32768, 65535):
+                for action in ({"type": "add", "name": "diag", "perms": bits},
+                               {"type": "perm", "id": 1, "perms": bits}):
+                    resp = self._act(client, admin, action, dry=True)
+                    self.assertEqual(resp.get("rejected", []), [] if bits <= ceiling else ["users.perms"], (ver, action))
+            if ceiling == 8191:
+                for route in ("/api/dash_layout", "/api/term?ch=tel"):
+                    self.assertEqual(client.request("GET", route, admin)[0], 404)
+
+
+class SimutFirmwareV331Tests(SimutFirmwareV330Tests):
+    V310 = "3.3.1-pro"
+
+    def test_v331_monitor_channels_and_layout_are_versioned(self) -> None:
+        for version, expected in (("3.3.0-pro", 400), (self.V310, 200)):
+            device, client = self._start(version)
+            admin = self._auth(client, "admin", "admin1234")
+            self.assertEqual(client.post_form("/api/dash_layout", {"layout": "info/mem;40,60"}, admin)[0], expected)
+            for ch in ("mem", "flash"):
+                self.assertEqual(client.get_json("/api/term?ch=" + ch, admin)[0], expected)
+                self.assertEqual(client.post_form("/api/term", {"ch": ch, "op": "start"}, admin)[0], expected)
+            for invalid in ("flash", "info/disp/mett", "info/disp/metr/sens/sys/tel/mem", "mem/mem"):
+                device._rate_limits.clear()
+                self.assertEqual(client.post_form("/api/dash_layout", {"layout": invalid}, admin)[0], 400)
+
+    def test_v331_capture_windows_and_summaries(self) -> None:
+        device, client = self._start(self.V310)
+        admin = self._auth(client, "admin", "admin1234")
+        service = self._auth(client, "servidor", "servidor1234")
+        doc = yaml.safe_load((ROOT / "openapi" / "simut-api.yaml").read_text())
+        poll = build_validator(doc, "TerminalPoll")
+        control = build_validator(doc, "TerminalControl")
+        for ch in ("mem", "flash"):
+            url = "/api/term?ch=" + ch
+            self.assertEqual(client.get_json(url, service)[0], 403)
+            self.assertEqual(client.post_form(url, {"op": "level", "lvl": "1"}, admin)[0], 400)
+            with mock.patch("simut_sim.time.monotonic", return_value=time.monotonic()) as clock:
+                def command(op: str, path: str = url) -> dict[str, Any]:
+                    status, _, result = client.post_form(path, {"op": op}, admin)
+                    self.assertEqual(status, 200)
+                    control.validate(result)
+                    return result
+                self.assertEqual(command("start")["next"], 2)
+                data = client.get_json(url, admin)[2]
+                poll.validate(data)
+                self.assertEqual(len(data["items"]), 1)
+                self.assertIn("sum", data)
+                self.assertIn("sram" if ch == "mem" else "hm", data)
+                clock.return_value += 40
+                self.assertEqual(len(client.get_json(url + "&since=1", admin)[2]["items"]), 40)
+                clock.return_value += 25
+                data = client.get_json(url, admin)[2]
+                poll.validate(data)
+                self.assertEqual((len(data["items"]), data["dropped"], data["next"]), (60, 6, 67))
+                self.assertEqual(command("clear")["next"], 67)
+                empty = client.get_json(url, admin)[2]
+                poll.validate(empty)
+                self.assertEqual(empty["items"], [])
+                self.assertFalse(any(empty["sum"].values()))
+                self.assertEqual(empty.get("hm", []), [])
+                self.assertFalse(command("stop")["active"])
+                self.assertEqual(command("start")["next"], 2)
+                clock.return_value += 61
+                idle = client.get_json(url, admin)[2]
+                poll.validate(idle)
+                self.assertFalse(idle["active"])
+                self.assertNotIn("sum", idle)
 
 
 if __name__ == "__main__":

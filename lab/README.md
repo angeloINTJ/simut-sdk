@@ -1,10 +1,10 @@
 # Laboratório local interativo do `simut-sdk`
 
-Este laboratório sobe um ambiente completo no seu PC para você ver, na prática, como um backend Java usa o **`simut-sdk-0.3.0.jar`** para conversar com aparelhos SIMUT e manter um banco sincronizado, **sem Tomcat, PostgreSQL, Docker nem placa física**.
+Este laboratório sobe um ambiente completo no seu PC para você ver, na prática, como um backend Java usa o **`simut-sdk-0.4.0.jar`** para conversar com aparelhos SIMUT e manter um banco sincronizado, **sem Tomcat, PostgreSQL, Docker nem placa física**.
 
 ## Como iniciar, usar e parar
 
-1. **Subir o ambiente.** Precisa do JAR do SDK em `java/target/simut-sdk-0.3.0.jar`. O script o gera se não existir e o gera de novo se alguma fonte de `java/src/main/java` for mais nova que ele (um JAR velho rodaria um SDK que já não é o do repositório). Compila em `LAB_BUILD_DIR/sdk-classes` e troca o JAR por rename, sem tocar em `java/target/classes`. O `java/build_and_test.sh` troca o dele do mesmo jeito (grava ao lado e faz `mv`), então um start que rode durante o build nunca lê o JAR faltando ou pela metade. Um JAR escolhido por você com `SIMUT_SDK_JAR` nunca é gerado nem trocado:
+1. **Subir o ambiente.** Precisa do JAR do SDK em `java/target/simut-sdk-0.4.0.jar`. O script o gera se não existir e o gera de novo se alguma fonte de `java/src/main/java` for mais nova que ele (um JAR velho rodaria um SDK que já não é o do repositório). Compila em `LAB_BUILD_DIR/sdk-classes` e troca o JAR por rename, sem tocar em `java/target/classes`. O `java/build_and_test.sh` troca o dele do mesmo jeito (grava ao lado e faz `mv`), então um start que rode durante o build nunca lê o JAR faltando ou pela metade. Um JAR escolhido por você com `SIMUT_SDK_JAR` nunca é gerado nem trocado:
    ```bash
    bash lab/start_lab.sh
    ```
@@ -27,7 +27,7 @@ Todas são opcionais; o `start_lab.sh` repassa as três portas ao Java, então n
 | `LAB_PORT` | `8090` | Painel e backend (só escutam em `127.0.0.1`) |
 | `SIM1_PORT` | `18081` | Simulador 1, "Câmara Fria 01" |
 | `SIM2_PORT` | `18082` | Simulador 2, "Sala Vacinas 02" |
-| `SIMUT_SDK_JAR` | `java/target/simut-sdk-0.3.0.jar` | JAR do SDK a usar. Só o JAR padrão é gerado (e regenerado, quando uma fonte é mais nova). Se apontar para outro caminho e ele não existir, o script falha em vez de gerar um |
+| `SIMUT_SDK_JAR` | `java/target/simut-sdk-0.4.0.jar` | JAR do SDK a usar. Só o JAR padrão é gerado (e regenerado, quando uma fonte é mais nova). Se apontar para outro caminho e ele não existir, o script falha em vez de gerar um |
 | `LAB_LOCK_WAIT_SEC` | `120` | Só do `stop_lab.sh`: quantos segundos esperar um start ou stop em andamento terminar antes de desistir com erro. O `start_lab.sh` não espera: sai na hora |
 | `LAB_BUILD_DIR` | `lab/build` | Classes compiladas, logs, arquivos `.pid` e `db_state.json` |
 | `SIMUT_SERVICE_USER` | `servidor` | Conta com que o backend entra nos aparelhos. É a conta "do laboratório": o painel a marca, e o backend recusa resetar a senha ou excluir essa conta (`409`). O overview informa o nome em `labServiceUser` |
@@ -60,7 +60,7 @@ A produção de ponta a ponta, que a tabela compara com o laboratório: o front,
 | No laboratório (`lab/`) | Na produção real | Papel |
 |---|---|---|
 | [`SimutLabServer.java`](src/lab/SimutLabServer.java) (porta `8090`) | **Tomcat 11 + Java 21** (com `SimutClientRegistry` no `ServletContextListener`) | Backend que recebe os cliques do painel, serializa as chamadas por placa e recebe webhooks |
-| [`java/target/simut-sdk-0.3.0.jar`](../java/README.md) | O mesmo `.jar` em `WEB-INF/lib` ou via Maven | Biblioteca que gerencia login SHA-256, token `Bearer`, retry de `503` e `X-SIMUT-Cfg` |
+| [`java/target/simut-sdk-0.4.0.jar`](../java/README.md) | O mesmo `.jar` em `WEB-INF/lib` ou via Maven | Biblioteca que gerencia login SHA-256, token `Bearer`, retry de `503` e `X-SIMUT-Cfg` |
 | `lab/build/db_state.json` | **PostgreSQL** (`simut_devices`, `simut_sensors`, `simut_users`) | Banco onde o servidor guarda o último snapshot sincronizado de cada aparelho e os últimos webhooks |
 | [`web/index.html`](web/index.html) | **Frontend React / TypeScript** | Painel do operador no navegador (nunca fala direto com o SIMUT) |
 | 2x [`simulator/simut_sim.py`](../simulator/README.md) (`18081` e `18082`) | **Placas SIMUT físicas** na rede | Microcontroladores com sensores, tela TFT, limite de 3 sessões e webhooks |
@@ -105,7 +105,7 @@ O `SimutLabServer` escuta só em `127.0.0.1` e, como exemplo para produção:
 | Ordem das rotas | Método e rota são conferidos antes da trava do aparelho: um `404` não espera por um `touch-test` (esperava 4,5 s) |
 | Webhook `/webhook/simut` | Recusa qualquer requisição com cabeçalho `Origin` (o firmware não o envia; um navegador sempre envia). Exige `X-SIMUT-Uid` de um aparelho conhecido (400 e 404). O registry tem cooldown de 1 s por aparelho (contado a partir do fim da sincronização anterior), para um POST forjado não disparar sincronizações completas em laço; o webhook que cai dentro da janela é descartado, não reenfileirado, então o banco só equaliza no próximo webhook com CRC diferente depois dela |
 | Tamanho do que o webhook deixa guardado | Cada evento guarda só os primeiros 512 bytes do JSON (`eventsTruncated: true` e `payloadBytes`, o tamanho original, dizem que houve corte; um evento pequeno fica inteiro), e a lista tem no máximo 50 eventos. Com 60 webhooks de 64 KiB, o `db_state.json` passou de 17,6 MB para 41 KB, o overview de 6,4 MB para 87 KB e a mediana por POST de 51 ms para 3 ms (medido em 2026-12-09). O cabeçalho `X-SIMUT-Cfg` também só é guardado até 64 bytes |
-| Permissões | `perms` só aceita os bits conhecidos de `SimutPermissions` (`0` a `8191`); `65535` não cria administrador |
+| Permissões | `perms` só aceita os bits conhecidos de `SimutPermissions` (`0` a `32767` na v3.3.0-pro e `0` a `8191` nas anteriores, sempre dentro dos bits da conta de serviço `servidor`); `65535` não cria administrador |
 | Conta de serviço | Reset de senha e exclusão da conta que o laboratório usa retornam `409` (`labServiceUser` no overview informa o nome) |
 | Banco local | `db_state.json` é gravado em arquivo temporário e trocado por rename atômico: quem lê vê sempre um JSON inteiro. Um snapshot mais antigo nunca é gravado por cima de um mais novo: os pedidos do painel andam sob a trava por aparelho, e todo snapshot leva um carimbo de ordem tomado ANTES da leitura (na sincronização por webhook, que não pega a trava, o do instante em que ela foi pedida, não o do fim da leitura). A gravação não segura a trava do estado do backend, e pedidos que chegam juntos (webhooks, sincronizações) dividem uma só gravação, que leva o estado mais novo; cada pedido só responde depois de o arquivo ter a mudança dele. Webhooks em sequência gravam uma vez cada (o arquivo tem cerca de 41 KB): o evento aceito já está no arquivo quando a resposta sai. Se a gravação falhar (pasta sem permissão de escrita, disco cheio), o pedido não diz `200`: responde `500` do tipo `DbStateWriteFailed`, com o motivo e a pasta na mensagem, e o trace registra `Backend -> Banco` com `ok=false`. O estado novo fica na memória e entra no arquivo na próxima gravação que der certo (um webhook, ou *Sincronizar aparelho*). Um webhook com `X-SIMUT-Cfg` novo equaliza mesmo assim: o trace e a sincronização acontecem antes do `500`, a memória e o painel passam ao cfg do aparelho, e o trace da sincronização diz que só o `db_state.json` ficou para trás, com o motivo. Na subida o aparelho é lido uma vez, não quinze, e o trace diz que a carga não chegou ao arquivo. Em *criar usuário* e *redefinir senha*, que devolvem a senha temporária uma única vez, o `500` não cala a senha perdida: diz que a conta foi criada (ou a senha redefinida) no aparelho, que o `db_state.json` não foi gravado e por quê, e que por isso a senha temporária não é mostrada (ela não vai para o corpo do erro, nem para o trace, nem para o log); libere a pasta e redefina a senha dessa conta |
 | Falhas | Nenhum erro inesperado fica sem resposta HTTP (500 com mensagem curta); falha da equalização assíncrona aparece no trace log. Uma conexão que cai (ou que o prazo do JDK corta) com o corpo do pedido pela metade vira uma linha no log, sem pilha: nada foi gravado, porque o corpo é lido antes de qualquer efeito. Com o simulador do aparelho fora do ar, `sim/reset` e `sim/panel-edit` respondem `502 SimulatorError`, com a mensagem dizendo que o simulador não respondeu e como subi-lo de novo (`bash lab/start_lab.sh`), e o trace registra a falha; as rotas que falam pelo SDK já respondiam `502 SimutException`. Um erro inesperado de verdade continua com a pilha |
@@ -125,7 +125,7 @@ A CSP de `GET /` é calculada do `index.html` que está no disco, então editar 
 O `lab/test_lab.py` (biblioteca padrão do Python) sobe dois simuladores e o lab em portas livres, exercita as defesas acima por HTTP cru, roda uma sonda Java no mesmo pacote do servidor, executa o `start_lab.sh` e o `stop_lab.sh` numa cópia da árvore e derruba tudo no fim, mesmo quando um teste falha. Os trabalhos lentos e independentes (a sonda, as subidas e paradas de scripts, a inundação de conexões paradas, o touch-test sem snapshot) rodam em paralelo ao backend, cada um com a sua pilha:
 
 ```bash
-bash java/build_and_test.sh      # gera java/target/simut-sdk-0.3.0.jar
+bash java/build_and_test.sh      # gera java/target/simut-sdk-0.4.0.jar
 python3 lab/test_lab.py          # cerca de 92 s (73 testes, medido em 2026-12-17)
 python3 lab/test_lab.py -k webhook
 ```

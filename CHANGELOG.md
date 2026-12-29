@@ -2,6 +2,16 @@
 
 Todas as mudanças relevantes deste repositório são registradas aqui. As versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/): enquanto a versão for 0.x, uma versão menor pode mudar a API, e esta página diz o que muda para quem chama o SDK.
 
+## [0.4.0] — Em preparação
+
+Suporte ao simut-pro **v3.3.1-pro** e à **v3.3.0-pro**, mantendo as versões de firmware anteriores já atendidas.
+
+- **Diagnósticos na v3.3.1-pro.** Os canais `MEM` e `FLASH` incluem amostras e resumos da captura. O layout aceita o painel `mem`. O novo `Telemetry.trace()` traz o contexto e os tempos de DNS, TCP, TLS e HTTP quando disponíveis.
+- **Permissões.** `SimutPermissions` identifica `DISPLAY_VIEW` (`0x2000`) e `TERMINAL_VIEW` (`0x4000`). Ao recompilar, `ALL_BITS` muda de `0x1FFF` para `0x7FFF`. Use `LEGACY_ALL_BITS` para preservar a máscara anterior. As contas de serviço e `FULL_ADMIN` mantêm seus valores.
+- **Java.** `getDashboardLayout()` e `setDashboardLayout(String)` operam sobre o layout da própria conta. `getTerminal` e `controlTerminal` usam `TerminalSnapshot` para consultar e controlar syslog e telemetria. O controle afeta todas as sessões do aparelho.
+- **Contrato e simulador.** OpenAPI inclui `GET` e `POST` em `/api/dash_layout` e `/api/term`. O simulador e o Compose usam a v3.3.1-pro por padrão. O laboratório reconhece os novos bits e o exemplo Tomcat aceita a nova versão em `--firmware`.
+- **Verificação.** [Simulador, E2E e bancada por versão](docs/VERIFICATION.md#compatibilidade-com-a-v331-pro-2026-12-29).
+
 ## [0.3.0] — 2026-12-26
 
 Compatibilidade completa com o simut-pro **v3.2.6-pro** (2026-12-26, incluindo tudo o que entrou na **v3.2.5-pro**, de 2026-12-25), além da v3.2.4-pro, da v3.1.1-pro, da v3.1.0-pro e da v3.0.4-pro. Validada no **simulador local**, no **E2E local** e em **bancada física** no **Pico W** (Wi-Fi e Ethernet ENC28J60) e no **Pico 2 W** ([`docs/VERIFICATION.md`](docs/VERIFICATION.md)).

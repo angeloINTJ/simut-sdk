@@ -39,7 +39,10 @@ PERM_CALIB = 0x0200
 PERM_ALARM_LIMITS = 0x0400
 PERM_ALARM_BLOCK = 0x0800
 PERM_MAINT = 0x1000
-PERM_ALL_BITS = 0x1FFF
+PERM_DISPLAY_VIEW = 0x2000
+PERM_TERMINAL_VIEW = 0x4000
+LEGACY_ALL_BITS = 0x1FFF
+PERM_ALL_BITS = LEGACY_ALL_BITS | PERM_DISPLAY_VIEW | PERM_TERMINAL_VIEW
 PERM_FULL_ADMIN = 0xFFFF
 
 COMMIT_ENTRY_PERMS = PERM_SYS_CONFIG | PERM_NET_CONFIG | PERM_USER_MGR
@@ -52,7 +55,7 @@ MAX_USERS = 32
 # commit_all slots/calib. v3.2.6-pro (2026-12-26) includes v3.2.5-pro's GET /api/status?sensor=<slot>, sys.mcut /
 # metr.tmn / metr.tmx and POST /api/action?op=tel_sync 503 low_rssi below -88 dBm (without Retry-After), and fixes
 # tot counting for every sensor family.
-FIRMWARE_VERSIONS = ("3.2.6-pro", "3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro")
+FIRMWARE_VERSIONS = ("3.3.1-pro", "3.3.0-pro", "3.2.6-pro", "3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro")
 # v3.1.0-pro: every device carries an account of this name for the company's server, created with this mask (7433,
 # RECOMMENDED_SERVICE_ACCOUNT of the SDK).
 SERVER_ACCOUNT = "server"
@@ -481,6 +484,116 @@ def _version_key(ver: str) -> tuple[int, ...]:
     return tuple(int(part) for part in ver.split("-", 1)[0].split("."))
 
 
+def valid_layout(layout: str, *, memory_panel: bool) -> bool:
+    if not layout:
+        return True
+    parts = layout.split(";")
+    if len(layout) > 192 or len(parts) > 4:
+        return False
+    columns, widths, hidden, heights = parts + [""] * (4 - len(parts))
+    panels = columns.replace("/", ",").split(",")
+    ids = set(panels)
+    allowed = {"info", "metr", "sens", "disp", "sys", "tel"}
+    if memory_panel:
+        allowed.add("mem")
+    # The seventh panel shares a column. The limit remains six columns.
+    if columns.count("/") >= 6 or len(ids) != len(panels) or not ids <= allowed:
+        return False
+
+    def within(value: str, lo: int, hi: int) -> bool:
+        return bool(re.fullmatch("[0-9]{1,4}", value)) and lo <= int(value) <= hi
+
+    if widths and (widths.count(",") != columns.count("/") or not all(within(w, 5, 100) for w in widths.split(","))):
+        return False
+    if hidden:
+        names = hidden.split(",")
+        if len(set(names)) != len(names) or not set(names) <= ids:
+            return False
+    if heights:
+        for entry in heights.split(","):
+            panel, _, pixels = entry.partition(":")
+            if panel not in ids or not within(pixels, 120, 1200):
+                return False
+            ids.remove(panel)
+    return True
+
+
+@dataclass
+class Terminal:
+    capacity: int
+    active: bool = False
+    level: int = 1
+    last_poll: float = 0
+    next_seq: int = 1
+    dropped: int = 0
+    items: list[dict[str, Any]] = field(default_factory=list)
+
+    def clear(self) -> None:
+        # Clearing the buffer preserves the cursor held by other sessions. Only start resets it.
+        self.items.clear()
+        self.dropped = 0
+
+    def stop(self) -> None:
+        self.active = False
+        self.clear()
+
+    def expire(self) -> None:
+        if self.active and time.monotonic() - self.last_poll >= 60:
+            self.stop()
+
+    def push(self, **entry: Any) -> None:
+        self.expire()
+        if not self.active or entry.get("lvl", self.level) < self.level:
+            return
+        if len(self.items) == self.capacity:
+            self.items.pop(0)
+            self.dropped += 1
+        self.items.append({"seq": self.next_seq, **entry})
+        self.next_seq += 1
+
+
+@dataclass
+class Monitor(Terminal):
+    """Generate deterministic samples on demand, without a background thread per simulated device."""
+
+    last_sample: float = 0
+    samples: int = 0
+
+    def clear(self) -> None:
+        super().clear()
+        self.samples = 0
+        self.last_sample = time.monotonic()
+
+    def sample(self, channel: str, boot: float, *, initial: bool = False) -> None:
+        if not self.active:
+            return
+        now = time.monotonic()
+        if initial:
+            self.last_sample = now - 1
+        # Expiration runs before catch-up, so a suspended client cannot trigger unbounded work.
+        while now - self.last_sample >= 1:
+            self.last_sample += 1
+            self.samples += 1
+            up = int((self.last_sample - boot) * 1000) & 0xffffffff
+            if channel == "mem":
+                self.push(up=up, u=65536, pk=67584, lb=49152, ch=3, tr=16384, ma=2048,
+                          al=4, fr=4, fl=0, pt=1, pc=0)
+            else:
+                self.push(up=up, er=1, pr=1, eb=4096, pb=256, tu=2500, mu=2100,
+                          ov=1, ex=0, mt=1, mo=1, mf=1048576)
+
+    def details(self, channel: str) -> dict[str, Any]:
+        # Totals and wear cover the whole capture, including entries evicted from the ring.
+        n = self.samples
+        if channel == "mem":
+            return {"sram": 270336, "stat": 139264, "htot": 131072,
+                    "sum": {"pk": 67584 if n else 0, "ml": 49152 if n else 0, "mf": 250 if n else 0,
+                            "fl": 0, "pt": int(bool(n)), "pc": 0}}
+        return {"fso": 1048576, "fss": 1048576, "hm": [[0, min(n, 255)]] if n else [],
+                "sum": {"er": n, "pr": n, "eb": n * 4096, "pb": n * 256, "mu": 2100 if n else 0,
+                        "ov": n, "ex": 0, "mt": int(bool(n)), "mo": int(bool(n)), "mf": 1048576 if n else 0}}
+
+
 @dataclass
 class UserRecord:
     slot: int
@@ -491,6 +604,8 @@ class UserRecord:
     must_change_password: bool = False
     pin_hash: str = ""
     must_change_pin: bool = False
+    # A preference follows the account through a reset, but never a replacement in the same slot.
+    dashboard_layout: str = ""
 
 
 @dataclass
@@ -578,13 +693,14 @@ class SimutDevice:
             self._alarm_seq = 0
             self._calib_names_by_rom: dict[str, str] = {"28FF641E8016034A": "Câmara 1"}
             self._sessions: list[SessionRecord] = []
+            self._terminals = self._new_terminals()
             self._ip_states: list[IpLoginState] = []
             # Runtime clock state, not the ntp_enabled config flag: POST /_sim/ntp flips it and it drives
             # the "ntp" field of /api/status and /api/perms and the 503 of /api/calib.
             self._ntp_synced = True
             self._rssi = -55
             self._mcu_temp = 34.5
-            self._rate_limits: dict[str, float] = {}  # client IP -> monotonic time of its last /api/calib request
+            self._rate_limits: dict[str, float] = {}  # client IP -> monotonic time of its last rate-limited request
             self._logins = 0  # successful /api/login since the last reset, for GET /_sim/state
 
             self._cfg: dict[str, Any] = {
@@ -650,6 +766,12 @@ class SimutDevice:
                 must_change_password=False,
             )
             self._ensure_server_account()
+
+    def _new_terminals(self) -> dict[str, Terminal]:
+        channels = {"syslog": Terminal(12), "tel": Terminal(4)}
+        if self._since("3.3.1-pro"):
+            channels.update(mem=Monitor(60), flash=Monitor(60))
+        return channels
 
     def _since(self, version: str) -> bool:
         """Whether the firmware reproduced is `version` or newer: the one question every version-dependent rule asks."""
@@ -897,6 +1019,7 @@ class SimutDevice:
         # (Commit.cpp)
         self._cfg = copy.deepcopy(self._cfg_persisted)
         self._sessions.clear()
+        self._terminals = self._new_terminals()
         self._rate_limits.clear()  # RAM only on the board too
         self._ip_states.clear()  # _loginStates[] of the WebManager object (WebManager.h): lockouts and nonces are RAM too
         self._scan_ready = False
@@ -987,6 +1110,9 @@ class SimutDevice:
                 ("POST", "/api/calib"): lambda: self._handle_calib_post(headers, args, client_ip),
                 ("POST", "/api/action"): lambda: self._handle_action(headers, args),
             }
+            if self._since("3.3.0-pro") and method in ("GET", "POST"):
+                routes[method, "/api/dash_layout"] = lambda: self._dashboard_layout(method, headers, _first_wins(args), client_ip)
+                routes[method, "/api/term"] = lambda: self._terminal(method, headers, _first_wins(args))
             handler = routes.get((method, path))
             if handler is None:
                 resp = text_resp(404, "404: Not Found")
@@ -1358,6 +1484,9 @@ class SimutDevice:
         sess = self._find_session(credentials)
         if sess is not None:
             self._sessions = [s for s in self._sessions if s is not sess]
+            if sess.perms & PERM_TERMINAL_VIEW and not any(s.perms & PERM_TERMINAL_VIEW for s in self._sessions):
+                for terminal in self._terminals.values():
+                    terminal.stop()
         # Both answers of the board say no-cache (WebManager_Auth.cpp)
         no_cache = {"Cache-Control": "no-cache, no-store, must-revalidate"}
         if by_bearer:  # any Authorization header with no Cookie, valid scheme or not (WebManager_Auth.cpp)
@@ -1501,6 +1630,80 @@ class SimutDevice:
                 row["pin"] = bool(u.pin_hash)
             out.append(row)
         return json_resp(200, out)
+
+    def _dashboard_layout(
+        self, method: str, headers: dict[str, str], form: dict[str, str], client_ip: str
+    ) -> HttpResponse:
+        user, err = self._require_perm(headers, PERM_DASHBOARD)
+        if err:
+            return err
+        assert user is not None
+        cache = {"Cache-Control": "no-store"}
+        if method == "POST":
+            if self._rate_limited(client_ip, 0.2):
+                return json_resp(429, {"error": "Too Fast"}, cache)
+            if self._is_touch_active():
+                return json_resp(503, {"error": "Display in use. Retry shortly."}, {**cache, "Retry-After": "5"})
+            if "layout" not in form or not valid_layout(form["layout"], memory_panel=self._since("3.3.1-pro")):
+                return json_resp(400, {"error": "Invalid layout"}, cache)
+            user.dashboard_layout = form["layout"]
+        return json_resp(200, {"layout": user.dashboard_layout}, cache)
+
+    def _terminal(self, method: str, headers: dict[str, str], form: dict[str, str]) -> HttpResponse:
+        _, err = self._require_perm(headers, PERM_TERMINAL_VIEW)
+        if err:
+            return err
+        channel = form.get("ch", "")
+        term = self._terminals.get(channel)
+        if term is None:
+            return json_resp(400, {"error": "Invalid channel"})
+        term.expire()
+        if isinstance(term, Monitor):
+            term.sample(channel, self._boot_time)
+        cache = {"Cache-Control": "no-store"}
+        if method == "POST":
+            op = form.get("op")
+            if op == "level" and channel != "syslog" or op not in ("level", "start", "stop", "clear"):
+                return json_resp(400, {"error": "Invalid op"}, cache)
+            if channel == "syslog" and (op == "level" or (op == "start" and "lvl" in form)):
+                levels = {"debug": 0, "info": 1, "warn": 2, "warning": 2, "error": 3, "fatal": 4}
+                value = form.get("lvl", "").lower()
+                level = int(value) if re.fullmatch("[0-4]", value) else levels.get(value)
+                if level is None:
+                    return json_resp(400, {"error": "Invalid level"}, cache)
+                term.level = level
+            if op == "start":
+                term.clear()
+                term.next_seq = 1
+                # The immediate sample must see a live session even on a host up for more than a minute.
+                term.last_poll = time.monotonic()
+                term.active = True
+                if isinstance(term, Monitor):
+                    term.sample(channel, self._boot_time, initial=True)
+            elif op == "stop":
+                term.stop()
+            elif op == "clear":
+                term.clear()
+        term.last_poll = time.monotonic()
+        result: dict[str, Any] = {"active": term.active, "next": term.next_seq, "dropped": term.dropped}
+        if channel == "syslog":
+            result["lvl"] = term.level
+        if method == "POST":
+            result["ch"] = channel
+        else:
+            if isinstance(term, Monitor) and term.active:
+                result.update(term.details(channel))
+            # The cursor is unsigned, unlike the signed slot and user fields.
+            match = re.match(r"\s*([+-]?)([0-9]+)", form.get("since", "0"))
+            since = 0
+            if match:
+                digits = match[2].lstrip("0") or "0"
+                magnitude = int(digits) if len(digits) <= 10 else 2**32
+                since = min(magnitude, 0xffffffff)
+                if match[1] == "-" and magnitude < 2**32:
+                    since = -magnitude & 0xffffffff
+            result["items"] = [entry for entry in term.items if entry["seq"] > since]
+        return json_resp(200, result, cache)
 
     def _handle_status(self, headers: dict[str, str], args: list[tuple[str, str]] | None = None) -> HttpResponse:
         _, err = self._require_perm(headers, PERM_DASHBOARD)
@@ -2225,6 +2428,7 @@ class SimutDevice:
         v310 = self._since("3.1.0-pro")
         srv_slot = self._server_slot(users_work) if v310 else -1
         caller_is_server = srv_slot > 0 and caller.slot == srv_slot
+        grant_mask = PERM_ALL_BITS if self._since("3.3.0-pro") else LEGACY_ALL_BITS
         caller_is_admin = caller.slot == 0 or caller.perms == PERM_FULL_ADMIN
         for act in actions[:16]:
             if not isinstance(act, dict):
@@ -2241,8 +2445,8 @@ class SimutDevice:
                     reject("users.dup")
                     continue
                 # parseIntStrict(jsonRawToken()) when the key is there, 0 when it is not: a quoted "265" is the
-                # number 265, and what is no whole number from 0 to PERM_ALL_BITS is "users.perms"
-                perms = _json_uint(act["perms"], PERM_ALL_BITS) if "perms" in act else 0
+                # number 265, and what is no whole number from 0 to the firmware grant mask is "users.perms"
+                perms = _json_uint(act["perms"], grant_mask) if "perms" in act else 0
                 if perms is None:
                     reject("users.perms")
                     continue
@@ -2346,9 +2550,9 @@ class SimutDevice:
                 ):
                     reject("users.id")
                     continue
-                # Then the bits, refused as users.perms: a whole number from 0 to PERM_ALL_BITS that must be there (absent
+                # Then the bits, refused as users.perms: a whole number from 0 to the firmware grant mask that must be there (absent
                 # is refused, never read as 0), and only an admin adds a bit it does not hold itself.
-                new_perms = _json_uint(act["perms"], PERM_ALL_BITS) if "perms" in act else None
+                new_perms = _json_uint(act["perms"], grant_mask) if "perms" in act else None
                 if new_perms is None or (not caller_is_admin and ((new_perms & ~target.perms) & ~caller.perms) != 0):
                     reject("users.perms")
                     continue
@@ -2380,6 +2584,15 @@ class SimutDevice:
         target.must_change_pin = False
         return True
 
+    def _rate_limited(self, client_ip: str, interval: float) -> bool:
+        # Layout writes and calibration share the last accepted request per IP, with different windows.
+        now = time.monotonic()
+        last = self._rate_limits.get(client_ip)
+        if last is not None and now - last < interval:
+            return True
+        self._rate_limits[client_ip] = now
+        return False
+
     def _handle_calib_post(
         self, headers: dict[str, str], args: list[tuple[str, str]], client_ip: str
     ) -> HttpResponse:
@@ -2388,11 +2601,8 @@ class SimutDevice:
             return json_resp(403, {"error": "Forbidden"})
         # Same order as the firmware: permission, then the 5 s per-IP limit, then the NTP gate. A request that
         # passes the limiter consumes the window even when a later check refuses it (isRateLimited() stamps first).
-        now = time.monotonic()
-        last = self._rate_limits.get(client_ip)
-        if last is not None and (now - last) < CALIB_MIN_INTERVAL_SEC:
+        if self._rate_limited(client_ip, CALIB_MIN_INTERVAL_SEC):
             return json_resp(429, {"error": "rate limited"}, {"Retry-After": "5"})
-        self._rate_limits[client_ip] = now
         if not self._ntp_synced:
             return json_resp(503, {"error": "NTP not synced"})
         # The body is read from the "plain" argument: only a body that is not urlencoded becomes one, so a JSON
@@ -2453,6 +2663,13 @@ class SimutDevice:
         if op == "tel_sync":
             if self._since("3.2.5-pro") and self._rssi < -88:
                 return json_resp(503, {"ok": False, "error": "low_rssi", "rssi": self._rssi, "min": -88})
+            # Synthetic samples only. Never expose a configured URL, key, header or user data in diagnostics.
+            self._terminals["syslog"].push(lvl=1, line="<14>1 - simut-sim telemetry - - - tel_sync")
+            trace = {"ctx": 200, "dnsMs": 0, "tcpMs": 0, "tlsMs": 0, "httpMs": 1} if self._since("3.3.1-pro") else {}
+            self._terminals["tel"].push(
+                ep=self._now_epoch(), up=int(time.monotonic() - self._boot_time), line="DATA", tr="HTTP",
+                ok=True, st=200, ms=1, plen=2, tgt="http://example.invalid/telemetry", hdr="", pay="[]", **trace,
+            )
             return json_resp(200, {"ok": True})
 
         if op == "tel_reset":

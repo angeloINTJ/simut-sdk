@@ -13,6 +13,7 @@ import io.github.angelointj.simut.model.DeviceStatus;
 import io.github.angelointj.simut.model.ScanFoundSensor;
 import io.github.angelointj.simut.model.SensorDetail;
 import io.github.angelointj.simut.model.SimutConfig;
+import io.github.angelointj.simut.model.TerminalSnapshot;
 import io.github.angelointj.simut.model.SimutUser;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -84,6 +85,7 @@ public final class SimutClientBehaviorTest {
         testPostOnAConnectionTheDeviceJustClosedIsResentOnce();
         testAnswerCutAfterItsFirstByteIsNeverResent();
         testMalformedAnswersFailInsteadOfBlankData();
+        testDiagnosticResponses();
         testRetrySleepIsCapped();
         testPinWithoutReadablePolicyIsCheckedBeforeAnyCommit();
         testSensorNamesTheFirmwareWouldChangeAreRefused();
@@ -915,6 +917,40 @@ public final class SimutClientBehaviorTest {
             expectMalformed(client::listUsers, "user name as a number");
             dev.sensorsBody = "{}";
             expectMalformed(client::listSensors, "sensors without slots");
+        }
+    }
+
+    private static void testDiagnosticResponses() throws Exception {
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            var body = new AtomicReference<String>();
+            dev.server.createContext("/api/term", ex -> FakeDevice.send(ex, 200, body.get(), null));
+            // The simulator models successful HTTP sends. Failures carry a signed context.
+            String failure = """
+                {"active":true,"next":2,"dropped":0,"items":[
+                  {"seq":1,"ep":0,"up":2,"line":"","tr":"HTTP","ok":false,"st":-1,"ms":50,
+                   "plen":0,"tgt":"","hdr":"","pay":"","ctx":-207,"dnsMs":50,"tcpMs":0,"tlsMs":0,"httpMs":0}]}
+                """;
+            body.set(failure);
+            var tel = TerminalSnapshot.Channel.TEL;
+            var tx = (TerminalSnapshot.Telemetry) client.getTerminal(tel, 0).items().get(0);
+            assertTrue(tx.trace().context() == -207 && tx.trace().dnsMs() == 50, "DNS failure context");
+            body.set(failure.replace("\"dnsMs\":50,", ""));
+            expectMalformed(() -> client.getTerminal(tel, 0), "incomplete HTTP trace");
+            body.set(failure.replace("\"tcpMs\":0", "\"tcpMs\":-1"));
+            expectMalformed(() -> client.getTerminal(tel, 0), "negative duration");
+
+            String flash = """
+                {"active":true,"next":2,"dropped":0,"items":[],"fso":1048576,"fss":1048576,"hm":[[255,2]],
+                 "sum":{"er":2,"pr":0,"eb":8192,"pb":0,"mu":2000,"ov":2,"ex":0,"mt":1,"mo":1,"mf":2093056}}
+                """;
+            var channel = TerminalSnapshot.Channel.FLASH;
+            body.set(flash);
+            assertTrue(client.getTerminal(channel, 1).summary() instanceof TerminalSnapshot.FlashSummary summary
+                && summary.sectorErases().equals(Map.of(255, 2)), "sparse flash map without new samples");
+            for (String bad : List.of("[255]", "[255,1],[255,2]", "[0,0]", "[256,2]", "[0,1.5]")) {
+                body.set(flash.replace("[255,2]", bad));
+                expectMalformed(() -> client.getTerminal(channel, 1), "invalid sector/count pair " + bad);
+            }
         }
     }
 

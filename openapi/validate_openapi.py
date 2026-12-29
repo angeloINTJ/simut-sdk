@@ -108,6 +108,10 @@ EXPECTED_OPERATIONS: tuple[tuple[str, str, str], ...] = (
     ("paths", "/api/login_chpass", "post"),
     ("paths", "/api/sec_status", "get"),
     ("paths", "/api/users", "get"),
+    ("paths", "/api/dash_layout", "get"),
+    ("paths", "/api/dash_layout", "post"),
+    ("paths", "/api/term", "get"),
+    ("paths", "/api/term", "post"),
     ("paths", "/api/status", "get"),
     ("paths", "/api/config", "get"),
     ("paths", "/api/sensors", "get"),
@@ -135,6 +139,12 @@ EXPECTED_RESPONSES: dict[tuple[str, str, str], dict[str, dict[str, bool]]] = {
     ("paths", "/api/login_chpass", "post"): {"200": {}, "400": {}, "401": {}, "403": {}, "409": {}, "500": {}},
     ("paths", "/api/sec_status", "get"): {"200": {}, "401": {}, "403": {}, "409": {}},
     ("paths", "/api/users", "get"): {"200": {}, "401": {}, "403": {}, "409": {}},
+    ("paths", "/api/dash_layout", "get"): {"200": {}, "401": {}, "403": {}, "409": {}},
+    ("paths", "/api/dash_layout", "post"): {
+        "200": {}, "400": {}, "401": {}, "403": {}, "409": {}, "429": {}, "500": {}, "503": {"Retry-After": True},
+    },
+    ("paths", "/api/term", "get"): {"200": {}, "400": {}, "401": {}, "403": {}, "409": {}, "503": {}},
+    ("paths", "/api/term", "post"): {"200": {}, "400": {}, "401": {}, "403": {}, "409": {}, "503": {}},
     ("paths", "/api/status", "get"): {"200": {}, "400": {}, "401": {}, "403": {}, "404": {}, "409": {}},
     ("paths", "/api/config", "get"): {"200": {}, "401": {}, "403": {}, "409": {}},
     ("paths", "/api/sensors", "get"): {"200": {}, "403": {}, "409": {}},
@@ -414,6 +424,21 @@ SENSORS_11_BODY: dict[str, Any] = {
 
 
 # (target, sample): the sample is valid for the firmware and the target must accept it.
+TERMINAL_POLL = ResponseBodyOf("/api/term", "200", "get")
+FLASH_POLL = {
+    "active": True, "next": 2, "dropped": 0, "fso": 1048576, "fss": 1048576, "hm": [[0, 1], [255, 255]],
+    "sum": {"er": 256, "pr": 0, "eb": 1048576, "pb": 0, "mu": 2000, "ov": 1, "ex": 0, "mt": 1, "mo": 1, "mf": 1048576},
+    "items": [],
+}
+MEMORY_POLL = {
+    "active": True, "next": 2, "dropped": 0, "sram": 270336, "stat": 139264, "htot": 131072,
+    "sum": {"pk": 65536, "ml": 49152, "mf": 250, "fl": 0, "pt": 1, "pc": 0}, "items": [],
+}
+HTTP_ITEM = {
+    "seq": 1, "ep": 0, "up": 10, "line": "DATA", "tr": "HTTPS", "ok": False, "st": -1, "ms": 50,
+    "plen": 2, "tgt": "example.invalid", "hdr": "", "pay": "[]",
+}
+
 POSITIVE_CASES: list[tuple[SampleTarget, Any]] = [
     (
         "LoginInitResponse",
@@ -579,11 +604,27 @@ POSITIVE_CASES: list[tuple[SampleTarget, Any]] = [
     (COMMIT_ALL_FORBIDDEN, {"error": "Forbidden"}),
     (COMMIT_ALL_FORBIDDEN, {"error": "Forbidden", "section": "net"}),
     (COMMIT_ALL_FORBIDDEN, LICENSE_LOCKED_BODY),
-    # What v3.1.0-pro adds (written from the contract of that version, not captured from a board). The `perm` action sits on
-    # both edges of its two ranges (id 1..31, perms 0..8191) and is aimed at UserAction, so that dropping `perm` from the
+    (RequestBodyOf("/api/dash_layout"), {"layout": ""}),
+    (RequestBodyOf("/api/term"), {"ch": "mem", "op": "start"}),
+    (ParameterOf("/api/term", "ch", method="get"), "flash"),
+    (ResponseBodyOf("/api/term", "200"), {"ch": "flash", "active": True, "next": 2, "dropped": 0}),
+    (TERMINAL_POLL, MEMORY_POLL),
+    (TERMINAL_POLL, FLASH_POLL),
+    (TERMINAL_POLL, {"active": True, "next": 2, "dropped": 0, "items": [HTTP_ITEM]}),
+    (TERMINAL_POLL, {"active": True, "next": 2, "dropped": 0,
+                     "items": [{**HTTP_ITEM, "ctx": -207, "dnsMs": 50, "tcpMs": 0, "tlsMs": 0, "httpMs": 0}]}),
+    (ResponseBodyOf("/api/dash_layout", "200", "get"), {"layout": "info,metr/sens;40,60;metr;sens:300"}),
+    (RequestBodyOf("/api/term"), {"ch": "syslog", "op": "level", "lvl": 4}),
+    (RequestBodyOf("/api/term"), {"ch": "tel", "op": "start"}),
+    (ResponseBodyOf("/api/term", "200"), {"ch": "tel", "active": True, "next": 1, "dropped": 0}),
+    (ResponseBodyOf("/api/term", "200", "get"), {"active": False, "next": 1, "dropped": 0, "lvl": 1, "items": []}),
+    ("UserActionAdd", {"type": "add", "name": "diag", "perms": 0}),
+    ("UserActionAdd", {"type": "add", "name": "diag", "perms": 32767}),
+    # The v3.1.0-pro `perm` action, with the v3.3.0-pro ceiling, sits on
+    # both edges of its two ranges (id 1..31, perms 0..32767) and is aimed at UserAction, so that dropping `perm` from the
     # union is seen too; once more inside a commit_all payload, with the perms 7433 that the `server` account is created with.
     ("UserAction", {"type": "perm", "id": 1, "perms": 0}),
-    ("UserAction", {"type": "perm", "id": 31, "perms": 8191}),
+    ("UserAction", {"type": "perm", "id": 31, "perms": 32767}),
     ("CommitPayload", {"users": {"actions": [{"type": "perm", "id": 2, "perms": 7433}]}}),
     # `server` is an ordinary name on v3.0.4-pro, which the contract also describes, so no schema may refuse it, in any case:
     # v3.1.0-pro refuses it with users.name in `rejected`, and the contract says so in words.
@@ -686,7 +727,18 @@ POSITIVE_CASES: list[tuple[SampleTarget, Any]] = [
 # (slug, target, sample, reason): the sample breaks one limit of the firmware and the target must refuse it.
 # Each slug becomes the rule "negative_<slug>", so a limit relaxed in the spec is attributed to its own rule.
 NEGATIVE_CASES: list[tuple[str, SampleTarget, Any, str]] = [
-    ("perms_ceiling", "UserActionAdd", {"type": "add", "name": "joao", "perms": 65535}, "perms acima de 8191"),
+    ("required_fields", TERMINAL_POLL, {k: v for k, v in MEMORY_POLL.items() if k != "sum"}, "RAM sem resumo"),
+    ("required_fields", TERMINAL_POLL, {k: v for k, v in FLASH_POLL.items() if k != "hm"}, "flash sem mapa"),
+    ("required_fields", TERMINAL_POLL, {"active": True, "next": 2, "dropped": 0, "items": [{**HTTP_ITEM, "ctx": -208}]},
+     "diagnóstico HTTP parcial"),
+    ("enum_values", RequestBodyOf("/api/term"), {"ch": "flash", "op": "level", "lvl": 1}, "level em flash"),
+    ("max_items", TERMINAL_POLL, {**FLASH_POLL, "hm": [[0, 1, 2]]}, "setor com mais de dois valores"),
+    ("enum_values", RequestBodyOf("/api/term"), {"ch": "tel", "op": "level", "lvl": 2}, "level em tel"),
+    ("required_fields", RequestBodyOf("/api/term"), {"ch": "syslog", "op": "level"}, "level sem lvl"),
+    ("required_fields", RequestBodyOf("/api/dash_layout"), {}, "layout ausente"),
+    ("required_fields", ResponseBodyOf("/api/term", "200", "get"), {"active": True, "next": 1, "dropped": 0}, "sem items"),
+    ("perms_ceiling", "UserActionAdd", {"type": "add", "name": "diag", "perms": 32768}, "primeiro bit reservado"),
+    ("perms_ceiling", "UserActionAdd", {"type": "add", "name": "joao", "perms": 65535}, "perms acima de 32767"),
     ("pin_uppercase", "UserActionAdd", {"type": "add", "name": "joao", "pin": "abcd"}, "PIN em minúsculas"),
     ("pin_uppercase", "UserActionPin", {"type": "pin", "id": 3, "pin": "abcd"}, "PIN em minúsculas em UserActionPin"),
     ("slot_range", "SlotEditItem", {"i": 16, "name": "Sensor"}, "slot acima de 15"),
@@ -823,12 +875,12 @@ NEGATIVE_CASES: list[tuple[str, SampleTarget, Any, str]] = [
     ),
     # The `perm` action of v3.1.0-pro, aimed at UserAction (the union a commit_all payload uses). Each sample differs from a valid
     # `perm` by one change, so removing the restriction that states it lets the sample through: a field missing (an absent
-    # perms is refused, never read as 0), perms 8192, the admin slot, the slot after the last, an extra property and a type
+    # perms is refused, never read as 0), perms 32768, the admin slot, the slot after the last, an extra property and a type
     # that is none of the five with the body of `perm`.
     ("required_fields", "UserAction", {"type": "perm", "id": 3}, "perm sem perms (um perms ausente nunca é lido como 0)"),
     ("required_fields", "UserAction", {"type": "perm", "perms": 1}, "perm sem id"),
     ("required_fields", "UserAction", {"id": 3, "perms": 1}, "perm sem type"),
-    ("perms_ceiling", "UserAction", {"type": "perm", "id": 3, "perms": 8192}, "perm com perms acima de 8191"),
+    ("perms_ceiling", "UserAction", {"type": "perm", "id": 3, "perms": 32768}, "perm com perms acima de 32767"),
     ("admin_id_zero", "UserAction", {"type": "perm", "id": 0, "perms": 1}, "perm na conta admin (id 0)"),
     ("user_id_ceiling", "UserAction", {"type": "perm", "id": 32, "perms": 1}, "perm com id acima de 31"),
     ("closed_shapes", "UserAction", {"type": "perm", "id": 3, "perms": 1, "unexpected": 1}, "propriedade a mais em perm"),

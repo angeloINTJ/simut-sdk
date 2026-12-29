@@ -2040,7 +2040,7 @@ public final class SimutLabServer {
         int perms = asInt(raw);
         if (perms < 0 || (perms & ~SimutPermissions.ALL_BITS) != 0) {
             throw new IllegalArgumentException("perms inválido (" + perms + "): use só os bits conhecidos, de 0 a "
-                + SimutPermissions.ALL_BITS + " (0x1FFF)");
+                + SimutPermissions.ALL_BITS + " (0x" + Integer.toHexString(SimutPermissions.ALL_BITS) + ")");
         }
         return perms;
     }

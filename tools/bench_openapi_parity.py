@@ -262,7 +262,14 @@ def main(argv: list[str] | None = None) -> int:
             if path == "/api/status" and ans.status == 200:
                 status = json.loads(ans.body)
         sys_info = status.get("sys") or {}
-        if _version_at_least(str(sys_info.get("ver", "")), (3, 2, 5)):
+        version = str(sys_info.get("ver", ""))
+        if _version_at_least(version, (3, 3, 0)):
+            paths = ["/api/dash_layout", "/api/term?ch=syslog", "/api/term?ch=tel"]
+            if _version_at_least(version, (3, 3, 1)):
+                paths.extend(("/api/term?ch=mem", "/api/term?ch=flash"))
+            for path in paths:
+                expect("GET", path, call(opener, base, "GET", path, token=token))
+        if _version_at_least(version, (3, 2, 5)):
             active_slots = [
                 int(s["slot"]) for s in (status.get("sensors") or []) if isinstance(s, dict) and 0 <= int(s.get("slot", -1)) <= 15
             ]

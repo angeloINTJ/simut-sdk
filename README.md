@@ -16,6 +16,7 @@ O `simut-sdk` é uma cortesia gratuita, sob a licença MIT, para quem integra se
 
 | `simut-sdk` | Firmware testado | Ambiente testado |
 |---|---|---|
+| 0.4.0 (em preparação) | Simulador e Pico W Wi-Fi com [`3.3.1-pro` em 2026-12-29](docs/VERIFICATION.md#compatibilidade-com-a-v331-pro-2026-12-29) e [`3.3.0-pro` em 2026-12-28](docs/VERIFICATION.md#compatibilidade-com-a-v330-pro-2026-12-28). Bancada física parcial nas duas versões. | E2E local com Tomcat 11, Java 21 e PostgreSQL 16 e 18 |
 | 0.3.0 | simut-pro `3.2.6-pro` (incluindo mudanças da `3.2.5-pro`): Pico W (Wi-Fi e Ethernet ENC28J60) e Pico 2 W em 2026-12-26, com a bancada completa e o exemplo, e simulador nas cinco versões em 2026-12-26 | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
 | 0.2.3 | simut-pro `3.2.4-pro`: Pico W e Pico 2 W em 2026-12-20, com a bancada completa e o exemplo, e simulador nas quatro versões em 2026-12-20 | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
 | 0.2.2 | simut-pro `3.1.1-pro`, `3.1.0-pro` e `3.0.4-pro`: simulador e E2E local em 2026-12-17; bancada física pendente | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
@@ -47,13 +48,13 @@ O caminho de cada `POST` do aparelho ao webhook: o backend confere o pedido, gra
 
 ## Instalação
 
-O SDK está no Maven Central. No `pom.xml` do seu backend:
+Para usar a **0.4.0 em preparação** com o simut-pro **3.3.1-pro**, rode `mvn -f java/pom.xml install` na raiz do projeto. Inclua esta dependência no `pom.xml` do backend.
 
 ```xml
 <dependency>
     <groupId>io.github.angelointj</groupId>
     <artifactId>simut-sdk</artifactId>
-    <version>0.3.0</version>
+    <version>0.4.0</version>
 </dependency>
 ```
 
@@ -61,6 +62,8 @@ Cada [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz 
 
 ## Foco da integração
 
+- **Diagnósticos na v3.3.1-pro.** [Monitores de RAM e flash](java/README.md#diagnósticos-na-v331-pro), tempos de conexão HTTP por etapa e painel `mem`.
+- **Painel e terminais na v3.3.0-pro.** O SDK lê e salva o layout por conta e consulta e controla os terminais de syslog e telemetria. Ao recompilar, `ALL_BITS` passa a incluir `DISPLAY_VIEW` e `TERMINAL_VIEW`. Para manter a máscara anterior use `LEGACY_ALL_BITS` ([guia Java](java/README.md#layout-e-terminais-na-v330-pro)).
 - **Gestão de usuários:** criação, remoção, reset de senha (com entrega única em `creds`), máscara de permissões por bits, mudança de permissões sem recriar a conta (firmware v3.1.0-pro) e definição/remoção de PIN do painel respeitando a política ativa (`pin_min`, `pin_max`, `pin_kb`, `pin_alpha`). A conta de serviço é a `server`, que a v3.1.0-pro já traz em todo aparelho ([MANUAL §2](docs/MANUAL.md#a-conta-de-serviço-no-simut)).
 - **Troca de senha:** suporte ao fluxo obrigatório (`/api/force_chpass`) e voluntário (`/api/login_chpass`), tratando automaticamente a diferença entre HTTP (SHA-256 hex em Latin-1) e HTTPS (texto puro UTF-8).
 - **Sensores, alarmes e manutenção:** leitura de slots e leituras em tempo real, renomeação segura de sensores (`name` sem alterar `hwId`, com espera de reboot e reconexão), além de edição ao vivo de limites de alarme e janelas de manutenção.

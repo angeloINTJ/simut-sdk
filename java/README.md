@@ -6,13 +6,13 @@ Vale para aparelhos com o firmware simut-pro **v3.0.4-pro ou mais novo** e para 
 
 ## Instalação
 
-Do Maven Central, no `pom.xml` do seu backend:
+Para usar a 0.4.0 em preparação, rode `mvn -f java/pom.xml install` na raiz do repositório e inclua a dependência no `pom.xml` do backend.
 
 ```xml
 <dependency>
     <groupId>io.github.angelointj</groupId>
     <artifactId>simut-sdk</artifactId>
-    <version>0.3.0</version>
+    <version>0.4.0</version>
 </dependency>
 ```
 
@@ -50,6 +50,39 @@ O caminho de uma chamada do `SimutClient`, que reúne a serialização por apare
 
 O que o SDK faz na equalização: o webhook chama `syncIfConfigChangedAsync`, e o `SimutClientRegistry` lê o aparelho fora da thread do pedido, com o `SimutClient` e `fetchSnapshot()` sob a trava. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
+## Layout e terminais na v3.3.0-pro
+
+A permissão `DASHBOARD` permite ler e salvar a organização dos painéis da própria conta. `DISPLAY_VIEW` libera as capturas e o espelho do display no aparelho. `TERMINAL_VIEW` permite consultar e controlar os dois canais de diagnóstico. Nenhum desses dois novos bits entra automaticamente na conta `server`.
+
+```java
+// Com um SimutClient autenticado e o import de io.github.angelointj.simut.model.TerminalSnapshot
+String layout = client.getDashboardLayout();
+var canal = TerminalSnapshot.Channel.SYSLOG;
+var estado = client.getTerminal(canal, 0L);
+if (!estado.active()) {
+    client.controlTerminal(canal, TerminalSnapshot.Operation.START, 2);
+}
+```
+
+`START` reinicia a captura para todos os clientes. O nível mínimo do syslog vai de 0 (debug) a 4 (fatal). Use `LEVEL` para mudar o filtro durante a captura. Passe `null` no nível para `CLEAR`, `STOP` ou os canais `TEL`, `MEM` e `FLASH`. O logout da última sessão autorizada e 60 segundos sem consulta encerram a captura. Use o último `seq()` processado como cursor e confira `dropped()` para detectar perdas. O [manual](../docs/MANUAL.md#layout-e-terminais-ao-vivo-v330-pro) mostra a leitura da telemetria.
+
+Para migrar, revise o uso de `SimutPermissions.ALL_BITS`. Ao recompilar, ele inclui os novos bits. Use `LEGACY_ALL_BITS` para manter o conjunto anterior e prefira conceder só o necessário.
+
+## Diagnósticos na v3.3.1-pro
+
+Com `TERMINAL_VIEW`, consulte o monitor compartilhado antes de iniciar outra captura. O exemplo lê a RAM sem alterar a captura em andamento.
+
+```java
+var ram = client.getTerminal(TerminalSnapshot.Channel.MEM, 0L);
+if (ram.summary() instanceof TerminalSnapshot.MemorySummary resumo) {
+    double fragmentacao = resumo.maxFragmentationTenths() / 10.0;
+    System.out.printf("Pico de %d bytes, fragmentação máxima de %.1f%%%n",
+        resumo.peakUsedBytes(), fragmentacao);
+}
+```
+
+Para iniciar um monitor desligado, use `client.controlTerminal(canal, TerminalSnapshot.Operation.START, null)`. O canal `FLASH` traz `FlashSummary` com o mapa de apagamentos por setor. Os dois monitores aceitam `CLEAR` e `STOP`. O canal `TEL` também pode trazer um `HttpTrace` com tempos por etapa. Confira se `trace()` está presente antes de usá-lo.
+
 ## Build e testes locais
 
 ### Com Maven
@@ -62,7 +95,7 @@ O Maven precisa de um JDK completo, com `javac`: o do ambiente suportado é o 21
 ```bash
 bash java/build_and_test.sh
 ```
-Gera `java/target/simut-sdk-0.3.0.jar`, sobe o [`simulator/simut_sim.py`](../simulator/simut_sim.py) e executa a suíte de integração completa.
+Gera `java/target/simut-sdk-0.4.0.jar`, sobe o [`simulator/simut_sim.py`](../simulator/simut_sim.py) e executa a suíte de integração completa.
 
 ---
 
