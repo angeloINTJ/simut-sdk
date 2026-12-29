@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: SIMUT Integration API
-  version: 0.3.0
+  version: 0.4.0
   summary: Contrato OpenAPI 3.1 para integração servidor ↔ aparelho SIMUT
   description: |
     Especificação da API REST do SIMUT para integração de servidores (gestão de usuários,
@@ -12,7 +12,12 @@ info:
     (de 2026-12-12), a **v3.1.1-pro** (de 2026-12-13), que não mudou a API, a **v3.2.4-pro**
     (de 2026-12-20), a **v3.2.5-pro** (de 2026-12-25) e a **v3.2.6-pro** (de 2026-12-26), que
     mantém a API da v3.2.5-pro e corrige a contagem de `tot` em `GET /api/status?sensor=` para
-    todas as famílias de sensores; firmware anterior à v3.0.4-pro não é suportado. Onde a
+    todas as famílias de sensores. A **v3.3.0-pro** (2026-12-28) acrescenta o layout por conta,
+    os terminais ao vivo e os bits DISPLAY_VIEW e TERMINAL_VIEW. A **v3.3.1-pro** (2026-12-28)
+    acrescenta monitores de RAM e flash e tempos por etapa da telemetria HTTP.
+    O contrato aceita o maior
+    conjunto de permissões. Antes da v3.3.0-pro, `add` e `perm` recusam valores acima de 8191
+    com `users.perms`. Firmware anterior à v3.0.4-pro não é suportado. Onde a
     v3.0.4-pro e as mais novas diferem, o texto marca a versão em que cada comportamento começou,
     e a marca vale também para as versões seguintes; o que não traz marca vale em todas.
     A versão deste contrato é a do simut-sdk que o traz, e cada versão nova do firmware que o
@@ -413,6 +418,148 @@ paths:
         "409":
           $ref: "#/components/responses/PasswordChangeRequired"
 
+  /api/dash_layout:
+    get:
+      operationId: getDashboardLayout
+      tags: [Config]
+      summary: Lê o layout do dashboard da própria conta (v3.3.0-pro+, DASHBOARD)
+      responses:
+        "200":
+          description: Layout salvo ou padrão
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DashboardLayout" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/PasswordChangeRequired" }
+    post:
+      operationId: setDashboardLayout
+      tags: [Config]
+      summary: Salva o layout da própria conta (v3.3.0-pro+, DASHBOARD)
+      description: |
+        A remoção da conta apaga a preferência. O intervalo mínimo entre gravações é de
+        200 ms por IP, com o mesmo controle de frequência de POST /api/calib.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: { $ref: "#/components/schemas/DashboardLayout" }
+      responses:
+        "200":
+          description: Layout confirmado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DashboardLayout" }
+        "400":
+          description: Layout ausente ou inválido
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/PasswordChangeRequired" }
+        "429":
+          description: Gravações muito próximas (Too Fast)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "500":
+          description: Falha ao salvar
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "503": { $ref: "#/components/responses/DisplayInUse" }
+
+  /api/term:
+    get:
+      operationId: getTerminal
+      tags: [Config]
+      summary: Consulta a captura de diagnóstico (v3.3.0-pro+, TERMINAL_VIEW)
+      description: |
+        Os canais começam desligados e são compartilhados pelas sessões do aparelho.
+        syslog e tel existem desde a v3.3.0-pro. A v3.3.1-pro acrescenta mem (RAM)
+        e flash. Enquanto ativos, os monitores devolvem a geometria e o resumo de
+        toda a captura, mesmo com items vazio. Desligados, omitem esses campos.
+        A amostragem é de um segundo, com até 60 itens por monitor.
+        A consulta renova a atividade de uma captura ligada. Após 60 s de inatividade
+        ou logout da última sessão com acesso, a captura para e os itens são descartados.
+        Use o último seq recebido como since. next é a próxima sequência a atribuir.
+      parameters:
+        - name: ch
+          in: query
+          required: true
+          schema: { type: string, enum: [syslog, tel, mem, flash] }
+        - name: since
+          in: query
+          description: Somente itens com seq maior que este valor
+          schema: { type: integer, minimum: 0, maximum: 4294967295, default: 0 }
+      responses:
+        "200":
+          description: Estado e itens do canal solicitado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TerminalPoll" }
+        "400":
+          description: Canal inválido
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/PasswordChangeRequired" }
+        "503":
+          description: Memória insuficiente para consultar telemetria, sem Retry-After
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+    post:
+      operationId: controlTerminal
+      tags: [Config]
+      summary: Controla a captura compartilhada (v3.3.0-pro+, TERMINAL_VIEW)
+      description: |
+        mem e flash exigem v3.3.1-pro e aceitam start, stop e clear.
+        start esvazia o canal e reinicia a sequência em 1. clear limpa itens e perdas
+        preservando a sequência. stop encerra a captura. level muda o filtro do syslog.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [ch, op]
+              properties:
+                ch: { type: string, enum: [syslog, tel, mem, flash] }
+                op: { type: string, enum: [start, stop, clear, level] }
+                lvl:
+                  description: Nível mínimo do syslog, opcional em start e obrigatório em level
+                  oneOf:
+                    - { type: integer, minimum: 0, maximum: 4 }
+                    - { type: string, pattern: '^(?:[0-4]|[Dd][Ee][Bb][Uu][Gg]|[Ii][Nn][Ff][Oo]|[Ww][Aa][Rr][Nn](?:[Ii][Nn][Gg])?|[Ee][Rr][Rr][Oo][Rr]|[Ff][Aa][Tt][Aa][Ll])$' }
+              if:
+                properties: { op: { const: level } }
+              then:
+                required: [lvl]
+                properties: { ch: { const: syslog } }
+      responses:
+        "200":
+          description: Estado do canal após o comando
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TerminalControl" }
+        "400":
+          description: Canal, comando ou nível inválido
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/PasswordChangeRequired" }
+        "503":
+          description: Memória insuficiente para iniciar a captura, sem Retry-After
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+
   /api/status:
     get:
       operationId: getStatus
@@ -559,8 +706,8 @@ paths:
         `users.type`); nas demais seções podem ocorrer códigos como `slots.lim`, `maint`, `name`, `tz`,
         `pin_min`, `log_n`, `t_port`, entre outros (lista aberta conforme o firmware).
 
-        **Ação `perm` (v3.1.0-pro).** `{"type":"perm","id":<1..31>,"perms":<0..8191>}` grava os bits de
-        permissão de uma conta e mais nada, sem reiniciar o aparelho. Quem pode mudar quem, e as
+        **Ação `perm` (v3.1.0-pro).** `{"type":"perm","id":<1..31>,"perms":<0..32767>}` grava os bits de
+        permissão sem reiniciar o aparelho. Até a v3.2.6-pro o máximo é 8191. Quem pode mudar quem, e as
         recusas, estão em `UserActionPerm`. A v3.0.4-pro não conhece a ação e responde `users.type`.
 
         **Conta `server` (v3.1.0-pro).** Todo aparelho tem uma conta chamada `server` (a criação e a
@@ -1006,6 +1153,198 @@ components:
             $ref: "#/components/schemas/ErrorResponse"
 
   schemas:
+    DashboardLayout:
+      type: object
+      required: [layout]
+      properties:
+        layout:
+          type: string
+          maxLength: 192
+          pattern: '^[a-z0-9,/:;]*$'
+          description: |
+            Vazio restaura o padrão. Exemplo `info,metr/sens;40,60;metr;sens:300`.
+            Separe até seis colunas por / e painéis únicos por vírgula (info, metr,
+            sens, disp, sys, tel e, desde a v3.3.1-pro, mem para RAM e flash). As seções opcionais após cada ponto e vírgula são as larguras
+            (5..100 por coluna), os painéis ocultos e as alturas (painel:120..1200).
+            Ocultos e alturas só aceitam painéis presentes, sem repetir na mesma seção.
+
+    TerminalState:
+      type: object
+      required: [active, next, dropped]
+      properties:
+        active: { type: boolean }
+        next: { type: integer, minimum: 0, maximum: 4294967295 }
+        dropped: { type: integer, minimum: 0, maximum: 4294967295 }
+        lvl: { type: integer, minimum: 0, maximum: 4 }
+
+    TerminalControl:
+      allOf:
+        - $ref: "#/components/schemas/TerminalState"
+        - required: [ch]
+          oneOf:
+            - properties: { ch: { const: syslog } }
+              required: [lvl]
+            - properties: { ch: { enum: [tel, mem, flash] } }
+              not: { required: [lvl] }
+
+    TerminalPoll:
+      allOf:
+        - $ref: "#/components/schemas/TerminalState"
+        - required: [items]
+          oneOf:
+            - $ref: "#/components/schemas/MemoryPoll"
+            - $ref: "#/components/schemas/FlashPoll"
+            - required: [lvl]
+              properties:
+                items:
+                  type: array
+                  maxItems: 12
+                  items:
+                    type: object
+                    required: [seq, lvl, line]
+                    properties:
+                      seq: { type: integer, minimum: 0, maximum: 4294967295 }
+                      lvl: { type: integer, minimum: 0, maximum: 4 }
+                      line: { type: string }
+            - not:
+                anyOf:
+                  - required: [lvl]
+                  - required: [sum]
+                  - required: [sram]
+                  - required: [htot]
+                  - required: [stat]
+                  - required: [fso]
+                  - required: [fss]
+                  - required: [hm]
+              properties:
+                items:
+                  type: array
+                  maxItems: 4
+                  items:
+                    type: object
+                    required: [seq, ep, up, line, tr, ok, st, ms, plen, tgt, hdr, pay]
+                    if:
+                      anyOf:
+                        - required: [ctx]
+                        - required: [dnsMs]
+                        - required: [tcpMs]
+                        - required: [tlsMs]
+                        - required: [httpMs]
+                    then:
+                      required: [ctx, dnsMs, tcpMs, tlsMs, httpMs]
+                    properties:
+                      ctx:
+                        type: integer
+                        minimum: -32768
+                        maximum: 32767
+                        description: Contexto HTTP opcional na v3.3.1-pro. Inclui -207 (DNS), -208 (tempo TCP esgotado) e -209 (conexão recusada).
+                      dnsMs: { type: integer, minimum: 0, maximum: 4294967295 }
+                      tcpMs: { type: integer, minimum: 0, maximum: 4294967295 }
+                      tlsMs: { type: integer, minimum: 0, maximum: 4294967295 }
+                      httpMs: { type: integer, minimum: 0, maximum: 4294967295 }
+                      seq: { type: integer, minimum: 0, maximum: 4294967295 }
+                      ep: { type: integer, minimum: 0 }
+                      up: { type: integer, minimum: 0 }
+                      line: { type: string }
+                      tr: { type: string }
+                      ok: { type: boolean }
+                      st: { type: integer }
+                      ms: { type: integer, minimum: 0 }
+                      plen: { type: integer, minimum: 0, description: Tamanho original em bytes }
+                      tgt: { type: string }
+                      hdr: { type: string }
+                      pay: { type: string, description: Prévia possivelmente truncada }
+
+    MemoryPoll:
+      type: object
+      required: [active, sram, stat, htot, sum, items]
+      not: { required: [lvl] }
+      description: Monitor de RAM ativo. Tamanhos em bytes e fragmentação máxima em décimos de percentual.
+      properties:
+        active: { const: true }
+        sram: { type: integer, minimum: 0 }
+        stat: { type: integer, minimum: 0 }
+        htot: { type: integer, minimum: 0 }
+        sum:
+          type: object
+          required: [pk, ml, mf, fl, pt, pc]
+          properties:
+            pk: { type: integer, minimum: 0, description: Pico de uso }
+            ml: { type: integer, minimum: 0, description: Menor valor do maior bloco livre }
+            mf: { type: integer, minimum: 0, maximum: 1000 }
+            fl: { type: integer, minimum: 0 }
+            pt: { type: integer, minimum: 0, maximum: 255 }
+            pc: { type: integer, minimum: 0, maximum: 255 }
+        items:
+          type: array
+          maxItems: 60
+          items:
+            type: object
+            required: [seq, up, u, pk, lb, ch, tr, ma, al, fr, fl, pt, pc]
+            properties:
+              seq: { type: integer, minimum: 0, maximum: 4294967295 }
+              up: { type: integer, minimum: 0, description: Tempo ligado em ms }
+              u: { type: integer, minimum: 0 }
+              pk: { type: integer, minimum: 0 }
+              lb: { type: integer, minimum: 0 }
+              ch: { type: integer, minimum: 0, maximum: 65535 }
+              tr: { type: integer, minimum: 0 }
+              ma: { type: integer, minimum: 0 }
+              al: { type: integer, minimum: 0, maximum: 65535 }
+              fr: { type: integer, minimum: 0, maximum: 65535 }
+              fl: { type: integer, minimum: 0, maximum: 65535 }
+              pt: { type: integer, minimum: 0, maximum: 255 }
+              pc: { type: integer, minimum: 0, maximum: 255 }
+
+    FlashMetrics:
+      type: object
+      description: Apagamentos, gravações, bytes, maior pausa de interrupções (µs) e identificação da operação.
+      required: [er, pr, eb, pb, mu, ov, ex, mt, mo, mf]
+      properties:
+        er: { type: integer, minimum: 0 }
+        pr: { type: integer, minimum: 0 }
+        eb: { type: integer, minimum: 0 }
+        pb: { type: integer, minimum: 0 }
+        mu: { type: integer, minimum: 0 }
+        ov: { type: integer, minimum: 0 }
+        ex: { type: integer, minimum: 0 }
+        mt: { type: integer, minimum: 0, maximum: 255 }
+        mo: { type: integer, enum: [0, 1, 2] }
+        mf: { type: integer, minimum: 0 }
+
+    FlashPoll:
+      type: object
+      required: [active, fso, fss, sum, hm, items]
+      not: { required: [lvl] }
+      properties:
+        active: { const: true }
+        fso: { type: integer, minimum: 0, description: Início do sistema de arquivos em bytes }
+        fss: { type: integer, minimum: 0, description: Tamanho do sistema de arquivos em bytes }
+        sum: { $ref: "#/components/schemas/FlashMetrics" }
+        hm:
+          type: array
+          description: Pares de índice de setor e contagem de apagamentos. Setores sem apagamentos são omitidos.
+          maxItems: 256
+          uniqueItems: true
+          items:
+            type: array
+            minItems: 2
+            maxItems: 2
+            prefixItems:
+              - { type: integer, minimum: 0, maximum: 255 }
+              - { type: integer, minimum: 1, maximum: 255 }
+        items:
+          type: array
+          maxItems: 60
+          items:
+            allOf:
+              - $ref: "#/components/schemas/FlashMetrics"
+              - required: [seq, up, tu]
+                properties:
+                  seq: { type: integer, minimum: 0, maximum: 4294967295 }
+                  up: { type: integer, minimum: 0, description: Tempo ligado em ms }
+                  tu: { type: integer, minimum: 0, description: Tempo total em µs }
+
     ErrorResponse:
       type: object
       required: [error]
@@ -1229,7 +1568,7 @@ components:
           type: integer
           minimum: 0
           maximum: 65535
-          description: "Bitmask: 0x0001 DASHBOARD, 0x0002 HISTORY, 0x0004 LOGS, 0x0008 SYS_CONFIG, 0x0010 NET_CONFIG, 0x0020 FILE_READ, 0x0040 FILE_UPLOAD, 0x0080 FILE_DELETE, 0x0100 USER_MGR, 0x0200 CALIB, 0x0400 ALARM_LIMITS, 0x0800 ALARM_BLOCK, 0x1000 MAINT; 0xFFFF FULL_ADMIN"
+          description: "Bitmask: 0x0001 DASHBOARD, 0x0002 HISTORY, 0x0004 LOGS, 0x0008 SYS_CONFIG, 0x0010 NET_CONFIG, 0x0020 FILE_READ, 0x0040 FILE_UPLOAD, 0x0080 FILE_DELETE, 0x0100 USER_MGR, 0x0200 CALIB, 0x0400 ALARM_LIMITS, 0x0800 ALARM_BLOCK, 0x1000 MAINT, a partir da v3.3.0-pro também 0x2000 DISPLAY_VIEW (capturas e espelhamento) e 0x4000 TERMINAL_VIEW (leitura e controle dos terminais); 0xFFFF FULL_ADMIN"
         pin:
           type: boolean
           description: Indica se possui PIN configurado (omitido em imagens sem painel)
@@ -1831,8 +2170,8 @@ components:
         perms:
           type: integer
           minimum: 0
-          maximum: 8191
-          description: "Opcional (padrão 0). Deve ser subconjunto da conta chamadora."
+          maximum: 32767
+          description: "Opcional (padrão 0). Máximo de 8191 antes da v3.3.0-pro. Deve ser subconjunto da conta chamadora."
         pin:
           type: string
           pattern: '^[0-9A-Z]{4,16}$'
@@ -1892,7 +2231,7 @@ components:
 
         Quem pode mudar quem:
         - **Admin** (o slot 0 ou uma conta com `0xFFFF`): qualquer conta, menos o slot 0 e a sua própria, e
-          pode gravar qualquer um dos 13 bits.
+          pode gravar qualquer um dos 15 bits (13 antes da v3.3.0-pro).
         - **Conta `server`:** qualquer conta, menos a sua própria e a de um admin. Remove qualquer bit e só
           acrescenta bits que ela mesma tem.
         - **Qualquer outra conta com `PERM_USER_MGR`:** só contas cujos bits estejam todos dentro dos dela,
@@ -1914,8 +2253,8 @@ components:
         perms:
           type: integer
           minimum: 0
-          maximum: 8191
-          description: "Os 13 bits de permissão que a conta passa a ter (`0..8191`; a lista está em `UserAccount.perms`). Obrigatório: um `perms` ausente é recusado, nunca lido como `0`."
+          maximum: 32767
+          description: "Os bits de permissão que a conta passa a ter (`0..32767`, até 8191 antes da v3.3.0-pro; a lista está em `UserAccount.perms`). Obrigatório: um `perms` ausente é recusado, nunca lido como `0`."
 
     UserAction:
       oneOf:

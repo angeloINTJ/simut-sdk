@@ -14,6 +14,7 @@ import io.github.angelointj.simut.model.SensorDetail;
 import io.github.angelointj.simut.model.SimutConfig;
 import io.github.angelointj.simut.model.SimutSensor;
 import io.github.angelointj.simut.model.SimutUser;
+import io.github.angelointj.simut.model.TerminalSnapshot;
 
 import java.net.URI;
 import java.time.Duration;
@@ -54,6 +55,17 @@ public final class SimutBenchVerificationTest {
 
             String ver = admin.getStatus().version();
             assertTrue(!ver.isEmpty(), "The board must report its firmware version (sys.ver)");
+            if (atLeast(ver, 3, 3, 0)) {
+                // Do not restart a shared capture or print its content.
+                admin.getDashboardLayout();
+                admin.getTerminal(TerminalSnapshot.Channel.SYSLOG, 0);
+                admin.getTerminal(TerminalSnapshot.Channel.TEL, 0);
+                if (atLeast(ver, 3, 3, 1)) {
+                    admin.getTerminal(TerminalSnapshot.Channel.MEM, 0);
+                    admin.getTerminal(TerminalSnapshot.Channel.FLASH, 0);
+                }
+                System.out.println("BENCH OK: dashboard layout and terminal channels readable");
+            }
             if (atLeast(ver, 3, 1, 0)) {
                 // v3.1.0-pro brings the server account (7433, a password nobody knows): the admin adds CALIB and resets it,
                 // as MANUAL §2 says. Creating it by name is refused there (users.name).

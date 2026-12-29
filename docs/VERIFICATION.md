@@ -1,15 +1,16 @@
 # Verificação (`VERIFICATION.md`)
 
-**Classificação:** Living · **Última atualização:** 2026-12-26
+**Classificação:** Living · **Última atualização:** 2026-12-29
 
 Este documento registra apenas o que foi **efetivamente executado e medido**, separando explicitamente o que rodou no **simulador local** do que rodou em **hardware físico SIMUT**.
 
 Os commits citados aqui são do histórico anterior a 2026-12-10, que citava o firmware fechado e ficou guardado pelo mantenedor, fora do repositório público. O histórico público recomeça num commit só, com os mesmos arquivos do último commit daquele histórico.
 
-## Status geral (2026-12-26)
+## Status geral (2026-12-29)
 
 | Ambiente | Estado | Observação |
 |---|---|---|
+| **0.4.0 em preparação** | **Portões locais e E2E aprovados, verificação parcial em hardware físico** | [v3.3.1-pro](#compatibilidade-com-a-v331-pro-2026-12-29) e [v3.3.0-pro na Pico W e no simulador](#compatibilidade-com-a-v330-pro-2026-12-28) |
 | **Release 0.3.0** | **PUBLICADA em 2026-12-26** | No Maven Central (`io.github.angelointj:simut-sdk:0.3.0`, `lastUpdated 16:23:56Z`) e no GitHub (`v0.3.0`, commit `b319e7e`): JARs e `.asc` idênticos byte a byte nos dois, 4/4 `GOODSIG` + `VALIDSIG` com `BC90…4CE3` baixada de `keyserver.ubuntu.com` (controle negativo `BADSIG` OK), consumidor Maven zerado e exemplo Tomcat 11 compilando/rodando contra o `0.3.0` do Central, mais bancadas físicas no Pico W (Wi-Fi e Ethernet ENC28J60 de 11 slots) e Pico 2 W verdes ([publicação](#publicação-da-030-2026-12-26), [preparação](#preparação-da-030-2026-12-26-host-e-simulador), [bancada física](#medições-na-bancada-física-2026-12-26-v326-pro)) |
 | **Release 0.2.3 (preparação)** | **APROVADO no simulador, no E2E local e nas duas placas físicas (Pico W e Pico 2 W) em 2026-12-20** | Compatibilidade com o `simut-pro v3.2.4-pro` (sem mudança na API pública Java); contrato, Javadoc, simulador (`3.2.4-pro` padrão), suíte Java nas quatro versões (`3.2.4-pro`, `3.1.1-pro`, `3.1.0-pro` e `3.0.4-pro`), `run_e2e.py` (175/175 no PostgreSQL 16.16 e 18.7), bancadas físicas completas no Pico W `E6642815E34C1824` e no Pico 2 W `6A73539D612923CA`, `release_notes.py 0.2.3` e `ci_local.py` (11/11) verdes ([detalhes](#preparação-da-023-2026-12-20-host-e-simulador)) |
 | **Release 0.2.2 (preparação local)** | **APROVADO no simulador e E2E local em 2026-12-17** (tag local `v0.2.2`, sem push; bancada física pendente) | 33 issues da auditoria corrigidas; `ci_local.py` (11/11) e `run_e2e.py` (175/175 no PostgreSQL 16 e 18) verdes ([detalhes](#preparação-da-022-2026-12-17-host-e-simulador)) |
@@ -41,6 +42,21 @@ Os commits citados aqui são do histórico anterior a 2026-12-10, que citava o f
 - **As correções da revisão de 2026-12-10, uma a uma, na placa:** o prazo e o teto das respostas, o fechamento em paralelo, a recusa de redirecionamento e a recusa de um serial diferente foram provados contra aparelhos falsos ([detalhes](#preparação-da-010-2026-12-10-host)). Na placa rodou o caminho feliz: as suítes e o exemplo rodaram com elas no código, e o exemplo, que cadastra a placa pelo serial, entrou com a conferência ligada.
 - **As correções da segunda e da terceira revisão e da revisão do ramo (2026-12-09), uma a uma, na placa, fora os limites de alarme:** provadas contra o simulador, aparelhos falsos e o código-fonte do firmware ([segunda](#segunda-revisão-2026-12-09-host-e-simulador), [terceira](#terceira-revisão-2026-12-09-host-e-simulador)); na placa rodaram as suítes de bancada, por último com o código da 0.1.0 ([detalhes](#medições-na-bancada-física-2026-12-10-pico-w-candidata-010)). Os limites de alarme foram medidos na placa um a um ([detalhes](#medições-na-bancada-física-2026-12-09-pico-w-limites-de-alarme)).
 - **Queda de 30 ms com outro cliente esperando** (`REVIEW 5b`): nenhuma execução na placa reproduziu a corrida; tanto em 2026-12-10 (`3.0.4-pro`), em 2026-12-20 (`3.2.4-pro`) quanto nas três baterias de 2026-12-26 (`3.2.6-pro`: Pico W Wi-Fi, Pico W Ethernet ENC28J60 e Pico 2 W), 40 de 40 POSTs puros e 40 de 40 pelo SDK passaram, sem erro do segundo cliente. O reenvio nesse caminho segue provado só no servidor de teste; a queda por ociosidade (5 s), essa sim, foi reproduzida na placa, por HTTP e por HTTPS.
+
+## Compatibilidade com a v3.3.1-pro (2026-12-29)
+
+- **Host e simulador local.** `python3 tools/ci_local.py` passou nos 11 portões com JDK 21. Os 172 testes do simulador passaram sem avisos. A integração Java passou em `3.3.1-pro`, `3.3.0-pro`, `3.2.6-pro`, `3.2.4-pro`, `3.1.1-pro`, `3.1.0-pro` e `3.0.4-pro`. O validador OpenAPI conferiu 20 operações e 63 schemas nomeados e rejeitou os 426 mutantes. Dois builds Maven limpos geraram os três JARs idênticos byte a byte e o exemplo Tomcat compilou com o SDK.
+- **Aparelho falso em Java.** A suíte de comportamento confirmou a leitura do contexto negativo de falha de DNS e a rejeição de tempos negativos, diagnósticos HTTP incompletos e mapas de flash com setores duplicados ou contagens inválidas.
+- **Hardware físico, Pico W Wi-Fi, HTTP.** O SDK Java confirmou o serial cadastrado, a variante `release` e a versão `3.3.1-pro`. Leu o layout e os quatro canais, todos inicialmente desligados. Iniciou cada monitor separadamente, leu duas amostras e o respectivo resumo de RAM e flash e desligou cada um ao terminar. A paridade OpenAPI conferiu 17 respostas, incluindo os quatro canais desligados e um `commit_all` com `_dry=1`.
+- **Limites da bancada.** Sem gravação de configuração ou layout. Não se provocaram falhas de rede nem desgaste de flash. Ficaram pendentes a bancada completa, HTTPS, Ethernet e Pico 2 W nesta versão.
+- **Simulador e E2E local.** `python3 examples/tomcat11-postgresql/run_e2e.py --firmware 3.3.1-pro --postgres 16 18` passou em 175/175 verificações com JDK 21, Tomcat 11 e PostgreSQL 16.16 e 18.7. As amostras de memória, flash e tempos de conexão do simulador são sintéticas.
+
+## Compatibilidade com a v3.3.0-pro (2026-12-28)
+
+- **Host e simulador local.** `python3 tools/ci_local.py` passou nos 11 portões com o JDK 21. A suíte do simulador passou nos 149 testes. A integração Java passou em `3.3.0-pro`, `3.2.6-pro`, `3.2.4-pro`, `3.1.1-pro`, `3.1.0-pro` e `3.0.4-pro`. O contrato validou 20 operações e 60 schemas nomeados, e os 426 mutantes foram rejeitados. O Maven reproduziu os três JARs byte a byte. A suíte unitária Java passou novamente com os testes adicionais de tamanho em UTF-8 e de ocultação de dados das capturas em `toString()`.
+- **Hardware físico, Pico W Wi-Fi, HTTP.** O SDK Java confirmou `sys.ver=3.3.0-pro` e a variante `release`, leu a preferência da conta e consultou capturas ativas com 12 itens em syslog e 4 em telemetria. Em `commit_all` com `_dry=1`, a ação `add` aceitou 8192, 16384 e 32767 e recusou 32768 com `users.perms`. A ferramenta `tools/bench_openapi_parity.py` validou 15 respostas, incluindo o layout e os dois canais. O relógio estava sincronizado, por isso a ferramenta pulou a sonda de calibração.
+- **Limites da bancada.** Sem gravação de configuração, alteração de layout ou comandos de captura. O logout pode encerrar capturas se a sessão for a última autorizada. Ficaram pendentes a bancada completa, HTTPS, Ethernet e Pico 2 W nesta versão.
+- **Simulador local e exemplo.** `python3 examples/tomcat11-postgresql/run_e2e.py --firmware 3.3.0-pro --postgres 16 18` passou em 175/175 verificações com JDK 21, Tomcat 11 e PostgreSQL 16.16 e 18.7.
 
 ## Publicação da 0.3.0 (2026-12-26)
 

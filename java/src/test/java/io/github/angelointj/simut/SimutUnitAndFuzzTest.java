@@ -6,6 +6,7 @@ import io.github.angelointj.simut.model.DeviceStatus;
 import io.github.angelointj.simut.model.PinPolicy;
 import io.github.angelointj.simut.model.SensorDetail;
 import io.github.angelointj.simut.model.SimutConfig;
+import io.github.angelointj.simut.model.TerminalSnapshot;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -44,6 +45,7 @@ public final class SimutUnitAndFuzzTest {
         testTimeoutMessagesNameTheEffectiveDuration();
         testMalformedResponseHelpers();
         testPermissions();
+        testTerminalPreview();
         testPinPolicy();
         testSha256Latin1VectorAndRejection();
         testRegistrySharedAndCustomHttpClient();
@@ -115,9 +117,28 @@ public final class SimutUnitAndFuzzTest {
         }
     }
 
+    private static void testTerminalPreview() {
+        // The same number of characters may occupy different numbers of bytes on the wire.
+        for (long length : new long[] {2, 3}) {
+            var tx = new TerminalSnapshot.Telemetry(1, 0, 0, "DATA", "HTTP", true, 200, 42, length,
+                "sensitive-target", "sensitive-header", "ç");
+            assertTrue(tx.truncated() == (length > 2), "plen counts UTF-8 bytes");
+            var snapshot = new TerminalSnapshot(TerminalSnapshot.Channel.TEL, true, null, 2, 0, List.of(tx));
+            assertTrue(!snapshot.toString().contains("sensitive") && !snapshot.toString().contains("ç"),
+                "Telemetry captures must not leak into logs");
+        }
+        assertTrue(!new TerminalSnapshot.Syslog(1, 2, "sensitive").toString().contains("sensitive"),
+            "Audit lines must not leak into logs");
+    }
+
     private static void testPermissions() {
         assertTrue(SimutPermissions.RECOMMENDED_SERVICE_ACCOUNT == 7433, "Service account mask must be 7433");
-        assertTrue(SimutPermissions.ALL_BITS == 8191, "ALL_BITS must be 8191");
+        assertTrue(SimutPermissions.describe(0x6000).equals(List.of("DISPLAY_VIEW", "TERMINAL_VIEW")),
+            "v3.3.0-pro diagnostic permissions missing");
+        assertTrue(SimutPermissions.LEGACY_ALL_BITS == 8191, "previous grant ceiling");
+        assertTrue(SimutPermissions.DISPLAY_VIEW == 8192 && SimutPermissions.TERMINAL_VIEW == 16384,
+            "display and terminal access are independent");
+        assertTrue(SimutPermissions.ALL_BITS == 32767, "ALL_BITS must be 32767");
         assertTrue(SimutPermissions.FULL_ADMIN == 65535, "FULL_ADMIN must be 65535");
         assertTrue(SimutPermissions.isSubset(SimutPermissions.PANEL_OPERATOR, 7433), "6144 must be subset of 7433");
         assertTrue(!SimutPermissions.isSubset(SimutPermissions.PANEL_OPERATOR, 265), "6144 must NOT be subset of 265");

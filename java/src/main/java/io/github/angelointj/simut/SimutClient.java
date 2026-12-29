@@ -22,6 +22,9 @@ import io.github.angelointj.simut.model.SensorDetail.PinAssignment;
 import io.github.angelointj.simut.model.SimutConfig;
 import io.github.angelointj.simut.model.SimutSensor;
 import io.github.angelointj.simut.model.SimutUser;
+import io.github.angelointj.simut.model.TerminalSnapshot;
+import io.github.angelointj.simut.model.TerminalSnapshot.Channel;
+import io.github.angelointj.simut.model.TerminalSnapshot.Operation;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -44,6 +47,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -596,7 +600,8 @@ public final class SimutClient implements AutoCloseable {
      * {@link #updateUserPermissions(int, String, int, String)} re-creates the account instead.
      *
      * @param userId the id of the account, as in {@link SimutUser#id()}
-     * @param perms the new permission bits, from 0 to {@link SimutPermissions#ALL_BITS}
+     * @param perms the new permission bits, up to {@link SimutPermissions#ALL_BITS} on v3.3.0-pro or later,
+     *     {@link SimutPermissions#LEGACY_ALL_BITS} on older firmware
      * @return the result of the commit
      * @throws SimutRejectedException if the device refuses the change; on firmware older than v3.1.0-pro the rejection is
      *     {@code users.type}, and the message says so
@@ -819,6 +824,146 @@ public final class SimutClient implements AutoCloseable {
             asInt(root.get("al")) == 1,
             channels
         );
+    }
+
+    /**
+     * Reads the current account's dashboard layout (v3.3.0-pro+, DASHBOARD).
+     * @return the compact layout, empty for the factory layout
+     */
+    public String getDashboardLayout() {
+        return stringField(diagnosticRequest("GET", "/api/dash_layout", null), "layout");
+    }
+
+    /**
+     * Saves a layout for this account only (v3.3.0-pro+, DASHBOARD).
+     * @param layout compact layout such as {@code info,metr/sens;40,60}, or empty to reset
+     * @return the layout confirmed by the device
+     * @throws SimutApiException if refused, including 400 for invalid panels and 429 for rapid writes
+     */
+    public String setDashboardLayout(String layout) {
+        return stringField(diagnosticRequest("POST", "/api/dash_layout", Map.of("layout", layout)), "layout");
+    }
+
+    /**
+     * Reads a live terminal without starting it (v3.3.0-pro+, TERMINAL_VIEW).
+     * @param channel stream to poll, MEM and FLASH require v3.3.1-pro or later
+     * @param since last sequence received, or zero for all buffered entries
+     * @return capture state and new entries in sequence order
+     */
+    public TerminalSnapshot getTerminal(Channel channel, long since) {
+        if (since < 0 || since > 0xffff_ffffL) throw new IllegalArgumentException("since must fit uint32");
+        String path = "/api/term?ch=" + channel.name().toLowerCase(Locale.ROOT) + "&since=" + since;
+        Map<String, Object> data = diagnosticRequest("GET", path, null);
+        List<TerminalSnapshot.Entry> items = new ArrayList<>();
+        for (Object value : requireArray(data, "items")) {
+            Map<String, Object> item = asMap(value);
+            long seq = unsignedField(item, "seq");
+            items.add(switch (channel) {
+                case SYSLOG -> new TerminalSnapshot.Syslog(seq, requireInt(item, "lvl"), stringField(item, "line"));
+                case TEL -> new TerminalSnapshot.Telemetry(seq, unsignedField(item, "ep"), unsignedField(item, "up"),
+                    stringField(item, "line"), requireText(item, "tr"), booleanField(item, "ok"), requireInt(item, "st"),
+                    unsignedField(item, "ms"), unsignedField(item, "plen"), stringField(item, "tgt"),
+                    stringField(item, "hdr"), stringField(item, "pay"), httpTrace(item));
+                case MEM -> new TerminalSnapshot.Memory(seq, unsignedField(item, "up"), unsignedField(item, "u"),
+                    unsignedField(item, "pk"), unsignedField(item, "lb"), requireInt(item, "ch"), unsignedField(item, "tr"),
+                    unsignedField(item, "ma"), requireInt(item, "al"), requireInt(item, "fr"), requireInt(item, "fl"),
+                    requireInt(item, "pt"), requireInt(item, "pc"));
+                case FLASH -> new TerminalSnapshot.Flash(seq, unsignedField(item, "up"), unsignedField(item, "tu"),
+                    flashMetrics(item));
+            });
+        }
+        return terminalSnapshot(channel, data, items, monitorSummary(channel, data));
+    }
+
+    private static TerminalSnapshot.HttpTrace httpTrace(Map<String, Object> m) {
+        if (!m.containsKey("ctx") && !m.containsKey("dnsMs") && !m.containsKey("tcpMs")
+                && !m.containsKey("tlsMs") && !m.containsKey("httpMs")) return null;
+        return new TerminalSnapshot.HttpTrace(requireInt(m, "ctx"), unsignedField(m, "dnsMs"), unsignedField(m, "tcpMs"),
+            unsignedField(m, "tlsMs"), unsignedField(m, "httpMs"));
+    }
+
+    private static TerminalSnapshot.FlashMetrics flashMetrics(Map<String, Object> m) {
+        return new TerminalSnapshot.FlashMetrics(unsignedField(m, "er"), unsignedField(m, "pr"), unsignedField(m, "eb"),
+            unsignedField(m, "pb"), unsignedField(m, "mu"), unsignedField(m, "ov"), unsignedField(m, "ex"),
+            requireInt(m, "mt"), requireInt(m, "mo"), unsignedField(m, "mf"));
+    }
+
+    private static TerminalSnapshot.Summary monitorSummary(Channel channel, Map<String, Object> data) {
+        // A poll can have no new rows and still carry a complete cumulative summary.
+        if ((channel != Channel.MEM && channel != Channel.FLASH) || !booleanField(data, "active")) return null;
+        Map<String, Object> sum = requireObject(data, "sum");
+        if (channel == Channel.MEM) {
+            return new TerminalSnapshot.MemorySummary(unsignedField(data, "sram"), unsignedField(data, "stat"),
+                unsignedField(data, "htot"), unsignedField(sum, "pk"), unsignedField(sum, "ml"), requireInt(sum, "mf"),
+                unsignedField(sum, "fl"), requireInt(sum, "pt"), requireInt(sum, "pc"));
+        }
+        Map<Integer, Integer> sectors = new LinkedHashMap<>();
+        for (Object raw : requireArray(data, "hm")) {
+            if (!(raw instanceof List<?> pair) || pair.size() != 2) throw malformed("sector/count pair", raw);
+            int sector = narrowToInt(pair.get(0));
+            int count = narrowToInt(pair.get(1));
+            if (sector < 0 || sector > 255 || count < 1 || count > 255 || sectors.putIfAbsent(sector, count) != null) {
+                throw malformed("unique sector and nonzero erase count", raw);
+            }
+        }
+        return new TerminalSnapshot.FlashSummary(unsignedField(data, "fso"), unsignedField(data, "fss"),
+            flashMetrics(sum), sectors);
+    }
+
+    /**
+     * Controls a device-wide diagnostic capture (v3.3.0-pro+, TERMINAL_VIEW).
+     * @param channel stream to control, MEM and FLASH require v3.3.1-pro or later
+     * @param operation command affecting all sessions, START discards previous entries
+     * @param level syslog threshold from 0 to 4, required for LEVEL, optional for syslog START, otherwise null
+     * @return capture state after the command, without entries
+     */
+    public TerminalSnapshot controlTerminal(Channel channel, Operation operation, Integer level) {
+        if ((operation == Operation.LEVEL && level == null) || (level != null && (level < 0 || level > 4
+                || channel != Channel.SYSLOG || (operation != Operation.START && operation != Operation.LEVEL)))) {
+            throw new IllegalArgumentException("lvl must be 0..4 for syslog level or start only");
+        }
+        Map<String, String> form = new LinkedHashMap<>();
+        form.put("ch", channel.name().toLowerCase(Locale.ROOT));
+        form.put("op", operation.name().toLowerCase(Locale.ROOT));
+        if (level != null) form.put("lvl", level.toString());
+        Map<String, Object> data = diagnosticRequest("POST", "/api/term", form);
+        if (!form.get("ch").equals(data.get("ch"))) throw new SimutException("Unexpected terminal channel");
+        return terminalSnapshot(channel, data, List.of(), null);
+    }
+
+    private Map<String, Object> diagnosticRequest(String method, String path, Map<String, String> form) {
+        HttpResponse<String> resp = executeAuthenticated(method, path, form, false);
+        if (resp.statusCode() != 200) {
+            throw toApiException(resp);
+        }
+        return SimutJson.parseObject(resp.body());
+    }
+
+    private static TerminalSnapshot terminalSnapshot(Channel channel, Map<String, Object> data,
+            List<TerminalSnapshot.Entry> items, TerminalSnapshot.Summary summary) {
+        Integer level = channel == Channel.SYSLOG ? requireInt(data, "lvl") : null;
+        if (channel != Channel.SYSLOG && data.containsKey("lvl")) throw new SimutException("Unexpected syslog level");
+        return new TerminalSnapshot(channel, booleanField(data, "active"), level, unsignedField(data, "next"),
+            unsignedField(data, "dropped"), items, summary);
+    }
+
+    private static long unsignedField(Map<String, Object> data, String key) {
+        Object value = data.get(key);
+        long n = wholeNumber(value);
+        if (n < 0 || n > 0xffff_ffffL) throw malformed("uint32 " + key, value);
+        return n;
+    }
+
+    private static boolean booleanField(Map<String, Object> data, String key) {
+        Object value = data.get(key);
+        if (!(value instanceof Boolean b)) throw malformed("boolean " + key, value);
+        return b;
+    }
+
+    private static String stringField(Map<String, Object> data, String key) {
+        Object value = data.get(key);
+        if (!(value instanceof String s)) throw malformed("string " + key, value);
+        return s;
     }
 
     /**

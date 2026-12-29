@@ -1,6 +1,6 @@
 # Manual de Uso e Integração do `simut-sdk`
 
-**Classificação:** Living · **Versão:** 0.3.0
+**Classificação:** Living · **Versão:** 0.4.0
 
 Este manual orienta desenvolvedores e integradores a conectar um servidor backend (**Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL**) e um painel web (**React / TypeScript**) aos aparelhos **SIMUT** usando o **`simut-sdk`**. Ele vale para aparelhos com o firmware **simut-pro v3.0.4-pro ou mais novo** e para esse ambiente, o único suportado por enquanto ([escopo de suporte](../README.md#escopo-de-suporte)).
 
@@ -66,9 +66,9 @@ Depois do login e das chamadas, a equalização: o aparelho envia o `POST` com o
 
 ### O que o `simut-sdk` entrega
 
-- **Contrato OpenAPI 3.1** ([`../openapi/simut-api.yaml`](../openapi/simut-api.yaml)): 16 operações (15 rotas em `paths` e o webhook `alarmLineEvent`) e 56 schemas, validados contra JSON Schema 2020-12.
+- **Contrato OpenAPI 3.1** ([`../openapi/simut-api.yaml`](../openapi/simut-api.yaml)): 20 operações (19 em `paths` e o webhook `alarmLineEvent`) e 63 schemas, validados contra JSON Schema 2020-12.
 - **Simulador local** ([`../simulator/README.md`](../simulator/README.md)): servidor em Python 3 stdlib (zero dependências externas) + Docker Compose com dois aparelhos virtuais e rotas `/_sim/*` para injeção de falhas e simulação do display.
-- **SDK Java sem dependências** ([`../java/README.md`](../java/README.md)): `simut-sdk-0.3.0.jar` (65.859 B quando o `build_and_test.sh` o monta com o `javac` 21.0.13.1, e 76.793 B o do build de release do Maven, que vai ao Maven Central e leva as informações de depuração completas e o pom; medidos em 2026-12-26), compilado com `--release 17` (as três suítes de `build_and_test.sh`, compiladas pelo `javac` 21, passaram nos runtimes 21.0.13, o do ambiente suportado, 17.0.21 e 25.0.5 em 2026-12-09), usando apenas `java.net.http.HttpClient` e parser/escritor JSON RFC 8259 próprios.
+- **SDK Java sem dependências** ([`../java/README.md`](../java/README.md)): `simut-sdk-0.4.0.jar`, compilado com `--release 17` usando apenas `java.net.http.HttpClient` e parser/escritor JSON RFC 8259 próprios.
 
 ---
 
@@ -154,17 +154,17 @@ Sem o relógio válido, o `/api/calib` responde `503` sem `Retry-After`: o `Simu
 
 ### Opção A: Maven Central (recomendada)
 
-No `pom.xml` do seu backend (WAR para Tomcat 11):
+Enquanto a 0.4.0 estiver em preparação, instale-a pela opção B. Use a seguinte dependência no `pom.xml` do backend (WAR para Tomcat 11).
 
 ```xml
 <dependency>
     <groupId>io.github.angelointj</groupId>
     <artifactId>simut-sdk</artifactId>
-    <version>0.3.0</version>
+    <version>0.4.0</version>
 </dependency>
 ```
 
-O Maven baixa o JAR do Maven Central, também no CI da empresa, e o põe no `WEB-INF/lib` do WAR. O SDK não tem dependências. A [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes, o Javadoc, a assinatura de cada um e o `SHA256SUMS`; o [`SECURITY.md`](../SECURITY.md#conferir-o-que-você-baixou) mostra como conferi-los.
+Após a publicação, o Maven baixa o JAR do Maven Central, também no CI da empresa, e o põe no `WEB-INF/lib` do WAR. O SDK não tem dependências. A [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes, o Javadoc, a assinatura de cada um e o `SHA256SUMS`; o [`SECURITY.md`](../SECURITY.md#conferir-o-que-você-baixou) mostra como conferi-los.
 
 ### Opção B: Compilar a partir do código
 
@@ -184,9 +184,9 @@ O Maven precisa de um JDK completo, com `javac`: o do ambiente suportado é o 21
 bash java/build_and_test.sh
 ```
 
-O script compila os fontes com `javac --release 17 -Xlint:all -Werror`, empacota `java/target/simut-sdk-0.3.0.jar` (65.859 B com o `javac` 21.0.13.1 em 2026-12-26, e o tamanho muda com a versão do `javac`; zero dependências externas) e executa os testes unitários/fuzz e de integração contra o simulador local.
+O script compila os fontes com `javac --release 17 -Xlint:all -Werror`, empacota `java/target/simut-sdk-0.4.0.jar` sem dependências externas e executa os testes unitários/fuzz e de integração contra o simulador local.
 
-Para deploy manual sem Maven, copie `java/target/simut-sdk-0.3.0.jar` diretamente para `WEB-INF/lib/` do seu aplicativo no Tomcat 11.
+Para deploy manual sem Maven, copie `java/target/simut-sdk-0.4.0.jar` diretamente para `WEB-INF/lib/` do seu aplicativo no Tomcat 11.
 
 ---
 
@@ -565,13 +565,45 @@ Onde o login entra na equalização: sem sessão, a releitura do aparelho começ
 | `ALARM_LIMITS` | `0x0400` | `1024` | Edição de limites de alarme |
 | `ALARM_BLOCK` | `0x0800` | `2048` | Bloqueio/desbloqueio de alarme |
 | `MAINT` | `0x1000` | `4096` | Modo manutenção |
+| `DISPLAY_VIEW` | `0x2000` | `8192` | Capturas e espelhamento do display (v3.3.0-pro+) |
+| `TERMINAL_VIEW` | `0x4000` | `16384` | Leitura e controle dos terminais ao vivo (v3.3.0-pro+) |
 
 **Máscaras prontas e helpers:**
-- `ALL_BITS` (`0x1FFF` / `8191`) · `FULL_ADMIN` (`0xFFFF` / `65535`)
+- `ALL_BITS` (`0x7FFF` / `32767`) a partir da v3.3.0-pro. Para as versões anteriores use `LEGACY_ALL_BITS` (`0x1FFF` / `8191`). As ações `add` e `perm` recusam valores acima do limite com `users.perms`, inclusive `FULL_ADMIN` (`0xFFFF` / `65535`).
 - `RECOMMENDED_SERVICE_ACCOUNT` (`7433`) · `SERVICE_ACCOUNT_WITH_CALIB` (`7945`)
 - `PANEL_OPERATOR` (`6144` = `ALARM_BLOCK | MAINT`) · `PANEL_OPERATOR_LIMITS` (`7168` = `ALARM_LIMITS | ALARM_BLOCK | MAINT`)
 - `SimutPermissions.isSubset(requested, caller)` — valida antes de enviar se a conta de serviço tem todos os bits pedidos.
 - `SimutPermissions.describe(mask)` — devolve `List<String>` legível para exibir no React.
+
+#### Layout e terminais ao vivo (v3.3.0-pro+)
+
+Com `DASHBOARD`, `client.getDashboardLayout()` lê o layout da conta atual. Para distribuir os painéis em duas colunas, use `client.setDashboardLayout("info,metr/sens;40,60")`. A string vazia restaura o padrão. Aguarde pelo menos 200 ms entre gravações do mesmo IP para evitar `429`. Excluir e recriar a conta remove a preferência. Para preservá-la ao ajustar permissões, use `setUserPermissions`.
+
+Conceda `TERMINAL_VIEW` apenas a quem precisa de diagnósticos. A conta `server` de fábrica não tem esse acesso. Os terminais pertencem ao aparelho e são compartilhados entre as sessões. `START` apaga o histórico do canal e reinicia a sequência. Para consultar uma captura já ativa, use apenas `getTerminal`.
+
+```java
+// Importe io.github.angelointj.simut.model.TerminalSnapshot.
+var canal = TerminalSnapshot.Channel.TEL;
+var lote = client.getTerminal(canal, ultimoSeq);
+for (var item : lote.items()) {
+    if (item instanceof TerminalSnapshot.Telemetry tx) {
+        registrarResultado(tx.status(), tx.latencyMs(), tx.truncated());
+    }
+    ultimoSeq = item.seq();
+}
+```
+
+Comece com `ultimoSeq = 0L` e guarde o último item processado por canal. `next()` aponta para a próxima sequência que será atribuída. Usá-la como cursor pode pular uma transmissão. A prévia `payload()` pode estar incompleta. Evite registrar o conteúdo e os cabeçalhos. Para controlar uma captura, consulte o [exemplo Java](../java/README.md#layout-e-terminais-na-v330-pro).
+
+#### Monitoramento de RAM e flash na v3.3.1-pro
+
+O painel `mem` reúne os dois monitores no layout. Por exemplo, `client.setDashboardLayout("info,mem/sens;40,60")` coloca as informações do aparelho e os monitores na primeira coluna. Há até seis colunas. A API de diagnóstico usa canais separados, `MEM` e `FLASH`, ambos com `TERMINAL_VIEW`. Na v3.3.0-pro esses canais retornam HTTP `400`.
+
+Consulte `getTerminal(canal, ultimoSeq)` para ler as amostras e o resumo. O aparelho mantém até 60 amostras por monitor, uma por segundo. O cursor filtra só as amostras. Enquanto a captura estiver ativa, `summary()` traz os totais desde o início ou a última limpeza, mesmo que `items()` esteja vazio. O resumo é nulo nas respostas de controle e quando o monitor está parado.
+
+- `MemorySummary.maxFragmentationTenths()` mede décimos de ponto percentual. Divida por 10,0 para exibir a porcentagem.
+- `FlashSummary.sectorErases()` mapeia somente os setores com apagamentos. Os tempos de interrupções desabilitadas estão em microssegundos.
+- Em `Telemetry`, `trace()` pode ser nulo. Quando presente, traz o contexto e os tempos de DNS, TCP, TLS e HTTP em milissegundos. Os contextos `-207`, `-208` e `-209` indicam, respectivamente, falha de DNS, tempo esgotado na conexão TCP e conexão recusada.
 
 #### Operações de usuários e PIN
 
@@ -627,7 +659,7 @@ client.deleteUser(2);
 
 | Quem pede | Pode mudar | Pode gravar |
 |---|---|---|
-| Um administrador (o `id` 0, ou uma conta com `FULL_ADMIN`) | Qualquer conta, menos o `id` 0 e a própria | Qualquer bit de `ALL_BITS`, pondo e tirando |
+| Um administrador (o `id` 0, ou uma conta com `FULL_ADMIN`) | Qualquer conta, menos o `id` 0 e a própria | Qualquer bit que a versão aceite, pondo e tirando |
 | A conta `server` | Qualquer conta, menos a própria e as de administrador | Tira qualquer bit; só acrescenta bits que tem |
 | Outra conta com `USER_MGR` | Só contas com todos os bits dentro dos dela; nunca o administrador, a `server` nem a própria | Tira qualquer bit; só acrescenta bits que tem |
 
@@ -803,13 +835,13 @@ Onde o webhook devolve erro e onde não: as recusas com o status e o código, o 
 **Com Python 3 diretamente (porta `18081`):**
 
 ```bash
-python3 simulator/simut_sim.py --port 18081                        # firmware v3.2.6-pro
-python3 simulator/simut_sim.py --port 18082 --firmware 3.0.4-pro   # a versão anterior suportada
+python3 simulator/simut_sim.py --port 18081                        # firmware v3.3.1-pro
+python3 simulator/simut_sim.py --port 18082 --firmware 3.0.4-pro   # a primeira versão suportada
 ```
 
-O simulador reproduz a v3.2.6-pro por padrão, a v3.2.4-pro com `--firmware 3.2.4-pro`, a v3.1.1-pro com `--firmware 3.1.1-pro`, a v3.1.0-pro com `--firmware 3.1.0-pro` e a v3.0.4-pro com `--firmware 3.0.4-pro`. A v3.1.1-pro não mudou nenhuma rota, campo ou resposta da API, e o simulador a reproduz como a v3.1.0-pro. O que muda entre as versões está no [README do simulador](../simulator/README.md#o-que-a-v326-pro-muda).
+O simulador reproduz a v3.3.1-pro por padrão, a v3.3.0-pro com `--firmware 3.3.0-pro`, a v3.2.6-pro com `--firmware 3.2.6-pro`, a v3.2.4-pro com `--firmware 3.2.4-pro`, a v3.1.1-pro com `--firmware 3.1.1-pro`, a v3.1.0-pro com `--firmware 3.1.0-pro` e a v3.0.4-pro com `--firmware 3.0.4-pro`. A v3.1.1-pro não mudou nenhuma rota, campo ou resposta da API, e o simulador a reproduz como a v3.1.0-pro. O que muda entre as versões está no [README do simulador](../simulator/README.md#o-que-a-v331-pro-muda).
 
-**Ou com Docker Compose (dois aparelhos simultâneos, `:18081` na v3.2.6-pro e `:18082` na v3.0.4-pro):**
+**Ou com Docker Compose (dois aparelhos simultâneos, `:18081` na v3.3.1-pro e `:18082` na v3.0.4-pro):**
 
 ```bash
 docker compose -f simulator/docker-compose.yml up -d

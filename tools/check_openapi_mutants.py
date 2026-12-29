@@ -1333,11 +1333,14 @@ class NumericRange:
     above: str | None
 
 
-# The six ranges of v3.1.0-pro, written out and not read from the spec: a range deleted from the spec would vanish from a list
+# The ranges including the v3.3.0-pro grant limits, written out and not read from the spec: a range deleted from the spec would vanish from a list
 # read from it, together with its mutants. The floor of UserActionPerm.perms (0) has no negative sample, the same gap that
 # UserActionAdd.perms has, so only its other three mutants exist. _numeric_range_table_failures( ) holds each row to the spec; it
 # does not look for ranges of the spec that the table lacks (the older ones have the mutants above).
 NUMERIC_RANGES: tuple[NumericRange, ...] = (
+    NumericRange(
+        "UserActionAdd.perms", _schema_field("UserActionAdd", "perms"), 0, 32767, below=None, above="negative_perms_ceiling"
+    ),
     NumericRange(
         "UserActionPerm.id",
         _schema_field("UserActionPerm", "id"),
@@ -1347,7 +1350,7 @@ NUMERIC_RANGES: tuple[NumericRange, ...] = (
         above="negative_user_id_ceiling",
     ),
     NumericRange(
-        "UserActionPerm.perms", _schema_field("UserActionPerm", "perms"), 0, 8191, below=None, above="negative_perms_ceiling"
+        "UserActionPerm.perms", _schema_field("UserActionPerm", "perms"), 0, 32767, below=None, above="negative_perms_ceiling"
     ),
     NumericRange(
         "CommitPayload.sys.log_n",

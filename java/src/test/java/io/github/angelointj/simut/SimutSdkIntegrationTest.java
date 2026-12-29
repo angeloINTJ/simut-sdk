@@ -15,6 +15,9 @@ import io.github.angelointj.simut.model.SensorDetail;
 import io.github.angelointj.simut.model.SimutConfig;
 import io.github.angelointj.simut.model.SimutSensor;
 import io.github.angelointj.simut.model.SimutUser;
+import io.github.angelointj.simut.model.TerminalSnapshot;
+import io.github.angelointj.simut.model.TerminalSnapshot.Channel;
+import io.github.angelointj.simut.model.TerminalSnapshot.Operation;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -60,6 +63,7 @@ public final class SimutSdkIntegrationTest {
         testNtpNotSyncedAndDryRunSession(baseUri);
         testV324TrialHoldAndPairedDs18b20CommitRename(baseUri, firmware);
         testV326SensorDetailMcuTempAndLowRssi(baseUri, firmware);
+        testV330Diagnostics(baseUri, firmware);
         System.out.println("ALL JAVA SDK INTEGRATION TESTS PASSED.");
     }
 
@@ -682,6 +686,82 @@ public final class SimutSdkIntegrationTest {
                 assertTrue("Câmara 1".equals(afterName),
                     firmware + " must revert paired DS18B20 name to /calib.csv on reboot, got " + afterName);
             }
+        }
+    }
+
+    private static void testV330Diagnostics(URI baseUri, String firmware) throws Exception {
+        resetSim(baseUri);
+        try (SimutClient admin = new SimutClient(new SimutConfig(baseUri, "admin", "admin1234",
+                Duration.ofSeconds(5), 3, Duration.ofMillis(100), Duration.ofSeconds(5)));
+             SimutClient service = new SimutClient(new SimutConfig(baseUri, "servidor", "servidor1234",
+                Duration.ofSeconds(5), 3, Duration.ofMillis(100), Duration.ofSeconds(5)))) {
+            if (!atLeast(firmware, 3, 3, 0)) {
+                expectRejected(() -> admin.createUser("diag", SimutPermissions.DISPLAY_VIEW, null), "users.perms", firmware);
+                expectDiagnosticError(404, admin::getDashboardLayout);
+                expectDiagnosticError(404, () -> admin.getTerminal(Channel.TEL, 0));
+                return;
+            }
+            admin.createUser("diag", SimutPermissions.ALL_BITS, null);
+            int id = idOf(admin, "diag");
+            assertTrue(userById(admin, id).perms() == 32767, "all assignable bits must round-trip");
+            expectRejected(() -> admin.setUserPermissions(id, 32768), "users.perms", "reserved bit");
+            expectDiagnosticError(403, () -> service.getTerminal(Channel.TEL, 0));
+            boolean monitors = atLeast(firmware, 3, 3, 1);
+            String layout = monitors ? "info,mem/sens;40,60;mem;sens:300" : "info,metr/sens;40,60;metr;sens:300";
+            String crc = admin.getStatus().cfgCrc();
+            assertTrue(layout.equals(admin.setDashboardLayout(layout)), "layout confirmation");
+            assertTrue(layout.equals(admin.getDashboardLayout()) && service.getDashboardLayout().isEmpty(), "per-account layout");
+            assertTrue(crc.equals(admin.getStatus().cfgCrc()), "layout must not change the device CRC");
+            admin.setUserPermissions(idOf(admin, "servidor"), SimutPermissions.SERVICE_ACCOUNT_WITH_CALIB
+                | SimutPermissions.TERMINAL_VIEW);
+            assertTrue(!service.getTerminal(Channel.TEL, 0).active(), "terminal starts off");
+            assertTrue(admin.controlTerminal(Channel.SYSLOG, Operation.START, 1).active(), "start syslog");
+            assertTrue(service.controlTerminal(Channel.TEL, Operation.START, null).active(), "start telemetry");
+            admin.triggerTelemetrySync();
+            TerminalSnapshot syslog = service.getTerminal(Channel.SYSLOG, 0);
+            assertTrue(syslog.level() == 1 && syslog.items().get(0) instanceof TerminalSnapshot.Syslog, "shared syslog");
+            TerminalSnapshot tel = admin.getTerminal(Channel.TEL, 0);
+            assertTrue(tel.level() == null && tel.items().get(0) instanceof TerminalSnapshot.Telemetry tx
+                && tx.ok() && !tx.truncated() && !tel.toString().contains(tx.target()), "telemetry sample and privacy");
+            var trace = ((TerminalSnapshot.Telemetry) tel.items().get(0)).trace();
+            assertTrue(monitors ? trace != null && trace.context() == 200 && trace.httpMs() == 1 : trace == null,
+                "versioned HTTP trace");
+            assertTrue(admin.getTerminal(Channel.TEL, tel.items().get(0).seq()).items().isEmpty(), "exclusive cursor");
+            for (Channel channel : List.of(Channel.MEM, Channel.FLASH)) {
+                if (!monitors) {
+                    expectDiagnosticError(400, () -> admin.getTerminal(channel, 0));
+                    expectDiagnosticError(400, () -> admin.controlTerminal(channel, Operation.START, null));
+                    continue;
+                }
+                assertTrue(!admin.getTerminal(channel, 0).active(), "monitor starts off");
+                var start = admin.controlTerminal(channel, Operation.START, null);
+                assertTrue(start.active() && start.summary() == null, "control returns state only");
+                var capture = service.getTerminal(channel, 0);
+                var first = capture.items().get(0);
+                if (channel == Channel.MEM) {
+                    assertTrue(capture.summary() instanceof TerminalSnapshot.MemorySummary m && m.heapBytes() > 0
+                        && first instanceof TerminalSnapshot.Memory row && row.peakUsedBytes() >= row.usedBytes(), "RAM sample");
+                } else {
+                    assertTrue(capture.summary() instanceof TerminalSnapshot.FlashSummary f && f.sectorErases().containsKey(0)
+                        && first instanceof TerminalSnapshot.Flash row && row.metrics().maxMicros() <= row.totalMicros(), "flash sample");
+                }
+                var latest = service.getTerminal(channel, 0xffff_ffffL);
+                assertTrue(latest.items().isEmpty() && latest.summary() != null, "cursor filters entries only");
+                assertTrue(admin.controlTerminal(channel, Operation.CLEAR, null).next() >= capture.next(), "monitor clear");
+                assertTrue(!admin.controlTerminal(channel, Operation.STOP, null).active(), "monitor stop");
+            }
+            assertTrue(admin.controlTerminal(Channel.SYSLOG, Operation.LEVEL, 4).level() == 4, "threshold");
+            assertTrue(admin.controlTerminal(Channel.TEL, Operation.CLEAR, null).next() == tel.next(), "clear keeps cursor");
+            assertTrue(!admin.controlTerminal(Channel.TEL, Operation.STOP, null).active(), "stop");
+        }
+    }
+
+    private static void expectDiagnosticError(int status, Runnable request) {
+        try {
+            request.run();
+            throw new AssertionError("Expected HTTP " + status);
+        } catch (SimutException.SimutApiException e) {
+            assertTrue(e.getStatusCode() == status, "Unexpected status " + e.getStatusCode());
         }
     }
 

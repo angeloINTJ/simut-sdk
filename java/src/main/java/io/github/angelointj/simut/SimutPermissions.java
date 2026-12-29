@@ -34,8 +34,15 @@ public final class SimutPermissions {
     /** Permission to use the maintenance mode, which opens maintenance windows. */
     public static final int MAINT = 0x1000;
 
-    /** Mask with every permission bit that has a constant, {@code 0x1FFF} (8191). */
-    public static final int ALL_BITS = 0x1FFF;
+    /** Permission to view display captures and live frames (v3.3.0-pro and later). */
+    public static final int DISPLAY_VIEW = 0x2000;
+    /** Permission to read and control live terminals (v3.3.0-pro+) and memory and flash monitors (v3.3.1-pro+). */
+    public static final int TERMINAL_VIEW = 0x4000;
+
+    /** Maximum grant on firmware before v3.3.0-pro. */
+    public static final int LEGACY_ALL_BITS = 0x1FFF;
+    /** Maximum grant from v3.3.0-pro on. Use {@link #LEGACY_ALL_BITS} for older devices. */
+    public static final int ALL_BITS = LEGACY_ALL_BITS | DISPLAY_VIEW | TERMINAL_VIEW;
     /** Mask of the full administrator: {@code 0xFFFF} (65535), which also sets the bits that have no constant. */
     public static final int FULL_ADMIN = 0xFFFF;
 
@@ -99,6 +106,8 @@ public final class SimutPermissions {
         if ((mask & ALARM_LIMITS) != 0) names.add("ALARM_LIMITS");
         if ((mask & ALARM_BLOCK) != 0) names.add("ALARM_BLOCK");
         if ((mask & MAINT) != 0) names.add("MAINT");
+        if ((mask & DISPLAY_VIEW) != 0) names.add("DISPLAY_VIEW");
+        if ((mask & TERMINAL_VIEW) != 0) names.add("TERMINAL_VIEW");
         return List.copyOf(names);
     }
 }

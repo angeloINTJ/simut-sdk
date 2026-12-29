@@ -8,13 +8,13 @@ numa cópia da árvore e derruba tudo no fim, mesmo quando um teste falha.
 
 Uso, da raiz do repositório:
 
-    bash java/build_and_test.sh              # gera java/target/simut-sdk-0.3.0.jar
+    bash java/build_and_test.sh              # gera java/target/simut-sdk-0.4.0.jar
     python3 lab/test_lab.py                  # tudo (cerca de 80 s, 67 testes, medido em 2026-12-09)
     python3 lab/test_lab.py -k webhook       # só os testes cujo nome contém "webhook"
 
 Variáveis de ambiente:
 
-    SIMUT_SDK_JAR       JAR do SDK (padrão: java/target/simut-sdk-0.3.0.jar)
+    SIMUT_SDK_JAR       JAR do SDK (padrão: java/target/simut-sdk-0.4.0.jar)
     SIMUT_LAB_DIR       pasta lab/ sob teste (padrão: a pasta deste arquivo). Serve para rodar o mesmo
                         teste contra uma cópia antiga do lab e ver cada teste falhar antes da correção.
     LAB_TEST_SIM_PORTS  "p1,p2": fixa as portas dos simuladores. Só é preciso contra um lab antigo, que
@@ -57,7 +57,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 LAB_DIR = Path(os.environ.get("SIMUT_LAB_DIR") or HERE).resolve()
 SIM_PY = ROOT / "simulator" / "simut_sim.py"
-SDK_JAR = Path(os.environ.get("SIMUT_SDK_JAR") or ROOT / "java" / "target" / "simut-sdk-0.3.0.jar").resolve()
+SDK_JAR = Path(os.environ.get("SIMUT_SDK_JAR") or ROOT / "java" / "target" / "simut-sdk-0.4.0.jar").resolve()
 
 UID1 = "SIMU000000000001"
 UID2 = "SIMU000000000002"
@@ -1573,7 +1573,7 @@ class BackendTest(unittest.TestCase):
         stack = self.stack
         users = f"/api/lab/devices/{UID2}/users"
         # Texto não é número: "7168", "+1" e dígitos de outro alfabeto passavam pelo Integer.parseInt.
-        bad_perms: list[Any] = [65535, 8192, -1, 4294967297, 1.5, "7168x", "7168", "+1", "\u0667\u0661\u0666\u0668"]
+        bad_perms: list[Any] = [65535, 32768, -1, 4294967297, 1.5, "7168x", "7168", "+1", "\u0667\u0661\u0666\u0668"]
         for perms in bad_perms:
             with self.subTest(perms=perms):
                 resp = stack.api("POST", users, {"name": "labtest", "perms": perms})
@@ -1590,7 +1590,7 @@ class BackendTest(unittest.TestCase):
                             headers={"X-Requested-With": "SimutLab", "Content-Type": "application/json"})  # fmt: skip
                 self.assertEqual(resp.status, 400, resp.text[:200])
         # Controle negativo: bits conhecidos continuam funcionando, inclusive o conjunto completo.
-        for name, perms in (("labtest1", 7168), ("labtest2", 8191)):
+        for name, perms in (("labtest1", 7168), ("labtest2", 8191), ("labview", 32767)):
             with self.subTest(criar=perms):
                 resp = stack.api("POST", users, {"name": name, "perms": perms})
                 self.assertIn(resp.status, (200, 422), resp.text[:200])  # 422 = o aparelho nega acima da conta de serviço
@@ -2391,11 +2391,12 @@ public final class Probe {
             require(Boolean.FALSE.equals(call("isJsonContentType", (Object) null)), "null");
         });
 
-        check("perms: só bits conhecidos (0x1FFF) e inteiros de 32 bits", () -> {
+        check("perms: só bits conhecidos (0x7FFF) e inteiros de 32 bits", () -> {
             require(Integer.valueOf(7168).equals(call("requireKnownPerms", parse("7168"))), "7168");
             require(Integer.valueOf(0).equals(call("requireKnownPerms", parse("0"))), "0");
             require(Integer.valueOf(8191).equals(call("requireKnownPerms", parse("8191"))), "8191");
-            for (String bad : new String[] {"8192", "65535", "-1", "4294967297", "1.5", "\"abc\"", "true", "\"7168\"", "\"+1\""}) {
+            require(Integer.valueOf(32767).equals(call("requireKnownPerms", parse("32767"))), "32767");
+            for (String bad : new String[] {"32768", "65535", "-1", "4294967297", "1.5", "\"abc\"", "true", "\"7168\"", "\"+1\""}) {
                 expectIllegalArgument(() -> call("requireKnownPerms", parse(bad)));
             }
         });
@@ -2945,7 +2946,7 @@ def make_root(name: str) -> Path:
     (root / "simulator").mkdir()
     shutil.copy2(SIM_PY, root / "simulator" / "simut_sim.py")
     (root / "java" / "target").mkdir(parents=True)
-    shutil.copy2(SDK_JAR, root / "java" / "target" / "simut-sdk-0.3.0.jar")
+    shutil.copy2(SDK_JAR, root / "java" / "target" / "simut-sdk-0.4.0.jar")
     return root
 
 
@@ -3342,7 +3343,7 @@ def job_stalejar() -> JobResult:
     root = make_root("stalejar")
     sources = root / "java" / "src" / "main" / "java"
     shutil.copytree(ROOT / "java" / "src" / "main" / "java", sources)  # copy2: as datas das fontes são preservadas
-    jar = root / "java" / "target" / "simut-sdk-0.3.0.jar"
+    jar = root / "java" / "target" / "simut-sdk-0.4.0.jar"
     sentinel = root / "java" / "target" / "classes" / "SENTINELA.txt"
     sentinel.parent.mkdir(parents=True)
     sentinel.write_text("saída do java/build_and_test.sh: o start_lab.sh não pode apagar", encoding="utf-8")
@@ -3572,7 +3573,7 @@ def job_buildjar() -> JobResult:
     (java / "src" / "test" / "java").mkdir(parents=True)
     target = java / "target"
     target.mkdir()
-    jar_path = target / "simut-sdk-0.3.0.jar"
+    jar_path = target / "simut-sdk-0.4.0.jar"
     old = b"JAR ANTIGO, INTEIRO\n" * 8192
 
     def build(extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
