@@ -45,7 +45,7 @@
         <maven.compiler.release>17</maven.compiler.release>
         <!-- Reproducible build: every entry of every archive carries this instant instead of the build time, so the same
              commit gives the same JAR byte for byte. Move it to the release date whenever the version changes. -->
-        <project.build.outputTimestamp>2026-12-28T00:00:00Z</project.build.outputTimestamp>
+        <project.build.outputTimestamp>2026-12-29T00:00:00Z</project.build.outputTimestamp>
     </properties>
 
     <build>

@@ -2920,7 +2920,9 @@ def spawn_lookalike(script: Path, port: int, comm: str | None = None, ignore_ter
     """Processo com a linha de comando EXATA que o start_lab.sh dá a um simulador:
     `python3 <script> --host 127.0.0.1 --port <p> --uid ... --name ... --reboot-ms 300`."""
     script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text(LOOKALIKE_SIMULATOR, encoding="utf-8")
+    # Truncar o script entre dois Popen pode fazer o primeiro Python ler um programa vazio e sair com 0.
+    if not script.exists() or script.read_text(encoding="utf-8") != LOOKALIKE_SIMULATOR:
+        script.write_text(LOOKALIKE_SIMULATOR, encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if k not in ("LOOKALIKE_COMM", "LOOKALIKE_IGNORE_TERM")}
     if comm:
         env["LOOKALIKE_COMM"] = comm
@@ -3848,14 +3850,20 @@ class ScriptsTest(unittest.TestCase):
         sim_script = root / "simulator" / "simut_sim.py"
         foreign_script = scratch_dir() / "stop-argv-outra-arvore" / "simulator" / "simut_sim.py"
         alien = subprocess.Popen(["sleep", "300"])  # noqa: S603,S607
+        first = spawn_lookalike(sim_script, port)
+        # O primeiro interpretador ainda pode estar abrindo o script quando o segundo é lançado.
+        # Marcar o mtime detecta a regravação mesmo quando nenhum processo viu o arquivo vazio.
+        os.utime(sim_script, (1, 1))
+        stamp = sim_script.stat().st_mtime_ns
         procs = {
-            "ok": spawn_lookalike(sim_script, port),
+            "ok": first,
             "outra árvore": spawn_lookalike(foreign_script, port),
             "outra porta": spawn_lookalike(sim_script, other_port),
         }
         self.addCleanup(reap, alien)
         for proc in procs.values():
             self.addCleanup(reap, proc)
+        self.assertEqual(sim_script.stat().st_mtime_ns, stamp, "o segundo lançamento regravou o script em uso")
         cases = {
             # rótulo: (arquivo, conteúdo do .pid, processo que tem de continuar vivo)
             "processo alheio (sleep) tratado como o servidor":

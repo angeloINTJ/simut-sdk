@@ -16,7 +16,7 @@ O `simut-sdk` é uma cortesia gratuita, sob a licença MIT, para quem integra se
 
 | `simut-sdk` | Firmware testado | Ambiente testado |
 |---|---|---|
-| 0.4.0 (em preparação) | Simulador e Pico W Wi-Fi com [`3.3.1-pro` em 2026-12-29](docs/VERIFICATION.md#compatibilidade-com-a-v331-pro-2026-12-29) e [`3.3.0-pro` em 2026-12-28](docs/VERIFICATION.md#compatibilidade-com-a-v330-pro-2026-12-28). Bancada física parcial nas duas versões. | E2E local com Tomcat 11, Java 21 e PostgreSQL 16 e 18 |
+| 0.4.0 | Simulador e Pico W Wi-Fi com [`3.3.1-pro` em 2026-12-29](docs/VERIFICATION.md#compatibilidade-com-a-v331-pro-2026-12-29) e [`3.3.0-pro` em 2026-12-28](docs/VERIFICATION.md#compatibilidade-com-a-v330-pro-2026-12-28). Bancada física parcial nas duas versões. | E2E local com Tomcat 11, Java 21 e PostgreSQL 16 e 18 |
 | 0.3.0 | simut-pro `3.2.6-pro` (incluindo mudanças da `3.2.5-pro`): Pico W (Wi-Fi e Ethernet ENC28J60) e Pico 2 W em 2026-12-26, com a bancada completa e o exemplo, e simulador nas cinco versões em 2026-12-26 | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
 | 0.2.3 | simut-pro `3.2.4-pro`: Pico W e Pico 2 W em 2026-12-20, com a bancada completa e o exemplo, e simulador nas quatro versões em 2026-12-20 | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
 | 0.2.2 | simut-pro `3.1.1-pro`, `3.1.0-pro` e `3.0.4-pro`: simulador e E2E local em 2026-12-17; bancada física pendente | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
@@ -48,7 +48,7 @@ O caminho de cada `POST` do aparelho ao webhook: o backend confere o pedido, gra
 
 ## Instalação
 
-Para usar a **0.4.0 em preparação** com o simut-pro **3.3.1-pro**, rode `mvn -f java/pom.xml install` na raiz do projeto. Inclua esta dependência no `pom.xml` do backend.
+Para usar o **simut-sdk 0.4.0** com o simut-pro **3.3.1-pro**, inclua esta dependência no `pom.xml` do backend. O Maven busca o SDK no Maven Central.
 
 ```xml
 <dependency>

@@ -154,7 +154,7 @@ Sem o relógio válido, o `/api/calib` responde `503` sem `Retry-After`: o `Simu
 
 ### Opção A: Maven Central (recomendada)
 
-Enquanto a 0.4.0 estiver em preparação, instale-a pela opção B. Use a seguinte dependência no `pom.xml` do backend (WAR para Tomcat 11).
+Use a seguinte dependência no `pom.xml` do backend (WAR para Tomcat 11).
 
 ```xml
 <dependency>
@@ -164,7 +164,7 @@ Enquanto a 0.4.0 estiver em preparação, instale-a pela opção B. Use a seguin
 </dependency>
 ```
 
-Após a publicação, o Maven baixa o JAR do Maven Central, também no CI da empresa, e o põe no `WEB-INF/lib` do WAR. O SDK não tem dependências. A [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes, o Javadoc, a assinatura de cada um e o `SHA256SUMS`; o [`SECURITY.md`](../SECURITY.md#conferir-o-que-você-baixou) mostra como conferi-los.
+O Maven baixa o JAR do Maven Central, também no CI da empresa, e o põe no `WEB-INF/lib` do WAR. O SDK não tem dependências. A [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz o mesmo JAR, as fontes, o Javadoc, a assinatura de cada um e o `SHA256SUMS`; o [`SECURITY.md`](../SECURITY.md#conferir-o-que-você-baixou) mostra como conferi-los.
 
 ### Opção B: Compilar a partir do código
 

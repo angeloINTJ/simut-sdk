@@ -6,7 +6,7 @@ Vale para aparelhos com o firmware simut-pro **v3.0.4-pro ou mais novo** e para 
 
 ## Instalação
 
-Para usar a 0.4.0 em preparação, rode `mvn -f java/pom.xml install` na raiz do repositório e inclua a dependência no `pom.xml` do backend.
+Para obter o SDK pelo Maven Central, inclua a dependência no `pom.xml` do backend.
 
 ```xml
 <dependency>
