@@ -181,6 +181,13 @@ public final class SimutBenchVerificationTest {
                 assertTrue(st.mcuTempC() != null, "Expected sys.mcut on firmware " + st.version());
                 SensorDetail detail = srv.getSensorDetail(slot);
                 assertTrue(detail.slot() == slot, "getSensorDetail slot mismatch: " + detail.slot());
+                if (atLeast(st.version(), 3, 4, 0)) {
+                    var calibration = srv.getCalibration();
+                    var sensor = calibration.sensors().stream().filter(s -> s.slot() == slot).findFirst().orElseThrow();
+                    assertTrue(st.uid().equals(calibration.uid()), "Calibration serial mismatch");
+                    assertTrue(Boolean.valueOf(detail.calibrationBlocked()).equals(sensor.blocked()),
+                        "Calibration flag mismatch for slot " + slot);
+                }
                 if (atLeast(st.version(), 3, 2, 6) && !detail.errorState() && detail.bufferCount() > 0) {
                     assertTrue(detail.totalReadings() > 0, "Expected tot > 0 on healthy sensor in " + st.version() + ": " + detail);
                 }

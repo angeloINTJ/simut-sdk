@@ -118,6 +118,7 @@ EXPECTED_OPERATIONS: tuple[tuple[str, str, str], ...] = (
     ("paths", "/api/alarms", "get"),
     ("paths", "/api/commit_all", "post"),
     ("paths", "/api/action", "post"),
+    ("paths", "/api/calib", "get"),
     ("paths", "/api/calib", "post"),
     ("webhooks", "alarmLineEvent", "post"),
 )
@@ -156,6 +157,7 @@ EXPECTED_RESPONSES: dict[tuple[str, str, str], dict[str, dict[str, bool]]] = {
         "200": {}, "202": {}, "400": {}, "401": {}, "403": {}, "404": {}, "409": {}, "422": {}, "500": {},
         "501": {}, "503": {"Retry-After": False},
     },
+    ("paths", "/api/calib", "get"): {"200": {}, "403": {}, "409": {}},
     ("paths", "/api/calib", "post"): {
         "200": {}, "400": {}, "403": {}, "409": {}, "413": {}, "429": {"Retry-After": True}, "500": {}, "503": {},
     },
@@ -439,6 +441,19 @@ HTTP_ITEM = {
     "plen": 2, "tgt": "example.invalid", "hdr": "", "pay": "[]",
 }
 
+BLOCKED_READING = {
+    "slot": 1, "gpio": 2, "id": "DHT", "name": "Sala", "type": "DHT22", "ch": 2, "pc": 1,
+    "pr": "Data", "dec": [1, 1, 1], "val": "--", "cb": 1,
+}
+BLOCKED_CALIB_SENSOR = {
+    "slot": 1, "gpio": 2, "rom": "0000000000000000", "hwId": "DHT", "name": "Sala", "blocked": True,
+    "hasHum": True, "hasPress": False, "tempRead": None, "tempOffset": 0, "humRead": None, "humOffset": 0,
+    "pressRead": None, "pressOffset": 0, "channels": [
+        {"ch": 0, "key": "temp", "unit": "°C", "dec": 1, "label": "ch_temp", "read": None, "raw": None,
+         "offset": 0, "min": -327.68, "max": 327.66, "mode": "lin", "pts": []},
+    ],
+}
+
 POSITIVE_CASES: list[tuple[SampleTarget, Any]] = [
     (
         "LoginInitResponse",
@@ -681,6 +696,11 @@ POSITIVE_CASES: list[tuple[SampleTarget, Any]] = [
         },
     ),
     ("SensorDetailResponse", SENSOR_DETAIL_BODY),
+    ("SensorDetailResponse", {**SENSOR_DETAIL_BODY, "cb": 0}),
+    ("StatusSensor", BLOCKED_READING),
+    (ResponseBodyOf("/api/calib", "200", "get"),
+     {"ntp": False, "calibVersion": 10, "picoUID": "SIMU1", "sensors": [BLOCKED_CALIB_SENSOR]}),
+    ("CalibUpdateRequest", {"sensors": [{"slot": 1, "default": True}]}),
     (
         "StatusOrSensorDetailResponse",
         {
@@ -753,6 +773,10 @@ NEGATIVE_CASES: list[tuple[str, SampleTarget, Any, str]] = [
         {**SENSOR_DETAIL_BODY, "ch": [{**SENSOR_DETAIL_BODY["ch"][0], "cm": "quad"}]},
         "modo de calibração fora de none, off, lin e cub em SensorDetailResponse",
     ),
+    ("enum_values", "StatusSensor", {**BLOCKED_READING, "cb": 0}, "cb presente sem bloqueio no resumo"),
+    ("enum_values", "SensorDetailResponse", {**SENSOR_DETAIL_BODY, "cb": 2}, "cb inválido no detalhe"),
+    ("enum_values", "CalibSensor", {**BLOCKED_CALIB_SENSOR, "blocked": 1}, "blocked numérico"),
+    ("enum_values", "CalibSensorEdit", {"slot": 1, "default": 1}, "default numérico"),
     ("enum_values", "SensorDetailResponse", {**SENSOR_DETAIL_BODY, "err": 2}, "err fora de 0 e 1 em SensorDetailResponse"),
     ("closed_shapes", ACTION_UNAVAILABLE, {"error": "unavailable", "unexpected": 1}, "propriedade a mais no 503 de /api/action"),
     ("required_fields", ACTION_UNAVAILABLE, {"ok": False, "error": "low_rssi"}, "low_rssi sem rssi e min no 503 de /api/action"),

@@ -128,6 +128,7 @@ public final class SimutClientBehaviorTest {
         testLoginRejectsMissingCookieAndLockedLoginInit();
         testBusyRetriesRespectExactMaxBusyRetries();
         testSensorDetailMcuTempAndTelSyncLowRssi();
+        testDefaultCalibrationGuards();
         System.out.println("ALL JAVA CLIENT BEHAVIOUR TESTS PASSED.");
     }
 
@@ -595,7 +596,7 @@ public final class SimutClientBehaviorTest {
         }
     }
 
-    // The form path and the JSON path (POST /api/calib: renameSensorsLive is its only caller, commit_all goes through the form path) each
+    // The form path and the JSON path (POST /api/calib: renameSensorsLive and enableDefaultCalibration use it, commit_all goes through the form path) each
     // carry their own copy of the busy retry and of the relogin on a 401, so each copy has its own test. Every mutant named below
     // survived all three suites: the retry code was only ever run by closing the client in the middle of it.
 
@@ -2161,6 +2162,32 @@ public final class SimutClientBehaviorTest {
         }
     }
 
+    private static void testDefaultCalibrationGuards() throws Exception {
+        String path = "/api/calib";
+        String response = """
+            {"ntp":false,"calibVersion":12,"picoUID":"SIMU1","sensors":[
+             {"slot":1,"gpio":2,"hwId":"T1","name":"T","rom":"","blocked":true,"channels":[]}]}
+            """;
+        try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(0))) {
+            dev.script(path, 200, response, null);
+            assertTrue(capture(() -> client.enableDefaultCalibration(2)) instanceof IllegalArgumentException,
+                "Refuse inactive slot");
+            dev.script(path, 200, response.replace("true", "false"), null);
+            assertTrue(capture(() -> client.enableDefaultCalibration(1)) instanceof SimutException,
+                "Do not rewrite an enrolled sensor");
+            assertTrue(dev.received(path).size() == 2 && dev.received(path).stream().allMatch(r -> r.body().isEmpty()),
+                "Neither refusal must write calibration");
+            dev.script(path, 200, response, null);
+            dev.script(path, 200, """
+                {"ok":true,"version":13}
+                """, null);
+            assertTrue(client.enableDefaultCalibration(1) == 13, "Read the acknowledged version");
+            var sent = SimutJson.parseObject(dev.received(path).get(3).body());
+            assertTrue(sent.equals(Map.of("sensors", List.of(Map.of("slot", 1L, "default", true)))),
+                "Default must not send a rename, points or references");
+        }
+    }
+
     private static void testSensorDetailMcuTempAndTelSyncLowRssi() throws Exception {
         try (FakeDevice dev = new FakeDevice(); SimutClient client = new SimutClient(dev.config(3))) {
             // getStatus parses sys.mcut when present and leaves it null when absent.
@@ -2187,6 +2214,17 @@ public final class SimutClientBehaviorTest {
                 && detail.channels().get(1).value() == null && detail.channels().get(1).rawValue() == null,
                 "SensorDetail parsing mismatch: " + detail);
 
+            assertTrue(!detail.calibrationBlocked(), "Legacy detail omits cb");
+            dev.script("/api/status", 200, detailJson.replace("\"err\":0", "\"err\":0,\"cb\":2"), null);
+            expectMalformed(() -> client.getSensorDetail(0), "invalid calibration flag");
+            dev.script("/api/calib", 200, """
+                {"ntp":false,"calibVersion":123,"picoUID":"SIMU1","sensors":[
+                 {"slot":1,"gpio":2,"hwId":"T1","name":"T","rom":"","blocked":1,"channels":[]}]}
+                """, null);
+            expectMalformed(client::getCalibration, "numeric blocked in calibration");
+            assertTrue(capture(() -> client.enableDefaultCalibration(16)) instanceof IllegalArgumentException,
+                "Invalid slot must fail locally");
+
             // 404 inactive slot surfaces as SimutApiException(404).
             dev.script("/api/status", 404, "{\"error\":\"Sensor not active\"}", null);
             Throwable notFound = capture(() -> client.getSensorDetail(15));
@@ -2202,6 +2240,11 @@ public final class SimutClientBehaviorTest {
             // Malformed pts entry fails instead of silently skipping.
             dev.script("/api/status", 200, detailJson.replace("[[20.0,20.5]]", "[[20.0]]"), null);
             expectMalformed(() -> client.getSensorDetail(0), "calibration point with length 1");
+
+            dev.script("/api/status", 200, detailJson.replace("[[20.0,20.5]]", "[[null,20.5]]"), null);
+            expectMalformed(() -> client.getSensorDetail(0), "null raw point must not become a zero");
+            dev.script("/api/status", 200, detailJson.replace("[[20.0,20.5]]", "null"), null);
+            expectMalformed(() -> client.getSensorDetail(0), "null point list must not become an empty curve");
 
             // triggerTelemetrySync: 200 succeeds, 503 low_rssi without Retry-After fails immediately (1 attempt, no retry).
             client.triggerTelemetrySync();

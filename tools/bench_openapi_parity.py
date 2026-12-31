@@ -2,7 +2,7 @@
 """Respostas reais de uma placa SIMUT contra openapi/simut-api.yaml: o contrato conferido onde ele vale.
 
 Só bancada, nunca no CI (precisa de uma placa). Chama as rotas que não mudam nada, mais o login de que elas
-precisam, um commit_all em dry run e, só enquanto a placa disser ntp 0, POST /api/calib, que ela então recusa antes
+precisam, um commit_all em dry run e, só antes da v3.4.0-pro com ntp 0, POST /api/calib, que ela então recusa antes
 de ler o corpo. Cada resposta é validada contra o schema que o contrato documenta para aquele método, caminho e
 status. Um status que o contrato não documenta é achado. Um cabeçalho é achado em dois casos: o contrato o marca
 `required: true` (o campo do Header Object, falso quando ausente) e ele falta, ou a resposta o traz e o contrato só o
@@ -45,7 +45,7 @@ import validate_openapi as vo  # noqa: E402
 
 TIMEOUT_S = 20.0
 # GETs that only read. /api/users needs an account with PERM_USER_MGR (admin has it).
-READ_ONLY_GETS = ("/api/perms", "/api/sec_status", "/api/users", "/api/status", "/api/config", "/api/sensors", "/api/alarms")
+READ_ONLY_GETS = ("/api/perms", "/api/sec_status", "/api/users", "/api/status", "/api/config", "/api/sensors", "/api/alarms", "/api/calib")
 # jsonschema messages of these keywords name properties, never echo a value; the others print the offending value,
 # which in a real answer can be a token or a name, so they are reported by keyword and expected value only.
 NAME_ONLY_KEYWORDS = frozenset({"required", "additionalProperties"})
@@ -284,7 +284,10 @@ def main(argv: list[str] | None = None) -> int:
                 print("SKIP GET /api/status?sensor=<slot>: nenhum sensor ativo em 0..15")
         payload = json.dumps({"alarms": {"sensors": []}})
         expect("POST", "/api/commit_all", call(opener, base, "POST", "/api/commit_all", token=token, form={"_dry": "1", "_payload": payload}))
-        if (status.get("sys") or {}).get("ntp") == 0:
+        # With default enrollment the clock check moved after parsing. Even an empty list can reach a save.
+        if not _version_at_least(version, (3, 0, 4)) or _version_at_least(version, (3, 4, 0)):
+            print("SKIP POST /api/calib: sem garantia de recusa antes da gravação")
+        elif sys_info.get("ntp") == 0:
             calib = expect("POST", "/api/calib", call(opener, base, "POST", "/api/calib", token=token, json_body=b'{"sensors":[]}'))
             if calib.status == 429:
                 # The 5 s rate limit is checked before the clock, and a run right after another bench test finds it

@@ -1059,6 +1059,26 @@ def relaxed_sensor_detail_slot_range(doc: dict[str, Any]) -> None:
 
 
 @mutant("negative_enum_values")
+def status_cb_const_removed(doc: dict[str, Any]) -> None:
+    del _schema(doc, "StatusSensor")["properties"]["cb"]["const"]
+
+
+@mutant("negative_enum_values")
+def sensor_detail_cb_enum_removed(doc: dict[str, Any]) -> None:
+    del _schema(doc, "SensorDetailResponse")["properties"]["cb"]["enum"]
+
+
+@mutant("negative_enum_values")
+def calib_blocked_type_removed(doc: dict[str, Any]) -> None:
+    del _schema(doc, "CalibSensor")["properties"]["blocked"]["type"]
+
+
+@mutant("negative_enum_values")
+def calib_default_type_removed(doc: dict[str, Any]) -> None:
+    del _schema(doc, "CalibSensorEdit")["properties"]["default"]["type"]
+
+
+@mutant("negative_enum_values")
 def sensor_detail_cm_enum_removed(doc: dict[str, Any]) -> None:
     del _schema(doc, "SensorDetailChannel")["properties"]["cm"]["enum"]
 

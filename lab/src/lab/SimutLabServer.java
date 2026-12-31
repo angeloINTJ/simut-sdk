@@ -1630,6 +1630,7 @@ public final class SimutLabServer {
             LiveReading lr = liveBySlot.get(s.slot());
             if (lr != null) {
                 Map<String, Object> reading = new LinkedHashMap<>();
+                reading.put("calibrationBlocked", lr.calibrationBlocked());
                 reading.put("tempVal", lr.tempVal());
                 reading.put("hum", lr.hum());
                 reading.put("press", lr.press());

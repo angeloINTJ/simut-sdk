@@ -55,7 +55,7 @@ MAX_USERS = 32
 # commit_all slots/calib. v3.2.6-pro (2026-12-26) includes v3.2.5-pro's GET /api/status?sensor=<slot>, sys.mcut /
 # metr.tmn / metr.tmx and POST /api/action?op=tel_sync 503 low_rssi below -88 dBm (without Retry-After), and fixes
 # tot counting for every sensor family.
-FIRMWARE_VERSIONS = ("3.3.1-pro", "3.3.0-pro", "3.2.6-pro", "3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro")
+FIRMWARE_VERSIONS = ("3.4.1-pro", "3.4.0-pro", "3.3.1-pro", "3.3.0-pro", "3.2.6-pro", "3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro")
 # v3.1.0-pro: every device carries an account of this name for the company's server, created with this mask (7433,
 # RECOMMENDED_SERVICE_ACCOUNT of the SDK).
 SERVER_ACCOUNT = "server"
@@ -100,6 +100,7 @@ HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
 # The HTTP-mode password digest: the firmware only checks length() == 64, not that it is hex (Auth.cpp)
 PASSWORD_DIGEST_LEN = 64
 
+CHANNEL_UNITS = {"temp": "°C", "hum": "%", "press": "hPa", "lux": "lx"}
 CHANNEL_RANGES: dict[str, tuple[float, float]] = {
     "temp": (-327.68, 327.66),
     "hum": (0.0, 102.3),
@@ -691,6 +692,9 @@ class SimutDevice:
             self._scan_until = 0.0
             self._scan_ready = False
             self._alarm_seq = 0
+            # /calib.csv survives a reboot independently of the configuration CRC.
+            self._calib_blocked: set[int] = set()
+            self._calib_version = self._now_epoch()
             self._calib_names_by_rom: dict[str, str] = {"28FF641E8016034A": "Câmara 1"}
             self._sessions: list[SessionRecord] = []
             self._terminals = self._new_terminals()
@@ -1107,6 +1111,7 @@ class SimutDevice:
                 ("GET", "/api/sensors"): lambda: self._handle_sensors(headers),
                 ("GET", "/api/alarms"): lambda: self._handle_alarms(headers),
                 ("POST", "/api/commit_all"): lambda: self._handle_commit_all(headers, args),
+                ("GET", "/api/calib"): lambda: self._handle_calib_get(headers),
                 ("POST", "/api/calib"): lambda: self._handle_calib_post(headers, args, client_ip),
                 ("POST", "/api/action"): lambda: self._handle_action(headers, args),
             }
@@ -1153,6 +1158,19 @@ class SimutDevice:
             with self._lock:
                 self._touch_until = time.monotonic() + max(0.0, sec)
             return json_resp(200, {"ok": True, "touchSec": sec})
+
+        if path == "/_sim/calib" and method == "POST" and self._since("3.4.0-pro"):
+            slot = parse_int_strict(query.get("slot", ""))
+            blocked = query.get("blocked")
+            with self._lock:
+                if slot is None or not 0 <= slot < MAX_SENSORS or not self._cfg["slots"][slot]["a"] or blocked not in ("0", "1"):
+                    return json_resp(400, {"error": "Expected active slot and blocked=0|1"})
+                if blocked == "1":
+                    self._calib_blocked.add(slot)
+                else:
+                    self._calib_blocked.discard(slot)
+                self._advance_calib_version()
+            return json_resp(200, {"ok": True})
 
         if path == "/_sim/ntp" and method == "POST":
             synced = query.get("synced", "")
@@ -1724,7 +1742,7 @@ class SimutDevice:
                 {"l": label, "g": -1 if s["p"][idx] == PIN_UNUSED else s["p"][idx]}
                 for idx, label in enumerate(meta["pins"])
             ]
-            units = {"temp": "°C", "hum": "%", "press": "hPa", "lux": "lx"}
+            blocked = slot_idx in self._calib_blocked
             ch_list = []
             for ch_key in meta["channels"]:
                 dec = int(s["dec"].get(ch_key, 0))
@@ -1734,10 +1752,10 @@ class SimutDevice:
                     {
                         "k": ch_key,
                         "i18n": f"ch_{ch_key}",
-                        "u": units[ch_key],
+                        "u": CHANNEL_UNITS[ch_key],
                         "dec": dec,
-                        "val": round(val, dec),
-                        "raw": round(val, 2),
+                        "val": None if blocked else round(val, dec),
+                        "raw": None if blocked else round(val, 2),
                         "min": round(float(lim[0]), 2),
                         "max": round(float(lim[1]), 2),
                         "off": 0.0,
@@ -1759,10 +1777,11 @@ class SimutDevice:
                     "pins": pins,
                     "err": 0,
                     "mis": 0,
+                    **({"cb": int(blocked)} if self._since("3.4.0-pro") else {}),
                     "tot": 42,
                     "cerr": 0,
-                    "cok": 42,
-                    "buf": 10,
+                    "cok": 0 if blocked else 42,
+                    "buf": 0 if blocked else 10,
                     "win": 10,
                     "int_ms": int(self._cfg["s_int"]),
                     "samp_ms": int(self._cfg["s_int"]),
@@ -1796,6 +1815,10 @@ class SimutDevice:
                 item["hum"] = round(float(s["readings"].get("hum", 50.0)), s["dec"]["hum"])
             if "press" in meta["channels"]:
                 item["press"] = round(float(s["readings"].get("press", 1013.0)), s["dec"]["press"])
+            if s["i"] in self._calib_blocked:
+                item.update(cb=1, val="--")
+                item.pop("hum", None)
+                item.pop("press", None)
             if s["pe"]:
                 item["pe"] = s["pe"]
             sensors.append(item)
@@ -2067,12 +2090,17 @@ class SimutDevice:
         # Live commit: publish the fully validated working copies atomically. Whatever can still raise (the copy that
         # becomes the flash image) runs first; from the first assignment on there is nothing left that can fail, so a
         # 500 never leaves a half-published commit behind.
+        old_slots = self._cfg["slots"]
         flash_image = self._flash_copy(cfg_work)
         self._cfg = cfg_work
         self._users = users_work
         self._cfg_persisted = flash_image
         if self._since("3.2.4-pro") and ("slots" in payload or "calib" in payload):
             for s in self._cfg["slots"]:
+                old = old_slots[s["i"]]
+                if self._since("3.4.0-pro") and s["a"] and any(old[k] != s[k] for k in ("a", "t", "hwId", "name")):
+                    self._calib_blocked.discard(s["i"])
+                    self._advance_calib_version()
                 if s["a"] and s["t"] == 1 and s["rom"] and s["rom"] != "0000000000000000" and s["rom"] in self._calib_names_by_rom:
                     self._calib_names_by_rom[s["rom"]] = s["name"]
 
@@ -2593,17 +2621,69 @@ class SimutDevice:
         self._rate_limits[client_ip] = now
         return False
 
+    def _advance_calib_version(self) -> None:
+        # A restored file can already be ahead of the clock, even after NTP returns.
+        self._calib_version = max(self._calib_version + 1, self._now_epoch() if self._ntp_synced else 0)
+
+    def _handle_calib_get(self, headers: dict[str, str]) -> HttpResponse:
+        user, _ = self._authenticate(headers)
+        if not user or not user.perms & PERM_CALIB:
+            return json_resp(403, {"error": "Forbidden"})
+        sensors = []
+        for s in self._cfg["slots"]:
+            if not s["a"]:
+                continue
+            blocked = s["i"] in self._calib_blocked
+            keys = SENSOR_TYPES[s["t"]]["channels"]
+            item: dict[str, Any] = {
+                "slot": s["i"], "gpio": s["p"][0], "rom": s["rom"] or "0000000000000000",
+                "hwId": s["hwId"], "name": s["name"], "hasHum": "hum" in keys, "hasPress": "press" in keys,
+                "channels": [],
+            }
+            if self._since("3.4.0-pro"):
+                item["blocked"] = blocked
+            # Channel numbers are fixed: BMP280 pressure is still channel 2 without humidity.
+            for index, key in enumerate(("temp", "hum", "press")):
+                raw = None if blocked or key not in keys else round(float(s["readings"].get(key, 0)), 2)
+                item[key + "Read"] = raw
+                item[key + "Offset"] = 0.0
+                if key in keys:
+                    dec = s["dec"][key]
+                    lo, hi = CHANNEL_RANGES[key]
+                    item["channels"].append({
+                        "ch": index, "key": key, "unit": CHANNEL_UNITS[key], "dec": dec, "label": "ch_" + key,
+                        "read": None if raw is None else round(raw, dec), "raw": raw, "offset": 0.0,
+                        "min": lo, "max": hi, "mode": "lin", "pts": [],
+                    })
+            sensors.append(item)
+        return json_resp(200, {
+            "ntp": self._ntp_synced, "calibVersion": self._calib_version, "picoUID": self.uid, "sensors": sensors,
+        }, {"Cache-Control": "no-store"})
+
+    @staticmethod
+    def _needs_calib_clock(item: dict[str, Any], channels: list[str]) -> bool:
+        if item.get("default") is not True:
+            return True
+        curves, refs = item.get("cal"), item.get("refs")
+        for key in channels:
+            # An empty curve clears a correction. A zero reference is also a real edit.
+            if isinstance(curves, dict) and key in curves:
+                return True
+            if isinstance(refs, dict) and key in refs or "ref" + key.title() in item:
+                return True
+        return False
+
     def _handle_calib_post(
         self, headers: dict[str, str], args: list[tuple[str, str]], client_ip: str
     ) -> HttpResponse:
         user, _ = self._authenticate(headers)
         if not user or (user.perms & PERM_CALIB) == 0:
             return json_resp(403, {"error": "Forbidden"})
-        # Same order as the firmware: permission, then the 5 s per-IP limit, then the NTP gate. A request that
-        # passes the limiter consumes the window even when a later check refuses it (isRateLimited() stamps first).
+        # A refusal after the limiter consumes the window, even when the clock is invalid.
         if self._rate_limited(client_ip, CALIB_MIN_INTERVAL_SEC):
             return json_resp(429, {"error": "rate limited"}, {"Retry-After": "5"})
-        if not self._ntp_synced:
+        supports_default = self._since("3.4.0-pro")
+        if not supports_default and not self._ntp_synced:
             return json_resp(503, {"error": "NTP not synced"})
         # The body is read from the "plain" argument: only a body that is not urlencoded becomes one, so a JSON
         # body sent as application/x-www-form-urlencoded reads as empty here, as on the board.
@@ -2625,6 +2705,7 @@ class SimutDevice:
 
         # Pass A: validate the whole payload and touch nothing, so a 400 leaves the device as it was
         # (Calib.cpp).
+        needs_ntp = False
         idents: list[tuple[int, str, str]] = []
         for item in sensors:
             if not isinstance(item, dict):
@@ -2637,11 +2718,17 @@ class SimutDevice:
             new_id = _c_string_field(item, "hwId", 16)
             if new_id and not is_valid_hw_id(new_id):
                 return json_resp(400, {"error": f"slot {slot_idx}: invalid hwId"})
+            channels = SENSOR_TYPES[self._cfg["slots"][slot_idx]["t"]]["channels"]
+            needs_ntp |= self._needs_calib_clock(item, channels)
             # A bad name is sanitized, never refused (Calib.cpp)
             idents.append((slot_idx, new_id, sanitize_name(_c_string_field(item, "name", 32))))
 
+        if needs_ntp and not self._ntp_synced:
+            return json_resp(503, {"error": "NTP not synced"})
+
         # Pass B: the payload validated, the renames land.
         for slot_idx, new_id, new_name in idents:
+            self._calib_blocked.discard(slot_idx)
             slot = self._cfg["slots"][slot_idx]
             if new_id:
                 slot["hwId"] = new_id
@@ -2650,7 +2737,10 @@ class SimutDevice:
                 if slot["t"] == 1 and slot["rom"] and slot["rom"] != "0000000000000000":
                     self._calib_names_by_rom[slot["rom"]] = new_name
         self._persist_cfg()
-        return json_resp(200, {"ok": True, "version": self._now_epoch()})
+        if idents:
+            self._advance_calib_version()
+        version = self._calib_version if idents else (self._now_epoch() if self._ntp_synced else 0)
+        return json_resp(200, {"ok": True, "version": version})
 
     def _handle_action(self, headers: dict[str, str], args: list[tuple[str, str]]) -> HttpResponse:
         user, err = self._require_perm(headers, PERM_SYS_CONFIG)
@@ -2733,6 +2823,9 @@ class SimutDevice:
         # sensor_accept
         if not slot["a"] or slot["t"] != 1:
             return json_resp(409, {"error": "notds18b20"})
+        if slot_idx in self._calib_blocked:
+            self._calib_blocked.remove(slot_idx)
+            self._advance_calib_version()
         return json_resp(200, {"ok": True, "epoch_moved": False})
 
 

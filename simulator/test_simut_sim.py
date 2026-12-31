@@ -607,7 +607,7 @@ class SimutSimulatorTests(unittest.TestCase):
         self.assertEqual(self.client.get_json("/api/status", auth)[2]["sys"]["ntp"], 0)
         self.assertEqual(self.client.get_json("/api/perms", auth)[2]["ntp"], 0)
         st, _, raw = self.client.request(
-            "POST", "/api/calib", {"Content-Type": "application/json", **auth}, b'{"sensors":[]}'
+            "POST", "/api/calib", {"Content-Type": "application/json", **auth}, b'{"sensors":[{"slot":0,"name":"NTP"}]}'
         )
         self.assertEqual((st, json.loads(raw)), (503, {"error": "NTP not synced"}))
 
@@ -658,6 +658,59 @@ class SimutSimulatorTests(unittest.TestCase):
             "POST", "/api/calib", {"Content-Type": "application/json", **auth}, json.dumps(payload).encode("utf-8")
         )
         return st, hdrs, json.loads(raw.decode("utf-8")) if raw else None
+
+    def test_calibration_block_and_default_without_ntp(self) -> None:
+        self.assertEqual(self.client.get_json("/api/calib")[0], 403)
+        auth = self._service_auth()
+        for invalid in ("slot=1&blocked=2", "slot=-1&blocked=1", "slot=15&blocked=1"):
+            self.assertEqual(self.client.post_form("/_sim/calib?" + invalid, {})[0], 400)
+        self.assertEqual(self.client.post_form("/_sim/calib?slot=1&blocked=1", {})[0], 200)
+        self.client.post_form("/_sim/ntp?synced=0", {})
+        status = self.client.get_json("/api/status", auth)[2]
+        self._validate("StatusResponse", status)
+        sensor = status["sensors"][1]
+        self.assertEqual((sensor["cb"], sensor["val"]), (1, "--"))
+        self.assertNotIn("hum", sensor)
+        self.assertNotIn("cb", status["sensors"][0])
+        detail = self.client.get_json("/api/status?sensor=1", auth)[2]
+        self._validate("SensorDetailResponse", detail)
+        self.assertEqual((detail["cb"], detail["err"], detail["buf"]), (1, 0, 0))
+        self.assertTrue(all(c["val"] is None and c["raw"] is None for c in detail["ch"]))
+        before = self.client.get_json("/api/calib", auth)[2]
+        self._validate("CalibResponse", before)
+        self.assertTrue(before["sensors"][1]["blocked"])
+        self.assertFalse(before["ntp"])
+        self.assertIsNone(before["sensors"][1]["humRead"])
+        self.assertEqual([c["ch"] for c in before["sensors"][2]["channels"]], [0, 2])
+        edit = {"slot": 1, "default": True}
+        edits: list[dict[str, Any]] = [{"refs": {"temp": 0}}, {"refHum": 20}, {"cal": {"temp": []}}]
+        for extra in edits:
+            self.assertEqual(self._calib(auth, {"sensors": [{**edit, **extra}]})[0], 503)
+            self.device._rate_limits.clear()
+        self.assertEqual(self._calib(auth, {"sensors": [edit, {"slot": 0, "name": "X"}]})[0], 503)
+        self.assertEqual(self.client.get_json("/api/calib", auth)[2], before)
+        self.device._rate_limits.clear()
+        self.assertEqual(self._calib(auth, {"sensors": [{"slot": 0, "hwId": "bad id"}]})[0], 400)
+        self.device._rate_limits.clear()
+        st, _, data = self._calib(auth, {"sensors": [edit]})
+        self.assertEqual((st, data["version"]), (200, before["calibVersion"] + 1))
+        self.assertEqual(self._calib(auth, {"sensors": [edit]})[0], 429)
+        self.assertEqual(self.client.get_json("/api/status?sensor=1", auth)[2]["cb"], 0)
+        self.assertNotIn("cb", self.client.get_json("/api/status", auth)[2]["sensors"][1])
+        after = self.client.get_json("/api/calib", auth)[2]
+        self.assertFalse(after["sensors"][1]["blocked"])
+        self.assertEqual(after["calibVersion"], data["version"])
+
+    def test_calibration_enrollment_follows_provisioning_only_for_changed_slots(self) -> None:
+        auth = self._service_auth()
+        for slot in (0, 1):
+            self.assertEqual(self.client.post_form(f"/_sim/calib?slot={slot}&blocked=1", {})[0], 200)
+        st, _, auth = self._commit_and_settle({"slots": {"s": [{"i": 1, "name": "Sala"}]}}, auth)
+        self.assertEqual(st, 200)
+        sensors = self.client.get_json("/api/calib", auth)[2]["sensors"]
+        self.assertEqual([s["blocked"] for s in sensors], [True, False, False])
+        self.assertEqual(self.client.post_form("/api/action?op=sensor_accept&slot=0", {}, auth)[0], 200)
+        self.assertEqual(self.client.get_json("/api/status?sensor=0", auth)[2]["cb"], 0)
 
     def test_item03_calib_validates_before_applying_limits_requests_and_sanitizes_names(self) -> None:
         auth = self._service_auth()
@@ -2434,8 +2487,8 @@ class SimutFirmwareVersionTests(unittest.TestCase):
         return self._auth(client, "server", "Plataforma2026")
 
     def test_the_firmware_is_one_of_those_reproduced_and_says_so(self) -> None:
-        self.assertEqual(simut_sim.FIRMWARE_VERSIONS, ("3.3.1-pro", "3.3.0-pro", "3.2.6-pro", "3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro"))
-        self.assertEqual(SimutDevice().ver, "3.3.1-pro")
+        self.assertEqual(simut_sim.FIRMWARE_VERSIONS, ("3.4.1-pro", "3.4.0-pro", "3.3.1-pro", "3.3.0-pro", "3.2.6-pro", "3.2.4-pro", "3.1.1-pro", "3.1.0-pro", "3.0.4-pro"))
+        self.assertEqual(SimutDevice().ver, "3.4.1-pro")
         for ver in ("3.0.3-pro", "3.2.3-pro", "3.2.7-pro"):
             with self.assertRaises(ValueError):
                 SimutDevice(ver=ver)

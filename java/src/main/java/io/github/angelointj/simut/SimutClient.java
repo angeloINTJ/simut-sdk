@@ -6,6 +6,7 @@ import io.github.angelointj.simut.SimutException.SimutBusyException;
 import io.github.angelointj.simut.SimutException.SimutPasswordChangeRequiredException;
 import io.github.angelointj.simut.SimutException.SimutRejectedException;
 import io.github.angelointj.simut.model.AlarmLimitsUpdate;
+import io.github.angelointj.simut.model.CalibrationSnapshot;
 import io.github.angelointj.simut.model.ChannelLimit;
 import io.github.angelointj.simut.model.CommitResult;
 import io.github.angelointj.simut.model.CommitResult.IssuedCredential;
@@ -722,7 +723,8 @@ public final class SimutClient implements AutoCloseable {
                 asStr(m.get("type")),
                 m.get("val"),
                 m.containsKey("hum") ? asDouble(m.get("hum")) : null,
-                m.containsKey("press") ? asDouble(m.get("press")) : null
+                m.containsKey("press") ? asDouble(m.get("press")) : null,
+                calibrationBlocked(m)
             ));
         }
         return new DeviceStatus(
@@ -776,14 +778,6 @@ public final class SimutClient implements AutoCloseable {
         List<ChannelDetail> channels = new ArrayList<>();
         for (Object cObj : requireArray(root, "ch")) {
             Map<String, Object> cm = asMap(cObj);
-            List<CalibrationPoint> points = new ArrayList<>();
-            for (Object ptObj : asList(cm.get("pts"))) {
-                List<Object> pair = asList(ptObj);
-                if (pair.size() != 2) {
-                    throw new SimutException("Malformed SIMUT response: expected [raw, ref] calibration point of length 2, got " + pair.size());
-                }
-                points.add(new CalibrationPoint(asDouble(pair.get(0)), asDouble(pair.get(1))));
-            }
             Object rawVal = cm.get("val");
             Object rawUnk = cm.get("raw");
             channels.add(new ChannelDetail(
@@ -797,7 +791,7 @@ public final class SimutClient implements AutoCloseable {
                 asDouble(cm.get("max")),
                 asDouble(cm.get("off")),
                 asStr(cm.get("cm")),
-                points
+                calibrationPoints(cm)
             ));
         }
         return new SensorDetail(
@@ -822,8 +816,100 @@ public final class SimutClient implements AutoCloseable {
             asInt(root.get("hist_min")),
             asLong(root.get("age_ms")),
             asInt(root.get("al")) == 1,
-            channels
+            channels,
+            calibrationBlocked(root)
         );
+    }
+
+    private static boolean calibrationBlocked(Map<String, Object> data) {
+        // Status omits cb for healthy sensors, and older firmware never sends it.
+        if (!data.containsKey("cb")) return false;
+        return switch (requireInt(data, "cb")) {
+            case 0 -> false;
+            case 1 -> true;
+            default -> throw malformed("cb in 0..1", data.get("cb"));
+        };
+    }
+
+    private static List<CalibrationPoint> calibrationPoints(Map<String, Object> cm) {
+        List<CalibrationPoint> points = new ArrayList<>();
+        for (Object ptObj : requireArray(cm, "pts")) {
+            List<Object> pair = asList(ptObj);
+            if (pair.size() != 2) {
+                throw new SimutException("Malformed SIMUT response: expected [raw, ref] calibration point of length 2, got " + pair.size());
+            }
+            // A missing live value is normal, but a zero in a stored curve is a real calibration anchor.
+            points.add(new CalibrationPoint(calibrationNumber(pair.get(0)), calibrationNumber(pair.get(1))));
+        }
+        return points;
+    }
+
+    /**
+     * Reads active sensors and calibration curves with {@link SimutPermissions#CALIB}.
+     * @return calibration state, including the per-sensor block flag from v3.4.0-pro onward
+     * @throws SimutException if the request fails or the device returns malformed data
+     */
+    public CalibrationSnapshot getCalibration() {
+        HttpResponse<String> resp = executeAuthenticated("GET", "/api/calib", null, true);
+        if (resp.statusCode() != 200) throw toApiException(resp);
+        Map<String, Object> root = SimutJson.parseObject(resp.body());
+        List<CalibrationSnapshot.Sensor> sensors = new ArrayList<>();
+        for (Object value : requireArray(root, "sensors")) {
+            Map<String, Object> sensor = asMap(value);
+            List<CalibrationSnapshot.Channel> channels = new ArrayList<>();
+            for (Object entry : requireArray(sensor, "channels")) {
+                Map<String, Object> c = asMap(entry);
+                channels.add(new CalibrationSnapshot.Channel(requireInt(c, "ch"), requireText(c, "key"),
+                    stringField(c, "unit"), requireInt(c, "dec"), stringField(c, "label"),
+                    calibrationReading(c, "read"), calibrationReading(c, "raw"), calibrationNumber(c.get("offset")),
+                    calibrationNumber(c.get("min")), calibrationNumber(c.get("max")), requireText(c, "mode"),
+                    calibrationPoints(c)));
+            }
+            sensors.add(new CalibrationSnapshot.Sensor(requireInt(sensor, "slot"), requireInt(sensor, "gpio"),
+                stringField(sensor, "rom"), stringField(sensor, "hwId"), stringField(sensor, "name"),
+                sensor.containsKey("blocked") ? booleanField(sensor, "blocked") : null, channels));
+        }
+        return new CalibrationSnapshot(booleanField(root, "ntp"), wholeNumber(root.get("calibVersion")),
+            requireText(root, "picoUID"), sensors);
+    }
+
+    private static Double calibrationReading(Map<String, Object> data, String key) {
+        Object v = data.get(key);
+        return v == null && data.containsKey(key) ? null : calibrationNumber(v);
+    }
+
+    private static double calibrationNumber(Object v) {
+        if (!(v instanceof Number n)) throw malformed("calibration number", v);
+        return n.doubleValue();
+    }
+
+    /**
+     * Enrolls a blocked sensor in default mode without supplying new curves or references.
+     * Requires {@link SimutPermissions#CALIB} and v3.4.0-pro or later. Works without NTP.
+     * Check the sensor's calibration requirements before using default readings.
+     * @param slot active sensor slot
+     * @return calibration version acknowledged by the device
+     * @throws IllegalArgumentException for a slot outside 0..15 or inactive
+     * @throws SimutException if unsupported, already unblocked or the request fails
+     */
+    public long enableDefaultCalibration(int slot) {
+        requireSlot(slot);
+        lock.lock();
+        try {
+            // Older firmware ignores "default" and inactive slots silently succeed. Check before writing.
+            var sensor = getCalibration().sensors().stream().filter(s -> s.slot() == slot).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Inactive sensor slot " + slot));
+            if (sensor.blocked() == null) throw new SimutException("Default calibration requires v3.4.0-pro or newer");
+            if (!sensor.blocked()) throw new SimutException("Sensor is already enrolled in calibration");
+            String body = SimutJson.stringify(Map.of("sensors", List.of(Map.of("slot", slot, "default", true))));
+            HttpResponse<String> resp = executeAuthenticatedJson("/api/calib", body);
+            if (resp.statusCode() != 200) throw toApiException(resp);
+            Map<String, Object> result = SimutJson.parseObject(resp.body());
+            if (!booleanField(result, "ok")) throw new SimutException("Calibration was not accepted");
+            return unsignedField(result, "version");
+        } finally {
+            lock.unlock();
+        }
     }
 
     /**

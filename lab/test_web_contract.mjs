@@ -207,6 +207,8 @@ const document = {
 };
 
 const storage = new Map();
+getEl("traceList").parentElement = { scrollTop: 0 };
+const renderErrors = [];
 const context = vm.createContext({
     document,
     window: {
@@ -227,7 +229,7 @@ const context = vm.createContext({
     clearTimeout: () => {},
     setInterval: () => 1,
     clearInterval: () => {},
-    console,
+    console: { ...console, error: (...args) => renderErrors.push(args.join(" ")) },
     Number,
     String,
     Boolean,
@@ -249,6 +251,16 @@ for (const script of scripts) {
 // Wait for initial refreshOverview() from iniciar()
 await context.refreshOverview();
 assert.ok(calls.some((c) => c.method === "GET" && c.url === "/api/lab/overview"), "Initial overview fetch missing");
+
+// A missing reading alone does not establish that the calibration file is incomplete.
+const sampleSensor = sampleOverview.devices[0].sensors[0];
+const sensorCard = context.criarSensor(sampleSensor);
+context.atualizarSensor(sensorCard, { ...sampleSensor, live: { tempVal: "--", calibrationBlocked: true } });
+assert.equal(sensorCard._refs.leitura.textContent, "Sem calibração");
+context.atualizarSensor(sensorCard, { ...sampleSensor, live: { tempVal: "--" } });
+assert.doesNotMatch(sensorCard._refs.leitura.textContent, /Sem calibração/);
+context.atualizarSensor(sensorCard, { ...sampleSensor, live: { tempVal: 4.25, calibrationBlocked: false } });
+assert.equal(sensorCard._refs.leitura.textContent, "4.25 °C");
 
 // Exercise all mutating API functions
 getEl("rename_0").value = "Sensor Novo";
@@ -308,5 +320,6 @@ context.selectDevice("SIMU000000000001");
 assert.equal(getEl("oneTimePassBanner").hidden, true);
 assert.equal(getEl("oneTimePassBanner").textContent, "");
 
+assert.deepEqual(renderErrors, [], "The lab must render the complete overview");
 assert.deepEqual(contractErrors, [], `Contract errors: ${contractErrors.join("; ")}`);
 console.log(`OK: lab JS contract verified (${calls.length} fetch calls, ${mutating.length} mutating, 3 #21 UI behaviors)`);

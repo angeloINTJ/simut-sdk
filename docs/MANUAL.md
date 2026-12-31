@@ -66,7 +66,7 @@ Depois do login e das chamadas, a equalização: o aparelho envia o `POST` com o
 
 ### O que o `simut-sdk` entrega
 
-- **Contrato OpenAPI 3.1** ([`../openapi/simut-api.yaml`](../openapi/simut-api.yaml)): 20 operações (19 em `paths` e o webhook `alarmLineEvent`) e 63 schemas, validados contra JSON Schema 2020-12.
+- **Contrato OpenAPI 3.1** ([`../openapi/simut-api.yaml`](../openapi/simut-api.yaml)): 21 operações (20 em `paths` e o webhook `alarmLineEvent`) e 65 schemas nomeados, validados contra JSON Schema 2020-12.
 - **Simulador local** ([`../simulator/README.md`](../simulator/README.md)): servidor em Python 3 stdlib (zero dependências externas) + Docker Compose com dois aparelhos virtuais e rotas `/_sim/*` para injeção de falhas e simulação do display.
 - **SDK Java sem dependências** ([`../java/README.md`](../java/README.md)): `simut-sdk-0.4.0.jar`, compilado com `--release 17` usando apenas `java.net.http.HttpClient` e parser/escritor JSON RFC 8259 próprios.
 
@@ -122,7 +122,7 @@ A máscara `7945` (`SERVICE_ACCOUNT_WITH_CALIB`) combina exatamente os bits nece
 
 - `DASHBOARD` (`0x0001`) + `SYS_CONFIG` (`0x0008`) — leitura de `/api/status`, `/api/sensors`, `/api/config`
 - `USER_MGR` (`0x0100`) — criação, edição, reset de senha, PIN e remoção de usuários
-- `CALIB` (`0x0200`) — escrita em `/api/calib` (`renameSensorsLive` para DS18B20 pareados)
+- `CALIB` (`0x0200`) — leitura e escrita em `/api/calib`, incluindo `renameSensorsLive` para DS18B20 pareados
 - `ALARM_LIMITS` (`0x0400`) + `ALARM_BLOCK` (`0x0800`) + `MAINT` (`0x1000`) — limites de alarme, bloqueio de alarme e janela de manutenção
 
 > **Regra de subconjunto de permissões:** no SIMUT, uma conta só pode criar usuários ou alterar permissões com bits que ela própria possua (`SimutPermissions.isSubset(permsSolicitadas, permsDaContaDeServico)`). Se a conta de serviço não tiver `FILE_READ` (`0x0020`), por exemplo, ela não conseguirá criar um usuário com `FILE_READ`. Ao mudar as permissões de uma conta com `setUserPermissions` (v3.1.0-pro), tirar bits é livre e acrescentar segue a mesma regra; só um administrador acrescenta bits que não tem.
@@ -136,9 +136,13 @@ O `SimutClient` adapta automaticamente o formato da senha de acordo com `SimutCo
   - Em **HTTP** (`SimutConfig.http(...)`): envia `SHA-256` hex Latin-1. Como o firmware só recebe o hash, ele não consegue aplicar a política de força; por isso o **SDK valida a nova senha no cliente** (mínimo 8 caracteres, ao menos 1 letra e 1 dígito ASCII, todos `<= U+00FF` e, por regra do SDK, sem caracteres de controle, que nenhum teclado digita, e sem 64 caracteres nem 64 bytes em UTF-8, o tamanho de um SHA-256 em hexadecimal, que o aparelho lê como o próprio resumo) e lança `IllegalArgumentException` antes de qualquer requisição.
   - Em **HTTPS** (`SimutConfig.https(...)`): envia texto puro UTF-8 (a política do firmware, `passwordPolicyOk`, exige no mínimo 8 caracteres, pelo menos 1 letra e 1 dígito ASCII, e todos os caracteres `<= U+00FF`). O SDK aplica a mesma validação antes de enviar, porque no `/api/login_chpass` uma senha recusada pelo firmware ainda custa a penalidade exponencial de bloqueio do IP. Acentos (`U+0080..U+00FF`) funcionam: o firmware decodifica o UTF-8 recebido de volta para um byte Latin-1 por caractere antes do hash (`StorageManager::sha256Hex`), então o hash gravado é o mesmo que o login seguinte envia. (Conferido no código-fonte do firmware `v3.0.4-pro` e, por HTTPS, numa Pico W em 2026-12-09: a troca forçada para `senhã123`, a troca voluntária de `senhã123` para `çãoéü456x` e o login com cada uma funcionaram. Detalhes em [`VERIFICATION.md`](VERIFICATION.md).)
 
-### Relógio sincronizado (obrigatório para `/api/calib`)
+### Relógio e calibração ao vivo
 
-O endpoint `POST /api/calib` (usado por `renameSensorsLive`) exige que o aparelho esteja com o relógio válido (`ntpSynced == true` ou hora ajustada manualmente no boot) e impõe um intervalo mínimo de **5 segundos** entre gravações consecutivas. Sem relógio válido, o firmware recusa a escrita de calibração/nome.
+O endpoint `POST /api/calib` (usado por `renameSensorsLive`) exige que o aparelho esteja com o relógio válido (`ntpSynced == true` ou hora ajustada manualmente no boot) e impõe um intervalo mínimo de **5 segundos** entre gravações consecutivas. A renomeação e as alterações de curvas ou referências exigem relógio válido.
+
+**A partir da v3.4.0-pro**, um sensor sem cadastro completo em `/calib.csv` deixa de medir. Verifique `calibrationBlocked()` no resumo ou no detalhe. O bloqueio independe de erro de hardware. A conta com `CALIB` pode consultar `client.getCalibration()` mesmo sem NTP. Prefira restaurar os dados originais quando houver correções específicas. O aparelho recarrega um arquivo de calibração aceito sem reiniciar.
+
+Quando o modo padrão for adequado, `client.enableDefaultCalibration(slot)` cadastra o sensor bloqueado sem exigir NTP e sem enviar pontos. O aparelho também cadastra automaticamente sensores novos ou com tipo, nome ou identificador alterado ao salvar os slots. Confira as leituras antes de retomar a operação. Veja o [exemplo Java em desenvolvimento](../java/README.md#calibração-na-v340-pro-e-na-v341-pro).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/chamada-dark.svg">
@@ -146,7 +150,7 @@ O endpoint `POST /api/calib` (usado por `renameSensorsLive`) exige que o aparelh
   <img src="images/chamada.svg" alt="Fluxograma do caminho de uma chamada do SimutClient: a chamada pega a trava do aparelho, faz o login se não há sessão, envia o pedido com prazo e teto de tamanho, refaz o login e reenvia uma vez se a sessão é recusada, espera o Retry-After se o aparelho está ocupado, e termina com o resultado ou com SimutPasswordChangeRequiredException, SimutBusyException, SimutApiException ou SimutException." width="832">
 </picture>
 
-Sem o relógio válido, o `/api/calib` responde `503` sem `Retry-After`: o `SimutClient` não espera e lança `SimutApiException`. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
+Sem o relógio válido, uma renomeação via `/api/calib` responde `503` sem `Retry-After`: o `SimutClient` não espera e lança `SimutApiException`. A figura é desenhada a partir do código por `tools/diagramas.py`, e o CI confere que ela ainda bate com ele.
 
 ---
 
@@ -835,13 +839,13 @@ Onde o webhook devolve erro e onde não: as recusas com o status e o código, o 
 **Com Python 3 diretamente (porta `18081`):**
 
 ```bash
-python3 simulator/simut_sim.py --port 18081                        # firmware v3.3.1-pro
+python3 simulator/simut_sim.py --port 18081                        # firmware v3.4.1-pro
 python3 simulator/simut_sim.py --port 18082 --firmware 3.0.4-pro   # a primeira versão suportada
 ```
 
-O simulador reproduz a v3.3.1-pro por padrão, a v3.3.0-pro com `--firmware 3.3.0-pro`, a v3.2.6-pro com `--firmware 3.2.6-pro`, a v3.2.4-pro com `--firmware 3.2.4-pro`, a v3.1.1-pro com `--firmware 3.1.1-pro`, a v3.1.0-pro com `--firmware 3.1.0-pro` e a v3.0.4-pro com `--firmware 3.0.4-pro`. A v3.1.1-pro não mudou nenhuma rota, campo ou resposta da API, e o simulador a reproduz como a v3.1.0-pro. O que muda entre as versões está no [README do simulador](../simulator/README.md#o-que-a-v331-pro-muda).
+O simulador usa a v3.4.1-pro por padrão. Para testar a versão anterior, acrescente `--firmware 3.4.0-pro`. O [README do simulador](../simulator/README.md#calibração-na-v340-pro-e-na-v341-pro) explica como simular um sensor sem calibração e lista as versões disponíveis.
 
-**Ou com Docker Compose (dois aparelhos simultâneos, `:18081` na v3.3.1-pro e `:18082` na v3.0.4-pro):**
+**Ou com Docker Compose (dois aparelhos simultâneos, `:18081` na v3.4.1-pro e `:18082` na v3.0.4-pro):**
 
 ```bash
 docker compose -f simulator/docker-compose.yml up -d
