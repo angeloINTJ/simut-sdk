@@ -83,6 +83,25 @@ if (ram.summary() instanceof TerminalSnapshot.MemorySummary resumo) {
 
 Para iniciar um monitor desligado, use `client.controlTerminal(canal, TerminalSnapshot.Operation.START, null)`. O canal `FLASH` traz `FlashSummary` com o mapa de apagamentos por setor. Os dois monitores aceitam `CLEAR` e `STOP`. O canal `TEL` também pode trazer um `HttpTrace` com tempos por etapa. Confira se `trace()` está presente antes de usá-lo.
 
+## Calibração na v3.4.0-pro e na v3.4.1-pro
+
+Disponível no código em desenvolvimento. O artefato publicado da 0.4.0 ainda não contém esses métodos.
+
+Com `DASHBOARD`, use `calibrationBlocked()` em `DeviceStatus.LiveReading` ou `SensorDetail`. O valor `"--"` sozinho pode significar que a primeira leitura ainda não chegou. Com `CALIB`, consulte o arquivo de calibração e os canais ativos.
+
+```java
+var cadastro = client.getCalibration();
+for (var sensor : cadastro.sensors()) {
+    if (Boolean.TRUE.equals(sensor.blocked())) {
+        System.out.printf("Slot %d sem calibração%n", sensor.slot());
+    }
+}
+```
+
+Antes da v3.4.0-pro, `blocked()` devolve `null` e `calibrationBlocked()` devolve `false`. Os construtores anteriores de `LiveReading` e `SensorDetail` continuam disponíveis. O novo componente participa da igualdade dos registros.
+
+Se o sensor exige uma curva específica, restaure o cadastro e confira os pontos antes de usar as medições. Quando o modo padrão for adequado, `long versao = client.enableDefaultCalibration(slot);` envia só o slot e `"default":true`, preservando as curvas existentes. O método exige `CALIB` e consulta o slot primeiro. Recusa slots inativos ou fora da faixa com `IllegalArgumentException` e firmware antigo ou sensor já cadastrado com `SimutException`. Funciona sem NTP. A versão devolvida pode ser um contador. Depois, consulte novamente o sensor para confirmar a retomada das leituras.
+
 ## Build e testes locais
 
 ### Com Maven

@@ -64,6 +64,7 @@ public final class SimutSdkIntegrationTest {
         testV324TrialHoldAndPairedDs18b20CommitRename(baseUri, firmware);
         testV326SensorDetailMcuTempAndLowRssi(baseUri, firmware);
         testV330Diagnostics(baseUri, firmware);
+        testCalibration(baseUri, firmware);
         System.out.println("ALL JAVA SDK INTEGRATION TESTS PASSED.");
     }
 
@@ -686,6 +687,45 @@ public final class SimutSdkIntegrationTest {
                 assertTrue("Câmara 1".equals(afterName),
                     firmware + " must revert paired DS18B20 name to /calib.csv on reboot, got " + afterName);
             }
+        }
+    }
+
+    private static void testCalibration(URI baseUri, String firmware) throws Exception {
+        resetSim(baseUri);
+        SimutConfig cfg = new SimutConfig(baseUri, "servidor", "servidor1234",
+            Duration.ofSeconds(5), 3, Duration.ofMillis(100), Duration.ofSeconds(5));
+        try (SimutClient client = new SimutClient(cfg)) {
+            var calibration = client.getCalibration();
+            assertTrue(calibration.uid().equals(client.getStatus().uid()) && calibration.ntpSynced(),
+                "Calibration identity and clock");
+            assertTrue(calibration.sensors().get(2).channels().get(1).index() == 2, "BMP280 pressure index");
+            if (!atLeast(firmware, 3, 4, 0)) {
+                assertTrue(calibration.sensors().get(0).blocked() == null, "Old firmware has no block flag");
+                try {
+                    client.enableDefaultCalibration(0);
+                    throw new AssertionError("Legacy firmware silently ignores default");
+                } catch (SimutException ex) {
+                    assertTrue(ex.getMessage().contains("v3.4.0-pro"), "Expected version check");
+                }
+                return;
+            }
+            assertTrue(Boolean.FALSE.equals(calibration.sensors().get(0).blocked()), "Initially calibrated");
+            postSim(baseUri, "/_sim/calib?slot=1&blocked=1", "");
+            postSim(baseUri, "/_sim/ntp?synced=0", "");
+            var live = client.getStatus().sensors().get(1);
+            assertTrue(live.calibrationBlocked() && "--".equals(live.tempVal()) && live.hum() == null,
+                "Missing calibration must suppress all readings");
+            var detail = client.getSensorDetail(1);
+            assertTrue(detail.calibrationBlocked() && !detail.errorState() && detail.channels().stream()
+                .allMatch(c -> c.value() == null && c.rawValue() == null), "Calibration is independent of hardware errors");
+            var before = client.getCalibration();
+            assertTrue(!before.ntpSynced() && before.sensors().get(1).blocked()
+                && before.sensors().get(1).channels().get(0).value() == null, "Blocked calibration");
+            long version = client.enableDefaultCalibration(1);
+            var after = client.getCalibration();
+            assertTrue(version == before.version() + 1 && after.version() == version
+                && !after.sensors().get(1).blocked() && !client.getSensorDetail(1).calibrationBlocked()
+                && client.getStatus().sensors().get(1).hum() != null, "Default enrollment without NTP");
         }
     }
 

@@ -137,6 +137,19 @@ class ContractSemanticsTests(unittest.TestCase):
 
 
 class StatusAndBodyTests(unittest.TestCase):
+    def test_calibration_versioned_fields(self) -> None:
+        self.assertIn("/api/calib", bench.READ_ONLY_GETS)
+        sensor = dict(bench.vo.BLOCKED_CALIB_SENSOR)
+        body = {"ntp": False, "calibVersion": 100, "picoUID": "SIMU1", "sensors": [sensor]}
+        for flag in (True, False):
+            sensor["blocked"] = flag
+            self.assertEqual(check("GET", "/api/calib", answer(200, body=body)), [])
+        del sensor["blocked"]
+        self.assertEqual(check("GET", "/api/calib", answer(200, body=body)), [])
+        sensor["blocked"] = 1
+        self.assertTrue(check("GET", "/api/calib", answer(200, body=body)))
+
+
     def test_undocumented_status_is_a_finding(self) -> None:
         found = check("GET", "/api/users", answer(418, body={"error": "teapot"}))
         self.assertEqual(len(found), 1, found)

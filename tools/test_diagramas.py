@@ -157,7 +157,7 @@ LUGARES_LOGIN = (
 LUGARES_CHAMADA = (
     ("README.md", "## Foco da integração", "docs/images/"),
     (MANUAL, "## 1. Visão geral e arquitetura de integração", "images/"),
-    (MANUAL, "### Relógio sincronizado (obrigatório para `/api/calib`)", "images/"),
+    (MANUAL, "### Relógio e calibração ao vivo", "images/"),
     (MANUAL, "### O que o `SimutClient` e o `SimutClientRegistry` fazem internamente por você", "images/"),
     (MANUAL, "### Fluxo de equalização via `X-SIMUT-Cfg`", "images/"),
     (MANUAL, "### 6.1 Autenticação e troca de senha", "images/"),

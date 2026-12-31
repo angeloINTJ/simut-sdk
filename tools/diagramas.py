@@ -266,7 +266,7 @@ def fatos_login(fonte: sa.Fonte) -> dict[str, str]:
     ler(SC, r"public boolean (login)\(\) \{\s+lock\.lock\(\);\s+try \{\s+return loginLocked\(\);", "entrar")
     # the calls after it, the 409 and the change of the password
     ler(SC, r'\.GET\(\);\s+if \(token != null\) \{\s+b\.header\("(Authorization)", "(Bearer) " \+ token\);', "cabecalho_auth", "esquema")
-    ler(SC, r"if \(resp\.statusCode\(\) != (\d+)\) throw toApiException\(resp\);", "ok_chamada", vezes=3)  # getStatus, getPinPolicy and listUsers say it alike
+    ler(SC, r"if \(resp\.statusCode\(\) != (\d+)\) throw toApiException\(resp\);", "ok_chamada", vezes=5)  # listUsers, getPinPolicy, getStatus and both calibration methods
     ler(SC, r'private static RuntimeException toApiException\(HttpResponse<String> resp\) \{\s+int code = resp\.statusCode\(\);\s+String body = resp\.body\(\);'
             r'\s+if \(code == (\d+) && body\.contains\("(/api/\w+)"\)\) \{\s+return new (SimutPasswordChangeRequiredException)\(', "conflito", "rota_troca", "exc_troca")
     ler(SC, r'public void changeForcedPassword\(String newPassword\) \{(?:(?!\n    \}\n)[\s\S])*?HttpResponse<String> resp = executeAuthenticated\("(POST)", "(/api/\w+)", form, false\);', "metodo_troca", "rota_troca_post")
@@ -1120,7 +1120,7 @@ FIGURAS: tuple[Figura, ...] = (
         (
             Lugar("README.md", "## Foco da integração"),
             Lugar("docs/MANUAL.md", "## 1. Visão geral e arquitetura de integração"),
-            Lugar("docs/MANUAL.md", "### Relógio sincronizado (obrigatório para `/api/calib`)"),
+            Lugar("docs/MANUAL.md", "### Relógio e calibração ao vivo"),
             Lugar("docs/MANUAL.md", "### O que o `SimutClient` e o `SimutClientRegistry` fazem internamente por você"),
             Lugar("docs/MANUAL.md", "### Fluxo de equalização via `X-SIMUT-Cfg`"),
             Lugar("docs/MANUAL.md", "### 6.1 Autenticação e troca de senha"),

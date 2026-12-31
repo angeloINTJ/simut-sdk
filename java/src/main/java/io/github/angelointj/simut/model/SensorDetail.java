@@ -29,6 +29,7 @@ import java.util.List;
  * @param lastReadAgeMs age of the last reading in milliseconds ({@code age_ms}), or {@code -1} if never read
  * @param alarmsActive {@code true} when alarms are enabled for the slot ({@code al == 1})
  * @param channels per-channel reading, limit, and calibration details ({@code ch})
+ * @param calibrationBlocked true if calibration prevents readings, independently of hardware errors (v3.4.0-pro+)
  */
 public record SensorDetail(
     int slot,
@@ -52,8 +53,20 @@ public record SensorDetail(
     int historyIntervalMin,
     long lastReadAgeMs,
     boolean alarmsActive,
-    List<ChannelDetail> channels
+    List<ChannelDetail> channels,
+    boolean calibrationBlocked
 ) {
+    /** Compatibility constructor for details without the calibration flag. */
+    public SensorDetail(int slot, String name, String hwId, String type, String rom, long provisionEpoch,
+            int ds18Resolution, String i2cAddress, List<PinAssignment> pins, boolean errorState,
+            boolean hardwareMismatch, long totalReadings, int consecutiveErrors, int consecutiveSuccess,
+            int bufferCount, int movingAvgWindow, long readIntervalMs, long sampleIntervalMs,
+            int historyIntervalMin, long lastReadAgeMs, boolean alarmsActive, List<ChannelDetail> channels) {
+        this(slot, name, hwId, type, rom, provisionEpoch, ds18Resolution, i2cAddress, pins, errorState,
+            hardwareMismatch, totalReadings, consecutiveErrors, consecutiveSuccess, bufferCount, movingAvgWindow,
+            readIntervalMs, sampleIntervalMs, historyIntervalMin, lastReadAgeMs, alarmsActive, channels, false);
+    }
+
     /** Copies list components defensively so the record stays immutable. */
     public SensorDetail {
         pins = pins == null ? List.of() : List.copyOf(pins);

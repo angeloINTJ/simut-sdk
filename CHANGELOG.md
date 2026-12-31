@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste repositório são registradas aqui. As versões seguem o [Versionamento Semântico](https://semver.org/lang/pt-BR/): enquanto a versão for 0.x, uma versão menor pode mudar a API, e esta página diz o que muda para quem chama o SDK.
 
+## [Em desenvolvimento]
+
+- **simut-pro v3.4.0-pro e v3.4.1-pro.** O SDK identifica bloqueios por falta de calibração em `LiveReading.calibrationBlocked()` e `SensorDetail.calibrationBlocked()`. Os construtores anteriores continuam disponíveis.
+- **Java e contrato.** `getCalibration()` lê `GET /api/calib`. `enableDefaultCalibration(slot)` cadastra um sensor bloqueado em modo padrão, inclusive sem NTP. Ambos exigem `CALIB`. Renomear ao vivo continua exigindo relógio válido.
+- **Validação de curvas.** Uma lista de pontos ausente ou nula e pares com valores nulos geram `SimutException`. Leituras indisponíveis continuam aceitando `null`.
+- **Simulador e laboratório.** A v3.4.1-pro é o padrão. Use `POST /_sim/calib?slot=1&blocked=1` para testar a indicação “Sem calibração”. A correção de reenvios de telemetria na v3.4.1-pro ocorre no aparelho e mantém o formato da API.
+- **Bancada física.** [Pico W e Pico 2 W com a v3.4.1-pro](docs/VERIFICATION.md#calibração-nas-versões-340-pro-e-341-pro). Nas duas placas, os oito canais voltaram a medir sem NTP e continuaram medindo após reiniciar.
+
 ## [0.4.0] — 2026-12-29
 
 Suporte ao simut-pro **v3.3.1-pro** e à **v3.3.0-pro**, mantendo as versões de firmware anteriores já atendidas.

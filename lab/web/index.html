@@ -1241,7 +1241,7 @@ function atualizarSensor(el, s) {
     definirTexto(r.meta, (s.typeName || "-") + " · hwId: " + (s.hwId || "-") + " · ROM: " + (s.rom || "-"));
     const temp = live.tempVal !== undefined && live.tempVal !== null ? live.tempVal + " °C" : "--";
     const umidade = live.hum !== undefined && live.hum !== null ? " · Umidade: " + live.hum + "%" : "";
-    definirTexto(r.leitura, temp + umidade);
+    definirTexto(r.leitura, live.calibrationBlocked ? "Sem calibração" : temp + umidade);
 
     const lim = s.limits && s.limits.temp ? s.limits.temp : { min: "", max: "" };
     sincronizarCampo(r.nome, s.name);

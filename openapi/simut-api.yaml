@@ -15,6 +15,9 @@ info:
     todas as famílias de sensores. A **v3.3.0-pro** (2026-12-28) acrescenta o layout por conta,
     os terminais ao vivo e os bits DISPLAY_VIEW e TERMINAL_VIEW. A **v3.3.1-pro** (2026-12-28)
     acrescenta monitores de RAM e flash e tempos por etapa da telemetria HTTP.
+    A **v3.4.0-pro** sinaliza sensores bloqueados por falta de calibração e aceita
+    cadastro padrão sem NTP. A **v3.4.1-pro** preserva a API e corrige reenvios
+    de telemetria já confirmada durante a gravação do histórico.
     O contrato aceita o maior
     conjunto de permissões. Antes da v3.3.0-pro, `add` e `perm` recusam valores acima de 8191
     com `users.perms`. Firmware anterior à v3.0.4-pro não é suportado. Onde a
@@ -730,7 +733,9 @@ paths:
         no Pico 2 W (gravação retida até a atualização ser confirmada), um commit real responde `503`
         com `Retry-After: 60` (`{"error":"Updating — try again shortly."}`); `_dry=1` e `_nosave=1`
         continuam permitidos. Em versões anteriores à `v3.2.4-pro`, a gravação retida respondia `500`
-        (`{"error":"save failed"}`). Também a partir da `v3.2.4-pro`, mudanças em `slots` (ou `calib`)
+        (`{"error":"save failed"}`). Desde a v3.4.0-pro, ao salvar, o aparelho cadastra
+        os canais de slots ativados ou com mudança de tipo, nome ou hwId em /calib.csv.
+        Também a partir da `v3.2.4-pro`, mudanças em `slots` (ou `calib`)
         passam a sincronizar `name` e `hwId` em `/calib.csv` para sondas DS18B20 pareadas (ainda com
         reinício quando `slots` exige).
       requestBody:
@@ -846,6 +851,7 @@ paths:
         - `scan_results`: consulta progresso ou resultado da varredura
         - `sensor_wipe`: exige `slot=0..15`; atualiza `provisionEpoch` do slot para agora
         - `sensor_accept`: exige `slot=0..15`; adota a ROM física do DS18B20 conectado no GPIO do slot
+          e, desde a v3.4.0-pro, cadastra a calibração padrão quando necessário.
       parameters:
         - name: op
           in: query
@@ -960,6 +966,25 @@ paths:
                     min: -88
 
   /api/calib:
+    get:
+      operationId: getCalib
+      tags: [Sensors]
+      summary: Consulta calibração, leituras e curvas dos sensores ativos (CALIB)
+      description: |
+        A partir da v3.4.0-pro, um sensor ausente ou incompleto em /calib.csv
+        informa `blocked: true`. As leituras ficam nulas até o cadastro ou a restauração.
+        A resposta usa 403 inclusive sem sessão.
+      responses:
+        "200":
+          description: Relógio, versão do arquivo e sensores ativos
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CalibResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/PasswordChangeRequired"
     post:
       operationId: updateCalib
       tags: [Sensors]
@@ -971,8 +996,12 @@ paths:
         para sobreviver a reinícios; a partir da `v3.2.4-pro`, `POST /api/commit_all` (`slots`)
         também atualiza `/calib.csv` (com reinício), e `/api/calib` continua sendo a única rota
         que renomeia **ao vivo, sem reiniciar**.
-        Exige relógio sincronizado (`503` se NTP/manual não acertado) e possui limite
-        de taxa de **5 segundos** (`429` com `Retry-After: 5`).
+        O limite por IP é de **5 segundos** (`429` com `Retry-After: 5`).
+        Sem relógio sincronizado, a resposta é `503`, salvo a partir da v3.4.0-pro
+        quando todos os sensores ativos enviados usam `"default":true` sem curvas
+        nem referências. Nessa versão a validação precede a checagem do relógio,
+        entradas inativas são ignoradas e um cadastro sem NTP incrementa a versão
+        armazenada. O modo padrão preserva as curvas existentes.
         Responde `403` mesmo quando chamado sem sessão.
       requestBody:
         required: true
@@ -1781,6 +1810,10 @@ components:
           maxItems: 3
           items:
             type: integer
+        cb:
+          type: integer
+          const: 1
+          description: Desde a v3.4.0-pro, só aparece em bloqueio por calibração. Nesse caso val é "--" e hum e press ficam ausentes.
         val:
           type: ["number", "string"]
           description: Temperatura média ou `"Error"` / `"--"`
@@ -1985,6 +2018,10 @@ components:
         mis:
           type: integer
           enum: [0, 1]
+        cb:
+          type: integer
+          enum: [0, 1]
+          description: Desde a v3.4.0-pro, 1 indica bloqueio por calibração, independente de err e mis. Antes, o campo não existe.
         tot:
           type: integer
           minimum: 0
@@ -2574,9 +2611,70 @@ components:
         - $ref: "#/components/schemas/ScanResultsResponse"
         - $ref: "#/components/schemas/SensorAcceptResponse"
 
+    CalibResponse:
+      type: object
+      required: [ntp, calibVersion, picoUID, sensors]
+      properties:
+        ntp: {type: boolean}
+        calibVersion: {type: integer}
+        picoUID: {type: string, minLength: 1}
+        sensors:
+          type: array
+          maxItems: 16
+          items:
+            $ref: "#/components/schemas/CalibSensor"
+
+    CalibSensor:
+      type: object
+      required: [slot, gpio, rom, hwId, name, hasHum, hasPress, tempRead, tempOffset, humRead, humOffset, pressRead, pressOffset, channels]
+      properties:
+        slot: {type: integer, minimum: 0, maximum: 15}
+        gpio: {type: integer}
+        rom: {type: string}
+        hwId: {type: string}
+        name: {type: string}
+        blocked:
+          type: boolean
+          description: Presente a partir da v3.4.0-pro, inclusive quando falso.
+        hasHum: {type: boolean}
+        hasPress: {type: boolean}
+        tempRead: {type: ["number", "null"]}
+        tempOffset: {type: number}
+        humRead: {type: ["number", "null"]}
+        humOffset: {type: number}
+        pressRead: {type: ["number", "null"]}
+        pressOffset: {type: number}
+        channels:
+          type: array
+          items:
+            type: object
+            required: [ch, key, unit, dec, label, read, raw, offset, min, max, mode, pts]
+            properties:
+              ch: {type: integer, minimum: 0}
+              key: {type: string, minLength: 1}
+              unit: {type: string}
+              dec: {type: integer, minimum: 0}
+              label: {type: string}
+              read: {type: ["number", "null"]}
+              raw: {type: ["number", "null"]}
+              offset: {type: number}
+              min: {type: number}
+              max: {type: number}
+              mode: {type: string, enum: [lin, cub]}
+              pts:
+                type: array
+                items:
+                  type: array
+                  minItems: 2
+                  maxItems: 2
+                  items: {type: number}
+
     CalibSensorEdit:
       type: object
       properties:
+        default:
+          type: boolean
+          description: Desde a v3.4.0-pro, true cadastra o sensor sem exigir relógio válido quando não há alterações de curvas ou referências.
         slot:
           type: integer
           minimum: 0

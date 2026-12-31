@@ -78,6 +78,7 @@ public record DeviceStatus(
      *     or the sensor is in error
      * @param press the pressure in hPa, or {@code null} when the sensor type has no pressure channel
      *     or the sensor is in error
+     * @param calibrationBlocked true if missing or incomplete calibration prevents readings (v3.4.0-pro+)
      */
     public record LiveReading(
         int slot,
@@ -87,7 +88,13 @@ public record DeviceStatus(
         String type,
         Object tempVal,
         Double hum,
-        Double press
+        Double press,
+        boolean calibrationBlocked
     ) {
+        /** Compatibility constructor for readings without the optional calibration flag. */
+        public LiveReading(int slot, int gpio, String hwId, String name, String type,
+                           Object tempVal, Double hum, Double press) {
+            this(slot, gpio, hwId, name, type, tempVal, hum, press, false);
+        }
     }
 }

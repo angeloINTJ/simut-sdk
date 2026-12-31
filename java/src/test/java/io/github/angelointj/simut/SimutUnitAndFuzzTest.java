@@ -620,6 +620,9 @@ public final class SimutUnitAndFuzzTest {
             new SensorDetail.ChannelDetail("temp", "ch_temp", "°C", 2, 4.25, 4.25, 2.0, 8.0, 0.0, "lin", pts)));
         SensorDetail detail = new SensorDetail(0, "Câmara 1", "STM0001", "DS18B20", "", 0L, 12, "", pins,
             false, false, 10L, 0, 10, 10, 10, 2000L, 2000L, 1, 100L, true, channels);
+        var reading = new DeviceStatus.LiveReading(0, 0, "STM0001", "Câmara 1", "DS18B20", 4.25, null, null);
+        assertTrue(!reading.calibrationBlocked() && !detail.calibrationBlocked(),
+            "Legacy constructors must not report a calibration block");
         pins.clear();
         pts.clear();
         channels.clear();

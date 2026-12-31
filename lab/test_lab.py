@@ -699,6 +699,23 @@ class BackendTest(unittest.TestCase):
 
     # -- defesas que já existiam (regressão) -----------------------------------------------------
 
+    def test_calibration_block_visible_after_sync(self) -> None:
+        stack = self.stack
+        def sync(blocked: int) -> dict[str, Any]:
+            resp = request(stack.sim_ports[0], "POST", f"/_sim/calib?slot=0&blocked={blocked}")
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(stack.api("POST", f"/api/lab/devices/{UID1}/sync").status, 200)
+            return dict(stack.device(UID1)["sensors"][0]["live"])
+
+        try:
+            live = sync(1)
+            self.assertIs(live["calibrationBlocked"], True)
+            self.assertEqual(live["tempVal"], "--")
+        finally:
+            restored = sync(0)
+        self.assertIs(restored["calibrationBlocked"], False)
+        self.assertIsInstance(restored["tempVal"], (int, float))
+
     def test_01_host_fora_da_lista_e_recusado(self) -> None:
         port = self.stack.lab_port
         for bad in ("evil.com", f"evil.com:{port}", f"127.0.0.1.evil.com:{port}", f"127.0.0.1:{port + 1}", "127.0.0.1"):
