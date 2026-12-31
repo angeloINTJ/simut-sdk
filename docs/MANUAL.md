@@ -1,6 +1,6 @@
 # Manual de Uso e Integração do `simut-sdk`
 
-**Classificação:** Living · **Versão:** 0.4.0
+**Classificação:** Living · **Versão:** 0.4.1
 
 Este manual orienta desenvolvedores e integradores a conectar um servidor backend (**Ubuntu Server + Tomcat 11 + Java 21 + PostgreSQL**) e um painel web (**React / TypeScript**) aos aparelhos **SIMUT** usando o **`simut-sdk`**. Ele vale para aparelhos com o firmware **simut-pro v3.0.4-pro ou mais novo** e para esse ambiente, o único suportado por enquanto ([escopo de suporte](../README.md#escopo-de-suporte)).
 
@@ -68,7 +68,7 @@ Depois do login e das chamadas, a equalização: o aparelho envia o `POST` com o
 
 - **Contrato OpenAPI 3.1** ([`../openapi/simut-api.yaml`](../openapi/simut-api.yaml)): 21 operações (20 em `paths` e o webhook `alarmLineEvent`) e 65 schemas nomeados, validados contra JSON Schema 2020-12.
 - **Simulador local** ([`../simulator/README.md`](../simulator/README.md)): servidor em Python 3 stdlib (zero dependências externas) + Docker Compose com dois aparelhos virtuais e rotas `/_sim/*` para injeção de falhas e simulação do display.
-- **SDK Java sem dependências** ([`../java/README.md`](../java/README.md)): `simut-sdk-0.4.0.jar`, compilado com `--release 17` usando apenas `java.net.http.HttpClient` e parser/escritor JSON RFC 8259 próprios.
+- **SDK Java sem dependências** ([`../java/README.md`](../java/README.md)): `simut-sdk-0.4.1.jar`, compilado com `--release 17` usando apenas `java.net.http.HttpClient` e parser/escritor JSON RFC 8259 próprios.
 
 ---
 
@@ -138,11 +138,11 @@ O `SimutClient` adapta automaticamente o formato da senha de acordo com `SimutCo
 
 ### Relógio e calibração ao vivo
 
-O endpoint `POST /api/calib` (usado por `renameSensorsLive`) exige que o aparelho esteja com o relógio válido (`ntpSynced == true` ou hora ajustada manualmente no boot) e impõe um intervalo mínimo de **5 segundos** entre gravações consecutivas. A renomeação e as alterações de curvas ou referências exigem relógio válido.
+O endpoint `POST /api/calib` impõe um intervalo mínimo de **5 segundos** entre gravações consecutivas. A renomeação com `renameSensorsLive` e as alterações de curvas ou referências exigem relógio válido (`ntpSynced == true` ou hora ajustada manualmente no boot).
 
 **A partir da v3.4.0-pro**, um sensor sem cadastro completo em `/calib.csv` deixa de medir. Verifique `calibrationBlocked()` no resumo ou no detalhe. O bloqueio independe de erro de hardware. A conta com `CALIB` pode consultar `client.getCalibration()` mesmo sem NTP. Prefira restaurar os dados originais quando houver correções específicas. O aparelho recarrega um arquivo de calibração aceito sem reiniciar.
 
-Quando o modo padrão for adequado, `client.enableDefaultCalibration(slot)` cadastra o sensor bloqueado sem exigir NTP e sem enviar pontos. O aparelho também cadastra automaticamente sensores novos ou com tipo, nome ou identificador alterado ao salvar os slots. Confira as leituras antes de retomar a operação. Veja o [exemplo Java em desenvolvimento](../java/README.md#calibração-na-v340-pro-e-na-v341-pro).
+Quando o modo padrão for adequado, `client.enableDefaultCalibration(slot)` cadastra o sensor bloqueado sem exigir NTP e sem enviar pontos. O aparelho também cadastra automaticamente sensores novos ou com tipo, nome ou identificador alterado ao salvar os slots. Confira as leituras antes de retomar a operação. Veja o [exemplo Java](../java/README.md#calibração-na-v340-pro-e-na-v341-pro).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/chamada-dark.svg">
@@ -164,7 +164,7 @@ Use a seguinte dependência no `pom.xml` do backend (WAR para Tomcat 11).
 <dependency>
     <groupId>io.github.angelointj</groupId>
     <artifactId>simut-sdk</artifactId>
-    <version>0.4.0</version>
+    <version>0.4.1</version>
 </dependency>
 ```
 
@@ -188,9 +188,9 @@ O Maven precisa de um JDK completo, com `javac`: o do ambiente suportado é o 21
 bash java/build_and_test.sh
 ```
 
-O script compila os fontes com `javac --release 17 -Xlint:all -Werror`, empacota `java/target/simut-sdk-0.4.0.jar` sem dependências externas e executa os testes unitários/fuzz e de integração contra o simulador local.
+O script compila os fontes com `javac --release 17 -Xlint:all -Werror`, empacota `java/target/simut-sdk-0.4.1.jar` sem dependências externas e executa os testes unitários/fuzz e de integração contra o simulador local.
 
-Para deploy manual sem Maven, copie `java/target/simut-sdk-0.4.0.jar` diretamente para `WEB-INF/lib/` do seu aplicativo no Tomcat 11.
+Para deploy manual sem Maven, copie `java/target/simut-sdk-0.4.1.jar` diretamente para `WEB-INF/lib/` do seu aplicativo no Tomcat 11.
 
 ---
 

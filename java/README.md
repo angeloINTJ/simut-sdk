@@ -12,7 +12,7 @@ Para obter o SDK pelo Maven Central, inclua a dependência no `pom.xml` do backe
 <dependency>
     <groupId>io.github.angelointj</groupId>
     <artifactId>simut-sdk</artifactId>
-    <version>0.4.0</version>
+    <version>0.4.1</version>
 </dependency>
 ```
 
@@ -85,7 +85,7 @@ Para iniciar um monitor desligado, use `client.controlTerminal(canal, TerminalSn
 
 ## Calibração na v3.4.0-pro e na v3.4.1-pro
 
-Disponível no código em desenvolvimento. O artefato publicado da 0.4.0 ainda não contém esses métodos.
+Os métodos de calibração estão disponíveis a partir do SDK 0.4.1.
 
 Com `DASHBOARD`, use `calibrationBlocked()` em `DeviceStatus.LiveReading` ou `SensorDetail`. O valor `"--"` sozinho pode significar que a primeira leitura ainda não chegou. Com `CALIB`, consulte o arquivo de calibração e os canais ativos.
 
@@ -114,7 +114,7 @@ O Maven precisa de um JDK completo, com `javac`: o do ambiente suportado é o 21
 ```bash
 bash java/build_and_test.sh
 ```
-Gera `java/target/simut-sdk-0.4.0.jar`, sobe o [`simulator/simut_sim.py`](../simulator/simut_sim.py) e executa a suíte de integração completa.
+Gera `java/target/simut-sdk-0.4.1.jar`, sobe o [`simulator/simut_sim.py`](../simulator/simut_sim.py) e executa a suíte de integração completa.
 
 ---
 

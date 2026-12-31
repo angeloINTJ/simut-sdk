@@ -8,13 +8,13 @@ numa cópia da árvore e derruba tudo no fim, mesmo quando um teste falha.
 
 Uso, da raiz do repositório:
 
-    bash java/build_and_test.sh              # gera java/target/simut-sdk-0.4.0.jar
+    bash java/build_and_test.sh              # gera java/target/simut-sdk-0.4.1.jar
     python3 lab/test_lab.py                  # tudo (cerca de 80 s, 67 testes, medido em 2026-12-09)
     python3 lab/test_lab.py -k webhook       # só os testes cujo nome contém "webhook"
 
 Variáveis de ambiente:
 
-    SIMUT_SDK_JAR       JAR do SDK (padrão: java/target/simut-sdk-0.4.0.jar)
+    SIMUT_SDK_JAR       JAR do SDK (padrão: java/target/simut-sdk-0.4.1.jar)
     SIMUT_LAB_DIR       pasta lab/ sob teste (padrão: a pasta deste arquivo). Serve para rodar o mesmo
                         teste contra uma cópia antiga do lab e ver cada teste falhar antes da correção.
     LAB_TEST_SIM_PORTS  "p1,p2": fixa as portas dos simuladores. Só é preciso contra um lab antigo, que
@@ -57,7 +57,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 LAB_DIR = Path(os.environ.get("SIMUT_LAB_DIR") or HERE).resolve()
 SIM_PY = ROOT / "simulator" / "simut_sim.py"
-SDK_JAR = Path(os.environ.get("SIMUT_SDK_JAR") or ROOT / "java" / "target" / "simut-sdk-0.4.0.jar").resolve()
+SDK_JAR = Path(os.environ.get("SIMUT_SDK_JAR") or ROOT / "java" / "target" / "simut-sdk-0.4.1.jar").resolve()
 
 UID1 = "SIMU000000000001"
 UID2 = "SIMU000000000002"
@@ -2965,7 +2965,7 @@ def make_root(name: str) -> Path:
     (root / "simulator").mkdir()
     shutil.copy2(SIM_PY, root / "simulator" / "simut_sim.py")
     (root / "java" / "target").mkdir(parents=True)
-    shutil.copy2(SDK_JAR, root / "java" / "target" / "simut-sdk-0.4.0.jar")
+    shutil.copy2(SDK_JAR, root / "java" / "target" / "simut-sdk-0.4.1.jar")
     return root
 
 
@@ -3362,7 +3362,7 @@ def job_stalejar() -> JobResult:
     root = make_root("stalejar")
     sources = root / "java" / "src" / "main" / "java"
     shutil.copytree(ROOT / "java" / "src" / "main" / "java", sources)  # copy2: as datas das fontes são preservadas
-    jar = root / "java" / "target" / "simut-sdk-0.4.0.jar"
+    jar = root / "java" / "target" / "simut-sdk-0.4.1.jar"
     sentinel = root / "java" / "target" / "classes" / "SENTINELA.txt"
     sentinel.parent.mkdir(parents=True)
     sentinel.write_text("saída do java/build_and_test.sh: o start_lab.sh não pode apagar", encoding="utf-8")
@@ -3592,7 +3592,7 @@ def job_buildjar() -> JobResult:
     (java / "src" / "test" / "java").mkdir(parents=True)
     target = java / "target"
     target.mkdir()
-    jar_path = target / "simut-sdk-0.4.0.jar"
+    jar_path = target / "simut-sdk-0.4.1.jar"
     old = b"JAR ANTIGO, INTEIRO\n" * 8192
 
     def build(extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -3824,6 +3824,26 @@ class SimulatorOfflineTest(unittest.TestCase):
 
 
 class ScriptsTest(unittest.TestCase):
+    def test_stop_continua_se_cmdline_falhar_durante_a_leitura(self) -> None:
+        root = make_root("cmdline-read-error")
+        build = root / "lab" / "build"
+        build.mkdir()
+        # Um diretório passa em -r e abre, mas read falha. Reproduz o erro depois da abertura
+        # sem depender de acertar o instante em que o processo sai durante a consulta a /proc.
+        script = root / "lab" / "stop_lab.sh"
+        source = script.read_text(encoding="utf-8")
+        self.assertIn("/proc/$1/cmdline", source)
+        script.write_text(source.replace("/proc/$1/cmdline", "${BUILD_DIR}"), encoding="utf-8")
+        proc = subprocess.Popen(["sleep", "300"])  # noqa: S603,S607
+        self.addCleanup(reap, proc)
+        write_pid_record(build / "server.pid", proc.pid, proc_starttime(proc.pid), free_ports(1)[0])
+        (build / "sim1.pid").write_text("inválido", encoding="utf-8")
+        res = run_script(root, "stop_lab.sh", timeout=30)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIsNone(proc.poll(), "sem confirmar a linha de comando, o stop deve preservar o processo")
+        self.assertIn(str(proc.pid), res.stderr)
+        self.assertEqual(pid_files(root), [])
+
     def test_s1_stop_lab_so_encerra_o_processo_que_o_start_lab_iniciou(self) -> None:
         """O `.pid` guarda PID e starttime. Um PID reaproveitado tem OUTRO starttime, mesmo quando a linha de comando
         do novo dono cita o simulador (um `tail -f simut_sim.py`, ou um simulador iniciado à mão): não é morto."""

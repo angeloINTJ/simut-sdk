@@ -115,7 +115,7 @@ Onde fica cada coisa nos dois jeitos de instalar:
 
 ### 2. O SDK vem do Maven Central
 
-O `pom.xml` do exemplo declara `io.github.angelointj:simut-sdk:0.4.0`.
+O `pom.xml` do exemplo declara `io.github.angelointj:simut-sdk:0.4.1`.
 
 Para testar o exemplo com o SDK deste repositório, por exemplo uma mudança ainda não publicada, instale-o antes no repositório Maven local, que o Maven consulta antes do Central (o [`run_e2e.py`](run_e2e.py) faz isso):
 

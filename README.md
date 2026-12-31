@@ -16,7 +16,7 @@ O `simut-sdk` é uma cortesia gratuita, sob a licença MIT, para quem integra se
 
 | `simut-sdk` | Firmware testado | Ambiente testado |
 |---|---|---|
-| Em desenvolvimento | [`3.4.0-pro` e `3.4.1-pro`](docs/VERIFICATION.md#calibração-nas-versões-340-pro-e-341-pro) no simulador. Bancada física com `3.4.1-pro` no Pico W e no Pico 2 W via Wi-Fi, incluindo recuperação sem NTP por HTTPS. | E2E local com Tomcat 11, Java 21 e PostgreSQL 16 e 18 |
+| 0.4.1 | [`3.4.0-pro` e `3.4.1-pro`](docs/VERIFICATION.md#calibração-nas-versões-340-pro-e-341-pro) no simulador. Bancada física com `3.4.1-pro` no Pico W e no Pico 2 W via Wi-Fi, incluindo recuperação sem NTP por HTTPS. | E2E local com Tomcat 11, Java 21 e PostgreSQL 16 e 18 |
 | 0.4.0 | Simulador e Pico W Wi-Fi com [`3.3.1-pro` em 2026-12-29](docs/VERIFICATION.md#compatibilidade-com-a-v331-pro-2026-12-29) e [`3.3.0-pro` em 2026-12-28](docs/VERIFICATION.md#compatibilidade-com-a-v330-pro-2026-12-28). Bancada física parcial nas duas versões. | E2E local com Tomcat 11, Java 21 e PostgreSQL 16 e 18 |
 | 0.3.0 | simut-pro `3.2.6-pro` (incluindo mudanças da `3.2.5-pro`): Pico W (Wi-Fi e Ethernet ENC28J60) e Pico 2 W em 2026-12-26, com a bancada completa e o exemplo, e simulador nas cinco versões em 2026-12-26 | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
 | 0.2.3 | simut-pro `3.2.4-pro`: Pico W e Pico 2 W em 2026-12-20, com a bancada completa e o exemplo, e simulador nas quatro versões em 2026-12-20 | Ubuntu 26.04 LTS, Tomcat 11.0.30 (tarball da Apache), JDK 21.0.13.1, PostgreSQL 16.16 e 18.7 |
@@ -49,13 +49,13 @@ O caminho de cada `POST` do aparelho ao webhook: o backend confere o pedido, gra
 
 ## Instalação
 
-Para usar o **simut-sdk 0.4.0** com o simut-pro **3.3.1-pro**, inclua esta dependência no `pom.xml` do backend. O Maven busca o SDK no Maven Central.
+Para usar o **simut-sdk 0.4.1** com o simut-pro **3.4.1-pro**, inclua esta dependência no `pom.xml` do backend. O Maven busca o SDK no Maven Central.
 
 ```xml
 <dependency>
     <groupId>io.github.angelointj</groupId>
     <artifactId>simut-sdk</artifactId>
-    <version>0.4.0</version>
+    <version>0.4.1</version>
 </dependency>
 ```
 
@@ -63,7 +63,7 @@ Cada [release no GitHub](https://github.com/angeloINTJ/simut-sdk/releases) traz 
 
 ## Foco da integração
 
-- **Calibração na v3.4.0-pro e na v3.4.1-pro (em desenvolvimento).** [Identificação de sensores bloqueados, consulta de curvas e cadastro padrão sem NTP](java/README.md#calibração-na-v340-pro-e-na-v341-pro).
+- **Calibração na v3.4.0-pro e na v3.4.1-pro.** [Identificação de sensores bloqueados, consulta de curvas e cadastro padrão sem NTP](java/README.md#calibração-na-v340-pro-e-na-v341-pro).
 - **Diagnósticos na v3.3.1-pro.** [Monitores de RAM e flash](java/README.md#diagnósticos-na-v331-pro), tempos de conexão HTTP por etapa e painel `mem`.
 - **Painel e terminais na v3.3.0-pro.** O SDK lê e salva o layout por conta e consulta e controla os terminais de syslog e telemetria. Ao recompilar, `ALL_BITS` passa a incluir `DISPLAY_VIEW` e `TERMINAL_VIEW`. Para manter a máscara anterior use `LEGACY_ALL_BITS` ([guia Java](java/README.md#layout-e-terminais-na-v330-pro)).
 - **Gestão de usuários:** criação, remoção, reset de senha (com entrega única em `creds`), máscara de permissões por bits, mudança de permissões sem recriar a conta (firmware v3.1.0-pro) e definição/remoção de PIN do painel respeitando a política ativa (`pin_min`, `pin_max`, `pin_kb`, `pin_alpha`). A conta de serviço é a `server`, que a v3.1.0-pro já traz em todo aparelho ([MANUAL §2](docs/MANUAL.md#a-conta-de-serviço-no-simut)).

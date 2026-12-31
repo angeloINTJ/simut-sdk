@@ -80,7 +80,9 @@ read_argv() {
     ARGV=()
     local arg
     [[ -r "/proc/$1/cmdline" ]] || return 1
-    while IFS= read -r -d '' arg || [[ -n "${arg}" ]]; do
+    # Se o processo sair durante a leitura, read pode falhar sem definir arg.
+    # Só argumentos completos, terminados em NUL, servem para identificar o processo.
+    while IFS= read -r -d '' arg; do
         ARGV+=("${arg}")
     done 2>/dev/null <"/proc/$1/cmdline"
 }
